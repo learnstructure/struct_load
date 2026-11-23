@@ -218,10 +218,43 @@ def test_diaphragm_mass_summary_x_y_axes_and_lateral_only(axis: str, lateral_onl
     meta = s.diaphragm_masters["D1"]
     c1, c2, cr = meta["master_dofs"]
     L_d = meta["scale_radius"]
-    assert summary.mass_1 == pytest.approx(float(M_r[c1, c1]), rel=1e-12)
-    assert summary.mass_2 == pytest.approx(float(M_r[c2, c2]), rel=1e-12)
-    assert summary.rotational_inertia == pytest.approx(float(M_r[cr, cr]) * (L_d ** 2), rel=1e-12)
-    np.testing.assert_allclose(summary.center_of_mass, meta["master_coords"], rtol=1e-12, atol=1e-12)
+    if not lateral_only:
+        assert summary.mass_1 == pytest.approx(float(M_r[c1, c1]), rel=1e-12)
+        assert summary.mass_2 == pytest.approx(float(M_r[c2, c2]), rel=1e-12)
+        assert summary.rotational_inertia == pytest.approx(float(M_r[cr, cr]) * (L_d ** 2), rel=1e-12)
+        np.testing.assert_allclose(summary.center_of_mass, meta["master_coords"], rtol=1e-12, atol=1e-12)
+    else:
+        # Under D5 (implemented in fem3d in M2; M3 updates DiaphragmMassSummary in struct_load), lateral_only=True
+        # removes UZ, RX, and RY from all assembled mass including element half-masses.
+        nodes_by_id = {n.id: n for n in proj.model.nodes}
+        if axis == "X":
+            assert float(M_r[c1, c1]) == pytest.approx(summary.mass_1, rel=1e-12)
+            assert float(M_r[c2, c2]) == 0.0
+            my_vals = [summary.node_masses[nid][0] for nid in d_nids]
+            z_vals = [float(nodes_by_id[nid].z) for nid in d_nids]
+            z_m = sum(m * z for m, z in zip(my_vals, z_vals)) / sum(my_vals)
+            expected_i_rot = sum(m * (z - z_m) ** 2 for m, z in zip(my_vals, z_vals))
+            assert float(M_r[cr, cr]) * (L_d ** 2) == pytest.approx(expected_i_rot, rel=1e-12)
+            np.testing.assert_allclose(
+                meta["master_coords"],
+                (5.0, float(np.mean([float(nodes_by_id[nid].y) for nid in d_nids])), z_m),
+                rtol=1e-12,
+                atol=1e-12,
+            )
+        else:
+            assert float(M_r[c1, c1]) == 0.0
+            assert float(M_r[c2, c2]) == pytest.approx(summary.mass_2, rel=1e-12)
+            mx_vals = [summary.node_masses[nid][1] for nid in d_nids]
+            z_vals = [float(nodes_by_id[nid].z) for nid in d_nids]
+            z_m = sum(m * z for m, z in zip(mx_vals, z_vals)) / sum(mx_vals)
+            expected_i_rot = sum(m * (z - z_m) ** 2 for m, z in zip(mx_vals, z_vals))
+            assert float(M_r[cr, cr]) * (L_d ** 2) == pytest.approx(expected_i_rot, rel=1e-12)
+            np.testing.assert_allclose(
+                meta["master_coords"],
+                (float(np.mean([float(nodes_by_id[nid].x) for nid in d_nids])), 4.0, z_m),
+                rtol=1e-12,
+                atol=1e-12,
+            )
 
 
 @pytest.mark.parametrize("explicit_ms", [True, False])
