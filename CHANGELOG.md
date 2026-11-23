@@ -6,6 +6,18 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- `calculate_mass_source` reads the components of `struct_core.Node.added_mass` (`struct_core/DIRECTIONAL_MASS_PLAN.md`, M1): `ux`, `uy`, `uz` add to
+  the nodal masses, with the vertical component left out under `lateral_only`; the rigid-diaphragm summary reads the
+  inertia about the diaphragm normal. For a 2D model, `total_mass` is the mean of the two in-plane totals (its nodes
+  carry no out-of-plane mass). With equal masses the results equal those before the change, except where an
+  unconnected diaphragm joint loses its out-of-plane mass (`tests/test_equal_mass_baseline.py`, fixture
+  `tests/fixtures/equal_mass_baseline.json`, where each difference is asserted).
+
+### Removed
+- `MassSourceResult.element_masses` and the read of an element `mass` field that fed it: `struct_core` elements have no
+  such field, so the values were always zero.
+
 ### Fixed
 - `LoadGenerator.calculate_model_seismic_weight`: checks `getattr(dl, "is_self_weight", False)` before marking an
   element as already carrying materialized self-weight, matching `calculate_mass_source`. Previously, a superimposed

@@ -10,6 +10,7 @@ from struct_core import (
     LoadCase,
     MassSource,
     MassSourceFactor,
+    NodalMass,
     Node,
     PointLoad,
     RectangularSection,
@@ -96,7 +97,6 @@ def test_mass_source_load_combinations(sample_2d_portal_model):
     # (for symmetric uniform loads: 50% to N3, 50% to N4).
     # w_tot = 22.5 kN/m * 6 m = 135 kN -> 67.5 kN at N3 and 67.5 kN at N4.
     # Point loads add 10 + 0.25 * 5 = 11.25 kN at each node -> 78.75 kN / g per node.
-    assert res.element_masses["B1"] == pytest.approx(0.0, abs=1e-12)
     assert res.nodal_masses["N3"][0] == pytest.approx(78.75 / 9.80665, rel=1e-4)
     assert res.nodal_masses["N4"][0] == pytest.approx(78.75 / 9.80665, rel=1e-4)
 
@@ -311,12 +311,13 @@ def test_element_mass_and_weight_modifiers_act_as_in_sap2000():
 
 
 def test_nodal_added_mass_converted_to_consistent_units():
-    """Node.mass is stored in units.mass (e.g. kg in 'kN, m'); calculate_mass_source outputs consistent mass (tonnes)."""
+    """Node.added_mass is stored in units.mass (e.g. kg in 'kN, m'); calculate_mass_source outputs consistent mass (tonnes)."""
     from struct_core import Support
 
     model = StructuralModel(
         units="kN, m",
-        nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0, mass=10_000.0)],
+        nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
+                                                                  added_mass=NodalMass(ux=10_000.0, uy=10_000.0, uz=10_000.0))],
         materials=[ElasticMaterial(id="M", E=30e6, rho=0.0)],
         sections=[RectangularSection(id="S", material_id="M", b=0.3, h=0.3)],
         elements=[BeamElement(id="E1", start_node="1", end_node="2", section_id="S")],
@@ -410,7 +411,8 @@ def test_explicit_zero_density_material_allowed_while_missing_density_refused():
 
     model = StructuralModel(
         units="kN, m",
-        nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0, mass=5000.0)],
+        nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
+                                                                  added_mass=NodalMass(ux=5000.0, uy=5000.0, uz=5000.0))],
         materials=[mat_zero],
         sections=[RectangularSection(id="S", material_id="MASSLESS", b=0.3, h=0.3)],
         elements=[BeamElement(id="E1", start_node="1", end_node="2", section_id="S")],

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from struct_core import (
+    NodalMass,
     BeamElement,
     ConcreteMaterial,
     Diaphragm,
@@ -52,7 +53,7 @@ def _asymmetric_2story_project(*, with_diaphragms: bool = True, use_dead_case_fo
                         mass, inertia = 4000.0, 6000.0
                     else:
                         mass, inertia = 2000.0, 3000.0
-                nodes.append(Node(id=nid, x=x, y=y, z=z, mass=mass, inertia=inertia))
+                nodes.append(Node(id=nid, x=x, y=y, z=z, added_mass=NodalMass(ux=mass, uy=mass, uz=mass, rx=inertia, ry=inertia, rz=inertia)))
 
     supports = [Support.fixed_3d(1), Support.fixed_3d(2), Support.fixed_3d(11), Support.fixed_3d(12)]
     elems = []
@@ -172,17 +173,20 @@ def test_diaphragm_mass_summary_x_y_axes_and_lateral_only(axis: str, lateral_onl
     # Create an X- or Y-normal single-plane frame with added nodal mass + inertia and compare against fem3d T^T M T
     coords = [(1, 0, 0, 0), (2, 5, 0, 0), (3, 5, 4, 0), (4, 0, 4, 0),
               (5, 0, 0, 3), (6, 5, 0, 3), (7, 5, 4, 3), (8, 0, 4, 3)]
-    nodes = [Node(id=i, x=x, y=y, z=z, mass=1000.0 * i if i >= 5 else 0.0, inertia=250.0 * i if i >= 5 else 0.0)
+    nodes = [Node(id=i, x=x, y=y, z=z,
+                  added_mass=NodalMass(ux=1000.0 * i, uy=1000.0 * i, uz=1000.0 * i,
+                                       rx=250.0 * i, ry=250.0 * i, rz=250.0 * i) if i >= 5 else NodalMass())
              for i, x, y, z in coords]
     if axis == "X":
         # Nodes 2, 3, 6, 7 lie at x = 5.0
         d_nids = [2, 3, 6, 7]
         sup = [Support.fixed_3d(1), Support.fixed_3d(4)]
-        nodes[1].mass, nodes[2].mass = 5000.0, 2000.0
+        nodes[1].added_mass = NodalMass(ux=5000.0, uy=5000.0, uz=5000.0)
+        nodes[2].added_mass = NodalMass(ux=2000.0, uy=2000.0, uz=2000.0)
     else:  # "Y": nodes 3, 4, 7, 8 lie at y = 4.0
         d_nids = [3, 4, 7, 8]
         sup = [Support.fixed_3d(1), Support.fixed_3d(2)]
-        nodes[3].mass = 6000.0
+        nodes[3].added_mass = NodalMass(ux=6000.0, uy=6000.0, uz=6000.0)
 
     model = StructuralModel(
         dimension="3D",
@@ -374,7 +378,7 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
 def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     """
     Regression check: calculate_model_seismic_weight and apply_lateral_seismic without an explicit
-    mass source must count Node.mass identically to MS_ASCE7, so ELF total weight equals the
+    mass source must count Node.added_mass identically to MS_ASCE7, so ELF total weight equals the
     MS_ASCE7 story weight and the diaphragm resultant acts at the true center of mass.
     """
     from struct_load import create_asce7_mass_source
@@ -383,7 +387,7 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     model = proj.model
     assert model.mass_source is None
 
-    # Use single-story subset or full 2-story asymmetric model with heavy Node.mass + element self-weight + DEAD loads
+    # Use single-story subset or full 2-story asymmetric model with heavy Node.added_mass + element self-weight + DEAD loads
     gen = LoadGenerator(units="kN, m")
     elevations = [3.5, 7.0]
     w_elf = gen.calculate_model_seismic_weight(model, elevations, base_elevation=0.0)
@@ -411,7 +415,7 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         assert y_res == pytest.approx(cm_y, rel=1e-12)
         assert x_res == pytest.approx(cm_x, rel=1e-12)
 
-    # Also verify a model whose seismic weight comes solely from Node.mass (massless frame, no dead loads)
+    # Also verify a model whose seismic weight comes solely from Node.added_mass (massless frame, no dead loads)
     proj_added_only = _asymmetric_2story_project(with_diaphragms=True, use_dead_case_for_mass=False)
     for mat in proj_added_only.model.materials:
         mat.unit_weight = 0.0

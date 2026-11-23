@@ -240,8 +240,6 @@ class MassSourceResult:
     ----------
     nodal_masses : Dict[Any, Tuple[float, float, float]]
         Translational lumped mass (mx, my, mz) assigned to each node ID.
-    element_masses : Dict[Any, float]
-        Additional distributed non-structural mass per unit length for each element ID.
     total_seismic_weight : float
         Total effective seismic weight W in force units (e.g. kN or kips).
     total_mass : float
@@ -256,7 +254,6 @@ class MassSourceResult:
         The source configuration used for evaluation.
     """
     nodal_masses: Dict[Any, Tuple[float, float, float]] = field(default_factory=dict)
-    element_masses: Dict[Any, float] = field(default_factory=dict)
     total_seismic_weight: float = 0.0
     total_mass: float = 0.0
     center_of_mass: Tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -275,14 +272,13 @@ class MassSourceResult:
 def _element_half_masses(
     elements: Any,
     nodes_map: Dict[Any, Any],
-    element_masses: Dict[Any, float],
     include_element_mass: bool,
     materials_map: Dict[Any, Any],
     sections_map: Dict[Any, Any],
     active_units: Units,
     gravity_accel: float,
 ) -> Dict[Any, float]:
-    """Lump half of each element's self and extra mass to its start and end nodes (matching fem3d)."""
+    """Lump half of each element's self-mass to its start and end nodes (matching fem3d)."""
     half_masses: Dict[Any, float] = {nid: 0.0 for nid in nodes_map}
     for e in elements:
         if e.start_node not in nodes_map or e.end_node not in nodes_map:
@@ -297,7 +293,6 @@ def _element_half_masses(
         if L <= 1e-12:
             continue
 
-        e_extra_m = element_masses.get(e.id, 0.0)
         e_self_m = 0.0
         if include_element_mass and str(getattr(e, "type", "")).lower() != "spring":
             sec_id = getattr(e, "section_id", None)
@@ -310,7 +305,7 @@ def _element_half_masses(
                 raise ValueError(f"Section {sec.id!r} on element {e.id!r} references missing material {mat_id!r}.")
             e_self_m = element_mass_per_length(e, sec, mat, active_units, gravity_accel)
 
-        half_m = 0.5 * (e_self_m + e_extra_m) * L
+        half_m = 0.5 * e_self_m * L
         if half_m > 0.0:
             half_masses[e.start_node] += half_m
             half_masses[e.end_node] += half_m
@@ -349,7 +344,6 @@ def nodal_lumped_masses(
     half_masses = _element_half_masses(
         raw_model.elements,
         nodes_map,
-        mass_source_result.element_masses,
         include_elem,
         materials_map,
         sections_map,
@@ -459,38 +453,17 @@ def calculate_mass_source(
     load_cases_map = {lc.id: lc for lc in model.load_cases}
 
     nodal_masses: Dict[Any, List[float]] = {n.id: [0.0, 0.0, 0.0] for n in model.nodes}
-    element_masses: Dict[Any, float] = {e.id: 0.0 for e in model.elements}
 
-    # 3. Incorporate user-assigned added mass (struct_core stores Node.mass in active_units.mass;
+    # 3. Incorporate user-assigned added mass (struct_core stores Node.added_mass in active_units.mass;
     # convert to consistent solver mass units F*T^2/L via active_units.consistent_mass_factor)
     mass_factor = active_units.consistent_mass_factor
     if ms.include_added_mass:
+        vert_idx = 2 if v_axis == "z" else 1
         for n in model.nodes:
-            m_val = getattr(n, "mass", 0.0)
-            if isinstance(m_val, (int, float)) and m_val > 0.0:
-                m_cons = float(m_val) * mass_factor
-                if ms.lateral_only:
-                    if v_axis == "z":
-                        nodal_masses[n.id][0] += m_cons
-                        nodal_masses[n.id][1] += m_cons
-                    else:
-                        nodal_masses[n.id][0] += m_cons
-                        if not is_2d:
-                            nodal_masses[n.id][2] += m_cons
-                else:
-                    nodal_masses[n.id][0] += m_cons
-                    nodal_masses[n.id][1] += m_cons
-                    nodal_masses[n.id][2] += m_cons
-            elif isinstance(m_val, (list, tuple)):
-                vert_idx = 2 if v_axis == "z" else 1
-                for idx_c in range(min(3, len(m_val))):
-                    if not (ms.lateral_only and idx_c == vert_idx):
-                        nodal_masses[n.id][idx_c] += float(m_val[idx_c]) * mass_factor
-
-        for e in model.elements:
-            elem_m = getattr(e, "mass", 0.0)
-            if elem_m and float(elem_m) > 0.0:
-                element_masses[e.id] += float(elem_m) * mass_factor
+            am = n.added_mass
+            for idx_c, m_val in enumerate((am.ux, am.uy, am.uz)):
+                if m_val > 0.0 and not (ms.lateral_only and idx_c == vert_idx):
+                    nodal_masses[n.id][idx_c] += float(m_val) * mass_factor
 
     # 3b. Shell elements: mass lumped at their nodes in proportion to the diagonal of the consistent mass matrix,
     # on the three translations (CSI Analysis Reference Manual §10.11). Self-mass from the section (CSI §10.12
@@ -750,7 +723,6 @@ def calculate_mass_source(
         if L <= 1e-12:
             continue
 
-        e_extra_m = element_masses.get(e.id, 0.0)
         e_self_m = 0.0
 
         if ms.include_element_mass and str(getattr(e, "type", "")).lower() != "spring":
@@ -764,7 +736,7 @@ def calculate_mass_source(
                 raise ValueError(f"Section {sec.id!r} on element {e.id!r} references missing material {mat_id!r}.")
             e_self_m = element_mass_per_length(e, sec, mat, active_units, gravity_accel)
 
-        total_elem_m = (e_self_m + e_extra_m) * L
+        total_elem_m = e_self_m * L
         mid_x = 0.5 * (n_i.x + n_j.x)
         mid_y = 0.5 * (n_i.y + n_j.y)
         mid_z = 0.5 * (getattr(n_i, "z", 0.0) + getattr(n_j, "z", 0.0))
@@ -776,7 +748,13 @@ def calculate_mass_source(
         weighted_y += total_elem_m * mid_y
         weighted_z += total_elem_m * mid_z
 
-    total_inertial_mass = total_m_x if ms.lateral_only else (total_m_x + total_m_y + total_m_z) / 3.0
+    if ms.lateral_only:
+        total_inertial_mass = total_m_x
+    elif is_2d:
+        # A 2D model has no out-of-plane DOF (its nodes carry no added mass there): average the in-plane directions
+        total_inertial_mass = (total_m_x + total_m_y) / 2.0
+    else:
+        total_inertial_mass = (total_m_x + total_m_y + total_m_z) / 3.0
     total_seismic_weight = total_inertial_mass * gravity_accel
 
     cm_x = weighted_x / total_inertial_mass if total_inertial_mass > 1e-12 else 0.0
@@ -834,7 +812,6 @@ def calculate_mass_source(
             if L <= 1e-12:
                 continue
 
-            e_extra_m = element_masses.get(e.id, 0.0)
             e_self_m = 0.0
             if ms.include_element_mass and str(getattr(e, "type", "")).lower() != "spring":
                 sec_id = getattr(e, "section_id", None)
@@ -847,7 +824,7 @@ def calculate_mass_source(
                     raise ValueError(f"Section {sec.id!r} on element {e.id!r} references missing material {mat_id!r}.")
                 e_self_m = element_mass_per_length(e, sec, mat, active_units, gravity_accel)
 
-            total_elem_m = (e_self_m + e_extra_m) * L
+            total_elem_m = e_self_m * L
             if abs(z_i - z_j) < 1e-4:
                 # Horizontal member at elevation
                 elev = 0.5 * (z_i + z_j)
@@ -870,7 +847,6 @@ def calculate_mass_source(
         half_masses = _element_half_masses(
             model.elements,
             nodes_map,
-            element_masses,
             bool(ms.include_element_mass),
             materials_map,
             sections_map,
@@ -909,12 +885,9 @@ def calculate_mass_source(
                 m2_vals.append(m2_i)
                 node_mass_map[nid] = (m1_i, m2_i)
 
-                it_val = getattr(nd, "inertia", 0.0) if ms.include_added_mass else 0.0
-                if isinstance(it_val, (list, tuple)):
-                    it_raw = float(it_val[rot_idx]) if rot_idx < len(it_val) else 0.0
-                else:
-                    it_raw = float(it_val or 0.0)
-                iz_vals.append(max(0.0, it_raw) * mass_factor)
+                am = nd.added_mass
+                it_raw = (am.rx, am.ry, am.rz)[rot_idx] if ms.include_added_mass else 0.0
+                iz_vals.append(it_raw * mass_factor)
 
             mass_1 = sum(m1_vals)
             mass_2 = sum(m2_vals)
@@ -949,7 +922,6 @@ def calculate_mass_source(
 
     return MassSourceResult(
         nodal_masses=nodal_tuples,
-        element_masses=element_masses,
         total_seismic_weight=total_seismic_weight,
         total_mass=total_inertial_mass,
         center_of_mass=(cm_x, cm_y, cm_z),
