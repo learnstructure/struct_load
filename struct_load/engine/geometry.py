@@ -30,6 +30,9 @@ def detect_model_dimensionality(model: StructuralModel, tolerance: float = 1e-4)
     if dim and str(dim).upper() in ("2D", "3D"):
         return str(dim).lower()
 
+    if getattr(model, "shell_elements", None) or getattr(model, "diaphragms", None):
+        return "3d"
+
     if not getattr(model, "nodes", None):
         return "2d"
 
@@ -43,6 +46,21 @@ def detect_model_dimensionality(model: StructuralModel, tolerance: float = 1e-4)
 
     dims_with_extent = sum(1 for span in (span_x, span_y, span_z) if span > tolerance)
     return "3d" if dims_with_extent >= 3 else "2d"
+
+
+def resolve_vertical_axis(model: StructuralModel, *, is_3d: Optional[bool] = None) -> str:
+    """Return the effective vertical axis ('z' or 'y'), consistent with ``detect_model_dimensionality``.
+
+    When ``model.vertical_axis`` is omitted on a model detected as 3D (including coplanar
+    horizontal shell or diaphragm models at z = const), defaults to ``'z'``.
+    """
+    from struct_core import vertical_axis as get_vertical_axis
+
+    if getattr(model, "vertical_axis", None):
+        return str(model.vertical_axis).lower()
+    if is_3d is None:
+        is_3d = detect_model_dimensionality(model) == "3d"
+    return "z" if is_3d else get_vertical_axis(model)
 
 
 def resolve_base_elevation(
@@ -61,9 +79,7 @@ def resolve_base_elevation(
     if base_elev is not None:
         return float(base_elev)
 
-    from struct_core import vertical_axis as get_vertical_axis
-
-    v_axis = get_vertical_axis(model)
+    v_axis = resolve_vertical_axis(model)
     use_z = (v_axis == "z")
     nodes_map = {n.id: n for n in getattr(model, "nodes", [])}
     sup_coords: List[float] = []
@@ -112,14 +128,14 @@ def detect_stories(
     List[Story]
         Sorted list of named stories above base (ascending by elevation).
     """
-    from struct_core import Story, vertical_axis as get_vertical_axis
+    from struct_core import Story
 
     explicit_stories = getattr(model, "stories", None)
     if explicit_stories:
         return sorted(list(explicit_stories), key=lambda s: float(s.elevation))
 
     is_3d = detect_model_dimensionality(model, tolerance=tolerance) == "3d"
-    v_axis = get_vertical_axis(model)
+    v_axis = resolve_vertical_axis(model, is_3d=is_3d)
     use_z = (v_axis == "z")
     nodes_map = {n.id: n for n in model.nodes}
 

@@ -24,6 +24,7 @@ from .geometry import (
     detect_model_dimensionality,
     detect_stories,
     resolve_base_elevation,
+    resolve_vertical_axis,
 )
 from .self_weight import element_mass_per_length, shell_self_weights, shell_tributary
 
@@ -239,34 +240,70 @@ class MassSourceResult:
     Attributes
     ----------
     nodal_masses : Dict[Any, Tuple[float, float, float]]
-        Translational lumped mass (mx, my, mz) assigned to each node ID.
-    total_seismic_weight : float
-        Total effective seismic weight W in force units (e.g. kN or kips).
-    total_mass : float
-        Total inertial mass M in mass units (e.g. tonnes or kip*s^2/in).
+        Non-frame lumped translational mass (mx, my, mz) assigned to each node ID
+        (vertical component zeroed when ``lateral_only=True``; out-of-plane index 2
+        is ``0.0`` in 2D).
+    total_seismic_weight : Dict[str, float]
+        Effective seismic weight W above the base per horizontal direction in force units
+        (ASCE 7-22 §12.7.2 & C12.7.2, D4 Rule R1): ``{"X": W_X, "Y": W_Y}`` in 3D,
+        ``{"X": W_X}`` in 2D (vertical components and rotational inertias excluded).
+        Mass lumped at the restrained base is excluded via ``story_masses_for_elevations``
+        so ``total_seismic_weight[d]`` equals the sum of the above-base ELF story weights
+        (falling back to whole-model horizontal mass times ``g`` on single-elevation
+        horizontal models without stories above the base).
+    total_mass : Dict[str, float]
+        Whole assembled translational inertial mass across the entire model (including
+        mass lumped at the restrained base) along each active global axis in mass units:
+        ``{"X": M_X, "Y": M_Y, "Z": M_Z}`` in 3D, ``{"X": M_X, "Y": M_Y}`` in 2D.
     center_of_mass : Tuple[float, float, float]
-        Global centroid of inertial mass (X_cm, Y_cm, Z_cm).
-    story_masses : Dict[float, float]
-        Total lumped mass mapped to each story elevation.
+        Global centroid of horizontal seismic mass ``(X_cm, Y_cm, Z_cm)`` where
+        in 3D ``X_cm`` is weighted by Y masses and ``Y_cm`` by X masses.
+    story_masses : Dict[str, Dict[float, float]]
+        Lumped horizontal seismic mass mapped to each story elevation per direction
+        (``{"X": {elev: m_x}, "Y": {elev: m_y}}`` in 3D, ``{"X": {elev: m_x}}`` in 2D).
     diaphragm_masses : Dict[str, DiaphragmMassSummary]
         Read-only mass, center of mass, and rotational inertia summary for each rigid diaphragm.
     mass_source : MassSource
         The source configuration used for evaluation.
+    above_base_seismic_weight : bool
+        ``True`` when at least one story elevation lies above the base per ASCE 7-22 §12.7.2;
+        ``False`` when no elevation lies above the base (in which case ``total_seismic_weight``
+        falls back to whole-model horizontal mass times ``g`` and ``messages`` records the fallback).
     """
     nodal_masses: Dict[Any, Tuple[float, float, float]] = field(default_factory=dict)
-    total_seismic_weight: float = 0.0
-    total_mass: float = 0.0
+    total_seismic_weight: Dict[str, float] = field(default_factory=dict)
+    total_mass: Dict[str, float] = field(default_factory=dict)
     center_of_mass: Tuple[float, float, float] = (0.0, 0.0, 0.0)
-    story_masses: Dict[float, float] = field(default_factory=dict)
+    story_masses: Dict[str, Dict[float, float]] = field(default_factory=dict)
     diaphragm_masses: Dict[str, DiaphragmMassSummary] = field(default_factory=dict)
     mass_source: Optional[MassSource] = None
     gravity_accel: float = 9.80665
     messages: List[str] = field(default_factory=list)
+    above_base_seismic_weight: bool = True
 
     @property
-    def story_weights(self) -> Dict[float, float]:
-        """Effective seismic weights mapped to each story elevation."""
-        return {elev: m * self.gravity_accel for elev, m in self.story_masses.items()}
+    def story_weights(self) -> Dict[str, Dict[float, float]]:
+        """Effective seismic weights W_x mapped to each story elevation per horizontal direction."""
+        return {
+            axis: {elev: m * self.gravity_accel for elev, m in masses.items()}
+            for axis, masses in self.story_masses.items()
+        }
+
+
+def _lumped_node_mass_xyz(
+    base_m: Tuple[float, float, float],
+    half_m: float,
+    *,
+    is_2d: bool,
+    v_axis: str,
+    lateral_only: bool,
+) -> Tuple[float, float, float]:
+    """Combine non-frame nodal mass ``base_m`` with frame/truss half-mass ``half_m`` respecting D3 and D5."""
+    if is_2d:
+        return (base_m[0] + half_m, 0.0 if lateral_only else base_m[1] + half_m, 0.0)
+    if v_axis == "z":
+        return (base_m[0] + half_m, base_m[1] + half_m, 0.0 if lateral_only else base_m[2] + half_m)
+    return (base_m[0] + half_m, 0.0 if lateral_only else base_m[1] + half_m, base_m[2] + half_m)
 
 
 def _element_half_masses(
@@ -321,7 +358,8 @@ def nodal_lumped_masses(
 ) -> Dict[Any, Tuple[float, float, float]]:
     """
     Return total assembled lumped mass ``(mx, my, mz)`` at each node ID, combining
-    ``MassSourceResult.nodal_masses`` with incident frame/truss element half-masses.
+    ``MassSourceResult.nodal_masses`` with incident frame/truss element half-masses
+    and enforcing ``lateral_only`` per D5 (zeroing vertical half-masses too).
     """
     raw_model = model.model if isinstance(model, Project) else model
     if units is None:
@@ -335,11 +373,14 @@ def nodal_lumped_masses(
     if mass_source_result is None:
         mass_source_result = calculate_mass_source(raw_model, gravity_accel=gravity_accel, units=active_units)
 
+    is_2d = detect_model_dimensionality(raw_model) == "2d"
+    v_axis = resolve_vertical_axis(raw_model, is_3d=not is_2d)
     nodes_map = {n.id: n for n in raw_model.nodes}
     materials_map = {m.id: m for m in raw_model.materials}
     sections_map = {s.id: s for s in raw_model.sections}
     ms = mass_source_result.mass_source
     include_elem = bool(ms.include_element_mass) if ms is not None else True
+    lateral_only = bool(ms.lateral_only) if ms is not None else False
 
     half_masses = _element_half_masses(
         raw_model.elements,
@@ -352,9 +393,73 @@ def nodal_lumped_masses(
     )
     out: Dict[Any, Tuple[float, float, float]] = {}
     for nid in nodes_map:
-        mx, my, mz = mass_source_result.nodal_masses.get(nid, (0.0, 0.0, 0.0))
+        base_m = mass_source_result.nodal_masses.get(nid, (0.0, 0.0, 0.0))
         hm = half_masses.get(nid, 0.0)
-        out[nid] = (mx + hm, my + hm, mz + hm)
+        out[nid] = _lumped_node_mass_xyz(
+            base_m, hm, is_2d=is_2d, v_axis=v_axis, lateral_only=lateral_only
+        )
+    return out
+
+
+def resolve_mass_base_elevation(
+    model: StructuralModel,
+    *,
+    base_elevation: Optional[float] = None,
+    messages: Optional[List[str]] = None,
+) -> Optional[float]:
+    """Return the base datum elevation when explicit or inferable from supports, else None."""
+    if base_elevation is not None:
+        return float(base_elevation)
+    if getattr(model, "base_elevation", None) is not None:
+        return float(model.base_elevation)
+    if getattr(model, "supports", None):
+        return resolve_base_elevation(model, messages=messages)
+    return None
+
+
+def story_masses_for_elevations(
+    model: StructuralModel,
+    node_lumped: Dict[Any, Tuple[float, float, float]],
+    elevations: List[float],
+    *,
+    base_elevation: Optional[float] = None,
+    messages: Optional[List[str]] = None,
+) -> Dict[str, List[float]]:
+    """Aggregate assembled nodal lumped masses onto ``elevations`` per horizontal direction,
+    excluding mass at the restrained base (ASCE 7-22 §12.7.2, D4 Rule R1) unless
+    ``base_elevation`` is explicitly present in ``elevations``.
+    """
+    is_2d = detect_model_dimensionality(model) == "2d"
+    v_axis = resolve_vertical_axis(model, is_3d=not is_2d)
+    lateral_axes: Tuple[Tuple[str, int], ...] = (
+        (("X", 0),) if is_2d else ((("X", 0), ("Y", 1)) if v_axis == "z" else (("X", 0), ("Z", 2)))
+    )
+    if not elevations:
+        return {label: [] for label, _ in lateral_axes}
+
+    base_elev_val = resolve_mass_base_elevation(
+        model, base_elevation=base_elevation, messages=messages
+    )
+    exclude_base_bucket = (
+        base_elev_val is not None
+        and not any(abs(e - base_elev_val) <= 1e-9 for e in elevations)
+    )
+
+    out: Dict[str, List[float]] = {label: [0.0] * len(elevations) for label, _ in lateral_axes}
+    for nd in model.nodes:
+        m_vec = node_lumped.get(nd.id, (0.0, 0.0, 0.0))
+        if not any(float(m_vec[idx_a]) > 0.0 for _, idx_a in lateral_axes):
+            continue
+        z_val = float(getattr(nd, "z", 0.0)) if v_axis == "z" else float(nd.y)
+        diffs = [abs(z_val - elev) for elev in elevations]
+        min_diff = min(diffs)
+        if exclude_base_bucket and abs(z_val - base_elev_val) <= min_diff + 1e-12:
+            continue
+        idx = int(diffs.index(min_diff))
+        for label, idx_a in lateral_axes:
+            m_dir = float(m_vec[idx_a])
+            if m_dir > 0.0:
+                out[label][idx] += m_dir
     return out
 
 
@@ -440,10 +545,9 @@ def calculate_mass_source(
     else:
         raise TypeError(f"Unsupported mass_source type: {type(mass_source)}")
 
-    from struct_core import vertical_axis as get_vertical_axis
-    v_axis = get_vertical_axis(model)
     dim = detect_model_dimensionality(model)
     is_2d = dim == "2d"
+    v_axis = resolve_vertical_axis(model, is_3d=not is_2d)
 
     # Fast node lookup
     nodes_map = {n.id: n for n in model.nodes}
@@ -453,15 +557,27 @@ def calculate_mass_source(
     load_cases_map = {lc.id: lc for lc in model.load_cases}
 
     nodal_masses: Dict[Any, List[float]] = {n.id: [0.0, 0.0, 0.0] for n in model.nodes}
+    vert_idx = 2 if v_axis == "z" else 1
+
+    # D3: 2D models (X-Y plane, Y vertical) carry UX, UY, RZ only; out-of-plane added mass is invalid
+    if is_2d:
+        for n in model.nodes:
+            am = n.added_mass
+            out_of_plane = [c for c in ("uz", "rx", "ry") if getattr(am, c) != 0.0]
+            if out_of_plane:
+                raise ValueError(
+                    f"Node {n.id!r} has added mass on {out_of_plane}; a 2D model (X-Y plane, Y vertical) has the "
+                    f"DOFs UX, UY, and RZ only, so only added_mass.ux, uy, and rz apply."
+                )
 
     # 3. Incorporate user-assigned added mass (struct_core stores Node.added_mass in active_units.mass;
     # convert to consistent solver mass units F*T^2/L via active_units.consistent_mass_factor)
     mass_factor = active_units.consistent_mass_factor
     if ms.include_added_mass:
-        vert_idx = 2 if v_axis == "z" else 1
         for n in model.nodes:
             am = n.added_mass
-            for idx_c, m_val in enumerate((am.ux, am.uy, am.uz)):
+            comps = (am.ux, am.uy, 0.0) if is_2d else (am.ux, am.uy, am.uz)
+            for idx_c, m_val in enumerate(comps):
                 if m_val > 0.0 and not (ms.lateral_only and idx_c == vert_idx):
                     nodal_masses[n.id][idx_c] += float(m_val) * mass_factor
 
@@ -469,14 +585,17 @@ def calculate_mass_source(
     # on the three translations (CSI Analysis Reference Manual §10.11). Self-mass from the section (CSI §10.12
     # weight / g) when element mass is included; uniform shell loads of the mass-source patterns below.
     def _add_node_mass(nid: Any, m_equiv: float) -> None:
-        if ms.lateral_only:
+        if is_2d:
+            nodal_masses[nid][0] += m_equiv
+            if not ms.lateral_only:
+                nodal_masses[nid][1] += m_equiv
+        elif ms.lateral_only:
             if v_axis == "z":
                 nodal_masses[nid][0] += m_equiv
                 nodal_masses[nid][1] += m_equiv
             else:
                 nodal_masses[nid][0] += m_equiv
-                if not is_2d:
-                    nodal_masses[nid][2] += m_equiv
+                nodal_masses[nid][2] += m_equiv
         else:
             nodal_masses[nid][0] += m_equiv
             nodal_masses[nid][1] += m_equiv
@@ -514,20 +633,7 @@ def calculate_mass_source(
 
             # In SI: force is in kN, gravity in m/s^2 -> mass in tonnes (kN / (m/s^2) = 1000 N / 9.81 = tonnes)
             # In US: force is in kips, gravity in in/s^2 -> mass in kip*s^2/in
-            m_equiv = (f_grav * c_scale) / gravity_accel
-
-            if ms.lateral_only:
-                if v_axis == "z":
-                    nodal_masses[nid][0] += m_equiv
-                    nodal_masses[nid][1] += m_equiv
-                else:
-                    nodal_masses[nid][0] += m_equiv
-                    if not is_2d:
-                        nodal_masses[nid][2] += m_equiv
-            else:
-                nodal_masses[nid][0] += m_equiv
-                nodal_masses[nid][1] += m_equiv
-                nodal_masses[nid][2] += m_equiv
+            _add_node_mass(nid, (f_grav * c_scale) / gravity_accel)
 
         # 4b. Distributed element loads -> lumped to end nodes using the element's consistent static end
         #     reactions (matching SAP2000's load-to-mass conversion, including Timoshenko shear and end releases).
@@ -676,40 +782,37 @@ def calculate_mass_source(
                     tot_force = press * area_poly
                     m_per_node = (tot_force * c_scale) / (len(pts) * gravity_accel)
                     for pt in pts:
-                        if ms.lateral_only:
-                            if v_axis == "z":
-                                nodal_masses[pt.id][0] += m_per_node
-                                nodal_masses[pt.id][1] += m_per_node
-                            else:
-                                nodal_masses[pt.id][0] += m_per_node
-                                if not is_2d:
-                                    nodal_masses[pt.id][2] += m_per_node
-                        else:
-                            nodal_masses[pt.id][0] += m_per_node
-                            nodal_masses[pt.id][1] += m_per_node
-                            nodal_masses[pt.id][2] += m_per_node
+                        _add_node_mass(pt.id, m_per_node)
 
-    # 5. Compute Element lengths, element self-masses, and Center of Mass
+    # 5. Compute total mass per axis, directional seismic weights W (D4 Rule R1), and Center of Mass
     total_m_x = 0.0
     total_m_y = 0.0
     total_m_z = 0.0
-    weighted_x = 0.0
-    weighted_y = 0.0
-    weighted_z = 0.0
+    wx_num = 0.0
+    wy_num = 0.0
+    wz_num = 0.0
 
     # Nodal mass contributions
     for nid, m_vec in nodal_masses.items():
-        m_trans = m_vec[0] if ms.lateral_only else max(m_vec)
         nd = nodes_map[nid]
         nz = getattr(nd, "z", 0.0)
         total_m_x += m_vec[0]
         total_m_y += m_vec[1]
         total_m_z += m_vec[2]
-        weighted_x += m_trans * nd.x
-        weighted_y += m_trans * nd.y
-        weighted_z += m_trans * nz
+        if is_2d:
+            wx_num += m_vec[0] * nd.x
+            wy_num += m_vec[0] * nd.y
+        elif v_axis == "z":
+            # In 3D (Z vertical): X_cm is weighted by m_y, Y_cm by m_x (matches fem3d/diaphragm.py)
+            wx_num += m_vec[1] * nd.x
+            wy_num += m_vec[0] * nd.y
+            wz_num += (m_vec[0] + m_vec[1]) * nz
+        else:
+            wx_num += m_vec[2] * nd.x
+            wz_num += m_vec[0] * nz
+            wy_num += (m_vec[0] + m_vec[2]) * nd.y
 
-    # Element self-mass and distributed mass contributions
+    # Element self-mass contributions
     for e in model.elements:
         if e.start_node not in nodes_map or e.end_node not in nodes_map:
             continue
@@ -742,117 +845,128 @@ def calculate_mass_source(
         mid_z = 0.5 * (getattr(n_i, "z", 0.0) + getattr(n_j, "z", 0.0))
 
         total_m_x += total_elem_m
-        total_m_y += total_elem_m
-        total_m_z += 0.0 if ms.lateral_only else total_elem_m
-        weighted_x += total_elem_m * mid_x
-        weighted_y += total_elem_m * mid_y
-        weighted_z += total_elem_m * mid_z
+        if not (ms.lateral_only and vert_idx == 1):
+            total_m_y += total_elem_m
+        if not is_2d and not (ms.lateral_only and vert_idx == 2):
+            total_m_z += total_elem_m
 
-    if ms.lateral_only:
-        total_inertial_mass = total_m_x
-    elif is_2d:
-        # A 2D model has no out-of-plane DOF (its nodes carry no added mass there): average the in-plane directions
-        total_inertial_mass = (total_m_x + total_m_y) / 2.0
+        if is_2d:
+            wx_num += total_elem_m * mid_x
+            wy_num += total_elem_m * mid_y
+        elif v_axis == "z":
+            wx_num += total_elem_m * mid_x
+            wy_num += total_elem_m * mid_y
+            wz_num += 2.0 * total_elem_m * mid_z
+        else:
+            wx_num += total_elem_m * mid_x
+            wz_num += total_elem_m * mid_z
+            wy_num += 2.0 * total_elem_m * mid_y
+
+    if is_2d:
+        total_mass_dict: Dict[str, float] = {"X": total_m_x, "Y": total_m_y}
+        cm_x = wx_num / total_m_x if total_m_x > 1e-12 else 0.0
+        cm_y = wy_num / total_m_x if total_m_x > 1e-12 else 0.0
+        cm_z = 0.0
+    elif v_axis == "z":
+        total_mass_dict = {"X": total_m_x, "Y": total_m_y, "Z": total_m_z}
+        cm_x = wx_num / total_m_y if total_m_y > 1e-12 else 0.0
+        cm_y = wy_num / total_m_x if total_m_x > 1e-12 else 0.0
+        m_xy = total_m_x + total_m_y
+        cm_z = wz_num / m_xy if m_xy > 1e-12 else 0.0
     else:
-        total_inertial_mass = (total_m_x + total_m_y + total_m_z) / 3.0
-    total_seismic_weight = total_inertial_mass * gravity_accel
+        total_mass_dict = {"X": total_m_x, "Y": total_m_y, "Z": total_m_z}
+        cm_x = wx_num / total_m_z if total_m_z > 1e-12 else 0.0
+        cm_z = wz_num / total_m_x if total_m_x > 1e-12 else 0.0
+        m_xz = total_m_x + total_m_z
+        cm_y = wy_num / m_xz if m_xz > 1e-12 else 0.0
 
-    cm_x = weighted_x / total_inertial_mass if total_inertial_mass > 1e-12 else 0.0
-    cm_y = weighted_y / total_inertial_mass if total_inertial_mass > 1e-12 else 0.0
-    cm_z = weighted_z / total_inertial_mass if total_inertial_mass > 1e-12 else 0.0
+    # Clean dict output for nodal masses (tuple format) and assembled node lumped masses (with element half-masses)
+    nodal_tuples = {nid: (vec[0], vec[1], vec[2]) for nid, vec in nodal_masses.items()}
+    half_masses = _element_half_masses(
+        model.elements,
+        nodes_map,
+        bool(ms.include_element_mass),
+        materials_map,
+        sections_map,
+        active_units,
+        gravity_accel,
+    )
+    node_lumped = {
+        nid: _lumped_node_mass_xyz(
+            nodal_tuples[nid],
+            half_masses.get(nid, 0.0),
+            is_2d=is_2d,
+            v_axis=v_axis,
+            lateral_only=bool(ms.lateral_only),
+        )
+        for nid in nodes_map
+    }
 
-    # 6. Story mass aggregation (mass at the restrained base lands in the base bucket,
-    # never snapped up to Story 1; base is taken from base_elevation or lowest supports)
+    # 6. Story mass aggregation & ASCE 7-22 §12.7.2 effective seismic weight above the base
+    # (mass at the restrained base lands in the base story_masses bucket and is excluded from W)
     ms_messages: List[str] = [] if messages is None else messages
     stories_list = list(getattr(model, "stories", None) or [])
     if not stories_list:
         stories_list = detect_stories(model)
 
-    base_elev_val: Optional[float] = None
-    if base_elevation is not None:
-        base_elev_val = float(base_elevation)
-    elif getattr(model, "base_elevation", None) is not None:
-        base_elev_val = float(model.base_elevation)
-    elif getattr(model, "supports", None):
-        base_elev_val = resolve_base_elevation(model, messages=ms_messages)
+    base_elev_val = resolve_mass_base_elevation(
+        model, base_elevation=base_elevation, messages=ms_messages
+    )
 
-    elevs: List[float] = []
-    if base_elev_val is not None:
-        elevs.append(base_elev_val)
+    story_elevs: List[float] = []
     for st in stories_list:
         ev = float(st.elevation)
-        if not any(abs(ev - existing) <= 1e-9 for existing in elevs):
-            elevs.append(ev)
-    elevs.sort()
+        if not any(abs(ev - existing) <= 1e-9 for existing in story_elevs):
+            story_elevs.append(ev)
+    story_elevs.sort()
 
-    story_masses: Dict[float, float] = {}
-    if elevs:
-        for elev in elevs:
-            story_masses[elev] = 0.0
+    above_base_elevs = [
+        ev for ev in story_elevs if base_elev_val is None or ev > base_elev_val + 1e-9
+    ]
+    all_elevs: List[float] = []
+    if base_elev_val is not None:
+        all_elevs.append(base_elev_val)
+    for ev in story_elevs:
+        if not any(abs(ev - existing) <= 1e-9 for existing in all_elevs):
+            all_elevs.append(ev)
+    all_elevs.sort()
 
-        for nid, m_vec in nodal_masses.items():
-            nd = nodes_map[nid]
-            z_coord = getattr(nd, "z", 0.0) if v_axis == "z" else nd.y
-            closest_elev = min(elevs, key=lambda el: abs(el - z_coord))
-            m_eff = m_vec[0] if ms.lateral_only else max(m_vec)
-            story_masses[closest_elev] += m_eff
+    lateral_axes: Tuple[Tuple[str, int], ...] = (
+        (("X", 0),) if is_2d else ((("X", 0), ("Y", 1)) if v_axis == "z" else (("X", 0), ("Z", 2)))
+    )
+    if all_elevs:
+        sm_lists = story_masses_for_elevations(
+            model, node_lumped, all_elevs, base_elevation=base_elev_val
+        )
+        story_masses: Dict[str, Dict[float, float]] = {
+            label: {elev: val for elev, val in zip(all_elevs, sm_lists[label])}
+            for label, _ in lateral_axes
+        }
+    else:
+        story_masses = {label: {} for label, _ in lateral_axes}
 
-        for e in model.elements:
-            if e.start_node not in nodes_map or e.end_node not in nodes_map:
-                continue
-            n_i = nodes_map[e.start_node]
-            n_j = nodes_map[e.end_node]
-            z_i = getattr(n_i, "z", 0.0) if v_axis == "z" else n_i.y
-            z_j = getattr(n_j, "z", 0.0) if v_axis == "z" else n_j.y
-            L = math.sqrt(
-                (n_j.x - n_i.x) ** 2
-                + (n_j.y - n_i.y) ** 2
-                + (getattr(n_j, "z", 0.0) - getattr(n_i, "z", 0.0)) ** 2
-            )
-            if L <= 1e-12:
-                continue
-
-            e_self_m = 0.0
-            if ms.include_element_mass and str(getattr(e, "type", "")).lower() != "spring":
-                sec_id = getattr(e, "section_id", None)
-                sec = sections_map.get(sec_id)
-                if sec is None:
-                    raise ValueError(f"Element {e.id!r} references missing section {sec_id!r}.")
-                mat_id = getattr(sec, "material_id", None)
-                mat = materials_map.get(mat_id)  # the section owns the material
-                if mat is None:
-                    raise ValueError(f"Section {sec.id!r} on element {e.id!r} references missing material {mat_id!r}.")
-                e_self_m = element_mass_per_length(e, sec, mat, active_units, gravity_accel)
-
-            total_elem_m = e_self_m * L
-            if abs(z_i - z_j) < 1e-4:
-                # Horizontal member at elevation
-                elev = 0.5 * (z_i + z_j)
-                closest_elev = min(elevs, key=lambda el: abs(el - elev))
-                story_masses[closest_elev] += total_elem_m
-            else:
-                # Vertical or inclined member: split tributary mass between endpoints
-                closest_elev_i = min(elevs, key=lambda el: abs(el - z_i))
-                closest_elev_j = min(elevs, key=lambda el: abs(el - z_j))
-                story_masses[closest_elev_i] += 0.5 * total_elem_m
-                story_masses[closest_elev_j] += 0.5 * total_elem_m
-
-    # Clean dict output for nodal masses (tuple format)
-    nodal_tuples = {nid: (vec[0], vec[1], vec[2]) for nid, vec in nodal_masses.items()}
+    if above_base_elevs:
+        has_above_base = True
+        above_lists = story_masses_for_elevations(
+            model, node_lumped, above_base_elevs, base_elevation=base_elev_val
+        )
+        total_seismic_weight: Dict[str, float] = {
+            label: sum(above_lists[label]) * gravity_accel for label, _ in lateral_axes
+        }
+    else:
+        has_above_base = False
+        ms_messages.append(
+            "No elevation lies above the base; ASCE 7-22 §12.7.2 effective seismic weight W above the base "
+            "is not defined for this model, so total_seismic_weight falls back to whole-model horizontal mass times g."
+        )
+        total_seismic_weight = {
+            label: total_mass_dict[label] * gravity_accel for label, _ in lateral_axes
+        }
 
     # 7. Read-only rigid diaphragm mass, COM, and rotational inertia summaries (T^T M T)
     diaphragm_masses: Dict[str, DiaphragmMassSummary] = {}
     diaphragms = getattr(model, "diaphragms", None) or []
     if diaphragms:
-        half_masses = _element_half_masses(
-            model.elements,
-            nodes_map,
-            bool(ms.include_element_mass),
-            materials_map,
-            sections_map,
-            active_units,
-            gravity_accel,
-        )
         for d in diaphragms:
             axis = str(getattr(d, "axis", "Z")).upper()
             if axis not in _DIAPHRAGM_AXIS_MAP:
@@ -878,7 +992,9 @@ def calculate_mass_source(
 
                 base_m = nodal_tuples.get(nid, (0.0, 0.0, 0.0))
                 hm = half_masses.get(nid, 0.0)
-                tot_xyz = (base_m[0] + hm, base_m[1] + hm, base_m[2] + hm)
+                tot_xyz = _lumped_node_mass_xyz(
+                    base_m, hm, is_2d=is_2d, v_axis=v_axis, lateral_only=bool(ms.lateral_only)
+                )
                 m1_i = tot_xyz[i1]
                 m2_i = tot_xyz[i2]
                 m1_vals.append(m1_i)
@@ -886,7 +1002,9 @@ def calculate_mass_source(
                 node_mass_map[nid] = (m1_i, m2_i)
 
                 am = nd.added_mass
-                it_raw = (am.rx, am.ry, am.rz)[rot_idx] if ms.include_added_mass else 0.0
+                # Under lateral_only=True (D5), only rotation about the vertical axis (RZ for Z-up) carries inertia
+                rot_allowed = ms.include_added_mass and not (ms.lateral_only and rot_idx != vert_idx)
+                it_raw = (am.rx, am.ry, am.rz)[rot_idx] if rot_allowed else 0.0
                 iz_vals.append(it_raw * mass_factor)
 
             mass_1 = sum(m1_vals)
@@ -923,13 +1041,14 @@ def calculate_mass_source(
     return MassSourceResult(
         nodal_masses=nodal_tuples,
         total_seismic_weight=total_seismic_weight,
-        total_mass=total_inertial_mass,
+        total_mass=total_mass_dict,
         center_of_mass=(cm_x, cm_y, cm_z),
         story_masses=story_masses,
         diaphragm_masses=diaphragm_masses,
         mass_source=ms,
         gravity_accel=gravity_accel,
         messages=list(ms_messages),
+        above_base_seismic_weight=has_above_base,
     )
 
 

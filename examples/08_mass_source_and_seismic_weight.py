@@ -133,15 +133,15 @@ def main():
 
     print("\n[Mass Source Evaluation Summary]")
     print(f"  Configuration          : {ms_asce7.name}")
-    print(f"  Total Seismic Weight W : {res_asce7.total_seismic_weight:12.2f} kN")
-    print(f"  Total Inertial Mass M  : {res_asce7.total_mass:12.2f} tonnes")
+    print(f"  Total Seismic Weight Wx: {res_asce7.total_seismic_weight['X']:12.2f} kN")
+    print(f"  Total Inertial Mass Mx : {res_asce7.total_mass['X']:12.2f} tonnes")
     print(f"  Center of Mass (CM)    : ({res_asce7.center_of_mass[0]:.2f} m, "
           f"{res_asce7.center_of_mass[1]:.2f} m, {res_asce7.center_of_mass[2]:.2f} m)")
 
     print("\n[Story-by-Story Mass & Weight Breakdown]")
     print(f"  {'Elevation (m)':<15} {'Story Mass (tonnes)':<22} {'Story Weight (kN)':<20}")
     print("  " + "-" * 60)
-    for elev, m_story in sorted(res_asce7.story_masses.items()):
+    for elev, m_story in sorted(res_asce7.story_masses["X"].items()):
         w_story = m_story * model.units.gravity_acceleration
         print(f"  {elev:<15.2f} {m_story:<22.2f} {w_story:<20.2f}")
 

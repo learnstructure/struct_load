@@ -69,6 +69,7 @@ def building() -> Project:
 SLAB_W = GAMMA * T_SLAB * 4.0 * 3.0     # 57.6 kN
 WALL_W = GAMMA * T_WALL * 4.0 * 3.0     # 72.0 kN
 COL_W = 2 * GAMMA * 0.4 * 0.4 * 3.0     # 23.04 kN
+ABOVE_BASE_W = SLAB_W + WALL_W / 2 + COL_W / 2  # excludes lower half of wall & columns at z = 0
 
 
 def test_calculate_self_weight_gives_shell_loads_per_unit_area():
@@ -93,7 +94,9 @@ def test_apply_self_weight_adds_shell_loads_once():
 def test_mass_source_includes_shell_self_mass():
     project = building()
     res = calculate_mass_source(project, MassSource(include_element_mass=True, factors=[]))
-    assert math.isclose(res.total_seismic_weight, SLAB_W + WALL_W + COL_W, rel_tol=1e-12)
+    assert math.isclose(res.total_mass["X"] * res.gravity_accel, SLAB_W + WALL_W + COL_W, rel_tol=1e-12)
+    assert math.isclose(res.total_seismic_weight["X"], ABOVE_BASE_W, rel_tol=1e-12)
+    assert math.isclose(res.total_seismic_weight["Y"], ABOVE_BASE_W, rel_tol=1e-12)
 
 
 def test_mass_source_includes_shell_loads_of_its_patterns_without_double_counting_self_weight():
@@ -103,7 +106,9 @@ def test_mass_source_includes_shell_loads_of_its_patterns_without_double_countin
                     factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0),
                              MassSourceFactor(load_case_id="SDL", factor=1.0)])
     res = calculate_mass_source(project, ms)
-    assert math.isclose(res.total_seismic_weight, SLAB_W + WALL_W + COL_W + 1.5 * 12.0, rel_tol=1e-12)
+    assert math.isclose(res.total_mass["X"] * res.gravity_accel, SLAB_W + WALL_W + COL_W + 1.5 * 12.0, rel_tol=1e-12)
+    assert math.isclose(res.total_seismic_weight["X"], ABOVE_BASE_W + 1.5 * 12.0, rel_tol=1e-12)
+    assert math.isclose(res.total_seismic_weight["Y"], ABOVE_BASE_W + 1.5 * 12.0, rel_tol=1e-12)
 
 
 def test_mass_source_lumps_shell_mass_at_nodes_and_stories():
@@ -114,7 +119,7 @@ def test_mass_source_lumps_shell_mass_at_nodes_and_stories():
     g = res.gravity_accel
     # The wall's mass is shared by its bottom and top nodes; the roof story gets the slab, half the wall, and half
     # the columns
-    story_w = res.story_weights
+    story_w = res.story_weights["X"]
     roof = max(story_w)
     assert math.isclose(story_w[roof], SLAB_W + WALL_W / 2 + COL_W / 2, rel_tol=1e-9)
     corner = project.model.shell_elements[0].node_ids[0]  # slab corner (0, 0, 3): a quarter of S1, a quarter of W1
@@ -127,15 +132,19 @@ def test_lateral_only_mass_source_puts_shell_mass_on_horizontal_dofs():
     corner = project.model.shell_elements[0].node_ids[0]
     mx, my, mz = res.nodal_masses[corner]
     assert mx > 0 and math.isclose(mx, my) and mz == 0.0
-    assert math.isclose(res.total_seismic_weight, SLAB_W + WALL_W + COL_W, rel_tol=1e-12)
+    assert res.total_mass["Z"] == 0.0
+    assert math.isclose(res.total_mass["X"] * res.gravity_accel, SLAB_W + WALL_W + COL_W, rel_tol=1e-12)
+    assert math.isclose(res.total_seismic_weight["X"], ABOVE_BASE_W, rel_tol=1e-12)
+    assert math.isclose(res.total_seismic_weight["Y"], ABOVE_BASE_W, rel_tol=1e-12)
 
 
 def test_story_seismic_weight_includes_shells():
     project = building()
     weights = LoadGenerator().calculate_model_seismic_weight(project.model, elevations=[0.0, 3.0])
     sdl = 1.5 * 12.0  # the SDL case counts at 100 % (ASCE 7-22 §12.7.2)
-    assert math.isclose(weights[1], SLAB_W + WALL_W / 2 + COL_W / 2 + sdl, abs_tol=0.011)
-    assert math.isclose(sum(weights), SLAB_W + WALL_W + COL_W + sdl, abs_tol=0.02)
+    assert math.isclose(weights["X"][1], SLAB_W + WALL_W / 2 + COL_W / 2 + sdl, abs_tol=0.011)
+    assert math.isclose(sum(weights["X"]), SLAB_W + WALL_W + COL_W + sdl, abs_tol=0.02)
+    assert weights["Y"] == weights["X"]
 
 
 def test_story_seismic_weight_counts_shell_self_weight_once():
@@ -143,7 +152,8 @@ def test_story_seismic_weight_counts_shell_self_weight_once():
     apply_self_weight(project)
     project.model.load_cases[0].include_self_weight = False
     weights = LoadGenerator().calculate_model_seismic_weight(project.model, elevations=[0.0, 3.0])
-    assert math.isclose(sum(weights), SLAB_W + WALL_W + COL_W + 1.5 * 12.0, abs_tol=0.02)
+    assert math.isclose(sum(weights["X"]), SLAB_W + WALL_W + COL_W + 1.5 * 12.0, abs_tol=0.02)
+    assert weights["Y"] == weights["X"]
 
 
 def test_shell_load_on_missing_element_is_refused():

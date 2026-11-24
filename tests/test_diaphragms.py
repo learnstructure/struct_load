@@ -218,43 +218,12 @@ def test_diaphragm_mass_summary_x_y_axes_and_lateral_only(axis: str, lateral_onl
     meta = s.diaphragm_masters["D1"]
     c1, c2, cr = meta["master_dofs"]
     L_d = meta["scale_radius"]
-    if not lateral_only:
-        assert summary.mass_1 == pytest.approx(float(M_r[c1, c1]), rel=1e-12)
-        assert summary.mass_2 == pytest.approx(float(M_r[c2, c2]), rel=1e-12)
-        assert summary.rotational_inertia == pytest.approx(float(M_r[cr, cr]) * (L_d ** 2), rel=1e-12)
-        np.testing.assert_allclose(summary.center_of_mass, meta["master_coords"], rtol=1e-12, atol=1e-12)
-    else:
-        # Under D5 (implemented in fem3d in M2; M3 updates DiaphragmMassSummary in struct_load), lateral_only=True
-        # removes UZ, RX, and RY from all assembled mass including element half-masses.
-        nodes_by_id = {n.id: n for n in proj.model.nodes}
-        if axis == "X":
-            assert float(M_r[c1, c1]) == pytest.approx(summary.mass_1, rel=1e-12)
-            assert float(M_r[c2, c2]) == 0.0
-            my_vals = [summary.node_masses[nid][0] for nid in d_nids]
-            z_vals = [float(nodes_by_id[nid].z) for nid in d_nids]
-            z_m = sum(m * z for m, z in zip(my_vals, z_vals)) / sum(my_vals)
-            expected_i_rot = sum(m * (z - z_m) ** 2 for m, z in zip(my_vals, z_vals))
-            assert float(M_r[cr, cr]) * (L_d ** 2) == pytest.approx(expected_i_rot, rel=1e-12)
-            np.testing.assert_allclose(
-                meta["master_coords"],
-                (5.0, float(np.mean([float(nodes_by_id[nid].y) for nid in d_nids])), z_m),
-                rtol=1e-12,
-                atol=1e-12,
-            )
-        else:
-            assert float(M_r[c1, c1]) == 0.0
-            assert float(M_r[c2, c2]) == pytest.approx(summary.mass_2, rel=1e-12)
-            mx_vals = [summary.node_masses[nid][1] for nid in d_nids]
-            z_vals = [float(nodes_by_id[nid].z) for nid in d_nids]
-            z_m = sum(m * z for m, z in zip(mx_vals, z_vals)) / sum(mx_vals)
-            expected_i_rot = sum(m * (z - z_m) ** 2 for m, z in zip(mx_vals, z_vals))
-            assert float(M_r[cr, cr]) * (L_d ** 2) == pytest.approx(expected_i_rot, rel=1e-12)
-            np.testing.assert_allclose(
-                meta["master_coords"],
-                (float(np.mean([float(nodes_by_id[nid].x) for nid in d_nids])), 4.0, z_m),
-                rtol=1e-12,
-                atol=1e-12,
-            )
+    assert summary.mass_1 == pytest.approx(float(M_r[c1, c1]), rel=1e-12)
+    assert summary.mass_2 == pytest.approx(float(M_r[c2, c2]), rel=1e-12)
+    assert summary.mass == pytest.approx(0.5 * (float(M_r[c1, c1]) + float(M_r[c2, c2])), rel=1e-12)
+    assert summary.weight == pytest.approx(summary.mass * ms_res.gravity_accel, rel=1e-12)
+    assert summary.rotational_inertia == pytest.approx(float(M_r[cr, cr]) * (L_d ** 2), rel=1e-12)
+    np.testing.assert_allclose(summary.center_of_mass, meta["master_coords"], rtol=1e-12, atol=1e-12)
 
 
 @pytest.mark.parametrize("explicit_ms", [True, False])
@@ -288,14 +257,14 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
         pls_x = [pl for pl in case_x.point_loads if abs(nodes_by_id[pl.node_id].z - elev) < 1e-6]
         tot_fx = sum(pl.fx for pl in pls_x)
         y_res = sum(nodes_by_id[pl.node_id].y * pl.fx for pl in pls_x) / tot_fx
-        assert tot_fx == pytest.approx(elf_res.story_forces[k], rel=1e-12)
+        assert tot_fx == pytest.approx(elf_res["X"].story_forces[k], rel=1e-12)
         assert y_res == pytest.approx(cm_y, rel=1e-12)
         assert abs(y_res - 3.0) > 0.5  # geometric centroid is 3.0 m; COM is much further south
 
         pls_y = [pl for pl in case_y.point_loads if abs(nodes_by_id[pl.node_id].z - elev) < 1e-6]
         tot_fy = sum(pl.fy for pl in pls_y)
         x_res = sum(nodes_by_id[pl.node_id].x * pl.fy for pl in pls_y) / tot_fy
-        assert tot_fy == pytest.approx(elf_res.story_forces[k], rel=1e-12)
+        assert tot_fy == pytest.approx(elf_res["Y"].story_forces[k], rel=1e-12)
         assert x_res == pytest.approx(cm_x, rel=1e-12)
         assert abs(x_res - 4.0) > 0.5  # geometric centroid is 4.0 m; COM is much further west
 
@@ -312,7 +281,7 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
             _c1, _c2, cr = s_dist.diaphragm_masters[did]["master_dofs"]
             L_d_geom = s_dist.diaphragm_masters[did]["scale_radius"]
             cm_x, cm_y, _ = ms_res.diaphragm_masses[did].center_of_mass
-            expected_f = elf_res.story_forces[k]
+            expected_f = elf_res[dir_label].story_forces[k]
             expected_mt = (-expected_f * (cm_y - 3.0)) if dir_label == "X" else (expected_f * (cm_x - 4.0))
             assert F_r_geom[cr] * L_d_geom == pytest.approx(expected_mt, rel=1e-12)
 
@@ -321,7 +290,7 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
         F_r_com = s_dist.reduce_vector(s_dist.F)
         for k in (1, 2):
             c1, c2, cr = s_dist.diaphragm_masters[diaph_by_story[k]]["master_dofs"]
-            expected_f = elf_res.story_forces[k]
+            expected_f = elf_res[dir_label].story_forces[k]
             assert F_r_com[c1] == pytest.approx(expected_f if dir_label == "X" else 0.0, abs=1e-11)
             assert F_r_com[c2] == pytest.approx(expected_f if dir_label == "Y" else 0.0, abs=1e-11)
             assert abs(F_r_com[cr]) < 1e-11
@@ -337,7 +306,7 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
             proj_master.model.nodes.append(Node(id=cm_nid, x=cx, y=cy, z=cz))
             proj_master.model.supports.append(Support(node_id=cm_nid, uz=True, rx=True, ry=True))
             proj_master.model.get_diaphragm(did).node_ids.append(cm_nid)
-            f_val = elf_res.story_forces[k]
+            f_val = elf_res[dir_label].story_forces[k]
             cm_loads.append(PointLoad(node_id=cm_nid, fx=f_val if dir_label == "X" else 0.0, fy=f_val if dir_label == "Y" else 0.0))
         proj_master.model.load_cases.append(LoadCase(id="EQ_MASTER", load_type="seismic", point_loads=cm_loads))
 
@@ -381,14 +350,15 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
     roof_pts_x = [pl for pl in cases_a[0].point_loads if pl.node_id in (201, 202, 211, 212)]
     expected_n = 2 if dist == "face" else 4
     assert len(roof_pts_x) == expected_n
-    assert all(pl.fx == round(elf_a.story_forces[2] / expected_n, 4) for pl in roof_pts_x)
+    assert all(pl.fx == round(elf_a["X"].story_forces[2] / expected_n, 4) for pl in roof_pts_x)
 
     # Mixed-floor model: diaphragm on Floor_1 only, NO diaphragm on Roof
     proj_mixed = _asymmetric_2story_project(with_diaphragms=True)
     proj_mixed.model.diaphragms = [proj_mixed.model.diaphragms[0]]  # keep D1 only
     gen_m = LoadGenerator(units="kN, m")
     cases_m, elf_m = gen_m.apply_lateral_seismic(proj_mixed, params=params, direction="both", distribution=dist)
-    assert elf_m.story_forces == elf_a.story_forces
+    assert elf_m["X"].story_forces == elf_a["X"].story_forces
+    assert elf_m["Y"].story_forces == elf_a["Y"].story_forces
 
     # Floor 1 (with D1) acts at COM; Roof (without diaphragm) matches no-diaphragm distribution identically
     roof_pts_mixed_x = [(pl.node_id, pl.fx) for pl in cases_m[0].point_loads if pl.node_id in (201, 202, 211, 212)]
@@ -428,11 +398,13 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     asce7_ms = create_asce7_mass_source(model, units="kN, m")
     ms_res = calculate_mass_source(model, mass_source=asce7_ms, units="kN, m", base_elevation=0.0)
     for k, elev in enumerate(elevations):
-        assert w_elf[k] == pytest.approx(round(ms_res.story_weights[elev], 2), abs=1e-9)
+        assert w_elf["X"][k] == pytest.approx(round(ms_res.story_weights["X"][elev], 2), abs=1e-9)
+        assert w_elf["Y"][k] == pytest.approx(round(ms_res.story_weights["Y"][elev], 2), abs=1e-9)
 
     params = SeismicParameters(sds=0.80, sd1=0.45, site_class="D", risk_category="II", system_type="rc_smf")
     (case_x, case_y), elf_res = gen.apply_lateral_seismic(proj, params=params, direction="both")
-    assert elf_res.total_weight == pytest.approx(sum(round(ms_res.story_weights[e], 2) for e in elevations), abs=1e-9)
+    assert elf_res["X"].total_weight == pytest.approx(sum(round(ms_res.story_weights["X"][e], 2) for e in elevations), abs=1e-9)
+    assert elf_res["Y"].total_weight == pytest.approx(sum(round(ms_res.story_weights["Y"][e], 2) for e in elevations), abs=1e-9)
 
     nodes_by_id = {n.id: n for n in model.nodes}
     for k, (elev, did) in enumerate(((3.5, "D1"), (7.0, "D2")), start=1):
@@ -441,8 +413,8 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         pls_y = [pl for pl in case_y.point_loads if abs(nodes_by_id[pl.node_id].z - elev) < 1e-6]
         fx_sum = sum(pl.fx for pl in pls_x)
         fy_sum = sum(pl.fy for pl in pls_y)
-        assert fx_sum == pytest.approx(elf_res.story_forces[k], rel=1e-12)
-        assert fy_sum == pytest.approx(elf_res.story_forces[k], rel=1e-12)
+        assert fx_sum == pytest.approx(elf_res["X"].story_forces[k], rel=1e-12)
+        assert fy_sum == pytest.approx(elf_res["Y"].story_forces[k], rel=1e-12)
         y_res = sum(nodes_by_id[pl.node_id].y * pl.fx for pl in pls_x) / fx_sum
         x_res = sum(nodes_by_id[pl.node_id].x * pl.fy for pl in pls_y) / fy_sum
         assert y_res == pytest.approx(cm_y, rel=1e-12)
@@ -460,8 +432,8 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         proj_added_only, mass_source=create_asce7_mass_source(proj_added_only.model, units="kN, m"),
         units="kN, m", base_elevation=0.0,
     )
-    assert elf_only.total_weight == pytest.approx(
-        round(ms_only.story_weights[3.5], 2) + round(ms_only.story_weights[7.0], 2),
+    assert elf_only["X"].total_weight == pytest.approx(
+        round(ms_only.story_weights["X"][3.5], 2) + round(ms_only.story_weights["X"][7.0], 2),
         abs=1e-9,
     )
     assert len(cx_only.point_loads) == 8

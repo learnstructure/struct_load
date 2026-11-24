@@ -47,12 +47,15 @@ from .engine.geometry import (
     get_beam_length,
     is_horizontal_beam,
     resolve_base_elevation,
+    resolve_vertical_axis,
 )
 from .engine.mass_source import (
     MassSourceResult,
     calculate_mass_source,
     create_asce7_mass_source,
     nodal_lumped_masses,
+    resolve_mass_base_elevation,
+    story_masses_for_elevations,
 )
 from .engine.self_weight import (
     calculate_section_area,
@@ -397,48 +400,21 @@ class LoadGenerator:
         elevations: List[float],
         *,
         base_elevation: Optional[float] = None,
-    ) -> List[float]:
-        """Aggregate nodal seismic weights from ``ms_res`` onto ``elevations``, excluding restrained base."""
-        if not elevations:
-            return []
-        from struct_core import vertical_axis as get_vertical_axis
-
-        v_axis = get_vertical_axis(model)
+    ) -> Dict[str, List[float]]:
+        """Aggregate nodal seismic weights from ``ms_res`` onto ``elevations`` per horizontal
+        direction (ASCE 7-22 §12.7.2, D4 Rule R1) using ``story_masses_for_elevations``.
+        """
         active_units = self.get_units(model)
-
-        base_elev_val: Optional[float] = None
-        if base_elevation is not None:
-            base_elev_val = float(base_elevation)
-        elif getattr(model, "base_elevation", None) is not None:
-            base_elev_val = float(model.base_elevation)
-        elif getattr(model, "supports", None):
-            base_elev_val = resolve_base_elevation(model, messages=self.messages)
-
-        exclude_base_bucket = (
-            base_elev_val is not None
-            and not any(abs(e - base_elev_val) <= 1e-9 for e in elevations)
-        )
-
         node_tot = nodal_lumped_masses(
             model, ms_res, units=active_units, gravity_accel=ms_res.gravity_accel
         )
-        lateral_only = bool(getattr(ms_res.mass_source, "lateral_only", False))
-        story_weights = [0.0] * len(elevations)
-
-        for nd in model.nodes:
-            m_vec = node_tot.get(nd.id, (0.0, 0.0, 0.0))
-            m_eff = float(m_vec[0]) if lateral_only else float(max(m_vec))
-            if m_eff <= 0.0:
-                continue
-            z_val = float(getattr(nd, "z", 0.0)) if v_axis == "z" else float(nd.y)
-            diffs = [abs(z_val - elev) for elev in elevations]
-            min_diff = min(diffs)
-            if exclude_base_bucket and abs(z_val - base_elev_val) <= min_diff + 1e-12:
-                continue
-            idx = int(diffs.index(min_diff))
-            story_weights[idx] += m_eff * ms_res.gravity_accel
-
-        return [round(w, 2) for w in story_weights]
+        masses = story_masses_for_elevations(
+            model, node_tot, elevations, base_elevation=base_elevation, messages=self.messages
+        )
+        return {
+            label: [round(m * ms_res.gravity_accel, 2) for m in ms_list]
+            for label, ms_list in masses.items()
+        }
 
     def calculate_model_seismic_weight(
         self,
@@ -454,27 +430,24 @@ class LoadGenerator:
         general_live_cases: Optional[List[str]] = None,
         general_live_factor: float = 0.0,
         base_elevation: Optional[float] = None,
-    ) -> List[float]:
+    ) -> Dict[str, List[float]]:
         """
-        Compute deterministic story seismic weights W_i per ASCE 7-22 Section 12.7.2 using the
-        same seismic mass definition as ``create_asce7_mass_source`` and ``calculate_mass_source``
-        (including element self-mass, shell self-mass, assigned nodal/element added masses, and
-        qualifying dead, storage live, partition, equipment, and snow loads).
+        Compute deterministic story seismic weights W_x per horizontal direction per ASCE 7-22
+        Section 12.7.2 (D4 Rule R1) using the same seismic mass definition as
+        ``create_asce7_mass_source`` and ``calculate_mass_source``.
 
+        Returns ``{"X": [...], "Y": [...]}`` for 3D models and ``{"X": [...]}`` for 2D models.
         Mass lumped at the restrained base carries no seismic inertia force and is excluded from
         above-base story weights (unless ``base_elevation`` is itself included in ``elevations``).
         """
+        is_2d = detect_model_dimensionality(model) == "2d"
         if not elevations:
-            return []
+            return {"X": []} if is_2d else {"X": [], "Y": []}
 
         active_units = self.get_units(model)
-        base_elev_val: Optional[float] = None
-        if base_elevation is not None:
-            base_elev_val = float(base_elevation)
-        elif getattr(model, "base_elevation", None) is not None:
-            base_elev_val = float(model.base_elevation)
-        elif getattr(model, "supports", None):
-            base_elev_val = resolve_base_elevation(model, messages=self.messages)
+        base_elev_val = resolve_mass_base_elevation(
+            model, base_elevation=base_elevation, messages=self.messages
+        )
 
         asce7_ms = create_asce7_mass_source(
             model,
@@ -509,7 +482,7 @@ class LoadGenerator:
         stories: Optional[List[Story]] = None,
         base_elevation: Optional[float] = None,
         mass_source: Optional[Union[Any, str]] = None,
-        story_weights: Optional[List[float]] = None,
+        story_weights: Optional[Union[List[float], Dict[str, List[float]]]] = None,
         custom_period: Optional[float] = None,
         distribution: str = "face",
         storage_live_cases: Optional[List[str]] = None,
@@ -517,16 +490,17 @@ class LoadGenerator:
         snow_cases: Optional[List[str]] = None,
         flat_roof_snow_pressure: float = 0.0,
         equipment_cases: Optional[List[str]] = None,
-    ) -> Tuple[Union[LoadCase, List[LoadCase]], StoryForceResult]:
+    ) -> Tuple[Union[LoadCase, List[LoadCase]], Union[StoryForceResult, Dict[str, StoryForceResult]]]:
         """
-        Apply ASCE 7 Equivalent Lateral Force (ELF) seismic loads to floor joints.
+        Apply ASCE 7-22 Equivalent Lateral Force (ELF) seismic loads to floor joints.
 
-        Computes exact model-derived story seismic weights from mass sources, dead loads,
-        and element sections per ASCE 7-22 Section 12.7.2, and determines design base shear V
-        and story lateral forces Fx. Supports 2D and 3D directional seismic ('X', 'Y', or 'both').
+        Computes exact directional story seismic weights per ASCE 7-22 §12.7.2 (W_X and W_Y,
+        D4 Rule R1), base shear V = Cs * W (§12.8.1), and vertical distribution Fx (§12.8.3)
+        independently for each requested horizontal direction.
 
-        When direction='both' in 3D models, two separate and independent load cases are generated
-        (e.g. 'EQ_X' and 'EQ_Y') so that orthogonal seismic loads do not act simultaneously.
+        When ``direction='both'`` in 3D models, two separate and independent load cases are generated
+        (e.g. 'EQ_X' built with W_X and 'EQ_Y' built with W_Y) so orthogonal seismic loads do not act
+        simultaneously.
 
         Parameters
         ----------
@@ -536,28 +510,31 @@ class LoadGenerator:
             Seismic design criteria (sds, sd1, r_factor, importance_factor, tl, system_type, s1).
             Required; site parameters (sds, sd1) have no default.
         direction : str, optional
-            Seismic loading direction: 'X', 'Y', or 'both' (default: 'both').
+            Seismic loading direction: ``'X'``, ``'Y'``, or ``'both'`` (default: ``'both'``).
         seismic_case_id : str, optional
-            Custom load case ID. If direction='both', suffixes '_X' and '_Y' are appended
-            (e.g. 'EQ' -> 'EQ_X', 'EQ_Y'). Defaults to 'EQ_X' and 'EQ_Y'.
+            Custom load case ID. If ``direction='both'``, suffixes ``'_X'`` and ``'_Y'`` are appended
+            (e.g. ``'EQ'`` -> ``'EQ_X'``, ``'EQ_Y'``). Defaults to ``'EQ_X'`` and ``'EQ_Y'``.
         stories : List[Story], optional
             Named stories above base. Inferred automatically from geometry if None.
         base_elevation : float, optional
-            Base datum elevation for ASCE 7-22 §12.8.3 h_x measurements. Uses model.base_elevation
+            Base datum elevation for ASCE 7-22 §12.8.3 ``h_x`` measurements. Uses ``model.base_elevation``
             when omitted, or infers from lowest supports with a message in ``self.messages``.
         mass_source : MassSource, dict, or str, optional
             Mass source specification defining load multipliers and element self-mass.
-            If None, uses model.mass_source or derives weights from dead load cases.
-        story_weights : List[float], optional
-            Directly specified story seismic weights W_i. Overrides automatic calculation if provided.
+            If None, uses ``model.mass_source`` or derives weights from dead load cases.
+        story_weights : List[float] or Dict[str, List[float]], optional
+            Directly specified story seismic weights ``W_i`` (either a single list applied to the
+            requested direction(s), or a per-direction dict such as ``{"X": [...], "Y": [...]}``
+            for unequal directional masses). Overrides automatic calculation if provided.
         custom_period : float, optional
-            Calculated or modal fundamental period T (s). Subject to upper limit Cu*Ta per ASCE 7 Section 12.8.2.
+            Calculated or modal fundamental period ``T`` (s). Subject to upper limit ``Cu * Ta`` per
+            ASCE 7 Section 12.8.2.
         distribution : str, optional
             Horizontal distribution pattern of story lateral forces among floor nodes on floors
             without a rigid diaphragm:
-            - 'face' (default): distributes story force equally across nodes on the exterior boundary
+            - ``'face'`` (default): distributes story force equally across nodes on the exterior boundary
               frame face along the loading direction (min x for X-direction, min y for Y-direction).
-            - 'uniform': distributes story force equally across all floor nodes at that story elevation.
+            - ``'uniform'``: distributes story force equally across all floor nodes at that story elevation.
             Floors constrained by a rigid Z-diaphragm always distribute story lateral force in
             proportion to each node's seismic mass so the resultant passes through the floor center of
             mass per ASCE 7-22 §12.8.4.1.
@@ -568,27 +545,42 @@ class LoadGenerator:
         snow_cases : List[str], optional
             Load case IDs for snow load (15% factor if Pf > 45 psf / 2.16 kPa per Section 12.7.2 Item 4).
         flat_roof_snow_pressure : float, default=0.0
-            Flat roof snow pressure Pf.
+            Flat roof snow pressure ``Pf``.
         equipment_cases : List[str], optional
             Load case IDs for permanent operating equipment (100% factor per Section 12.7.2 Item 3).
 
         Returns
         -------
-        Tuple[Union[LoadCase, List[LoadCase]], StoryForceResult]
-            - Generated LoadCase (or list of [case_x, case_y] if direction='both')
-            - StoryForceResult dataclass with base shear, Cs, period, total weight, and story forces.
+        Tuple[Union[LoadCase, List[LoadCase]], Union[StoryForceResult, Dict[str, StoryForceResult]]]
+            - ``(case, elf_result)`` for a single direction (``'X'``, ``'Y'``, or ``'both'`` in 2D), or
+            - ``([case_x, case_y], {"X": elf_x, "Y": elf_y})`` when ``direction='both'`` in 3D.
         """
-        from struct_core import vertical_axis as get_vertical_axis
         model = self._unwrap_model(model_or_project)
         active_units = self.get_units(model_or_project)
-        v_axis = get_vertical_axis(model)
         is_3d = detect_model_dimensionality(model) == "3d"
+        v_axis = resolve_vertical_axis(model, is_3d=is_3d)
 
         dist_choice = distribution.lower().strip()
         if dist_choice not in ("face", "uniform"):
             raise ValueError(
                 f"Invalid distribution '{distribution}'. Must be 'face' or 'uniform'."
             )
+
+        dir_choice = direction.upper().strip()
+        do_x = dir_choice in ("X", "BOTH")
+        do_y = dir_choice in ("Y", "BOTH")
+
+        if do_y and not is_3d:
+            if dir_choice == "Y":
+                raise ValueError(
+                    "Y-direction lateral seismic load is not applicable to 2D models where Y is the vertical gravity axis."
+                )
+            do_y = False
+
+        if not do_x and not do_y:
+            raise ValueError(f"Invalid direction '{direction}'. Must be 'X', 'Y', or 'both'.")
+
+        active_dirs: List[str] = (["X"] if do_x else []) + (["Y"] if do_y else [])
 
         self.messages = []
         base_elev = (
@@ -597,25 +589,46 @@ class LoadGenerator:
             else resolve_base_elevation(model, messages=self.messages)
         )
         story_list = list(stories) if stories else self.detect_stories(model)
-        if not story_list:
+        if not story_list or not any(float(s.elevation) > base_elev + 1e-9 for s in story_list):
             raise ValueError(
-                "No stories detected in model. Specify stories or ensure model geometry has defined floor levels."
+                f"No story elevation lies above base_elevation={base_elev}; ASCE 7-22 §12.7.2 effective seismic "
+                "weight W above the base and §12.8.3 ELF heights h_x are not defined."
+            )
+        node_elevs = [float(getattr(n, "z", 0.0)) if v_axis == "z" else float(n.y) for n in model.nodes]
+        if not node_elevs or max(node_elevs) <= base_elev + 1e-9:
+            raise ValueError(
+                f"No model elevation lies above base_elevation={base_elev}; ASCE 7-22 §12.7.2 effective seismic "
+                "weight W above the base is not defined for a single-elevation model."
             )
         elevations = [float(s.elevation) for s in story_list]
 
-        # Calculate exact story weights from explicit input, mass source, or MS_ASCE7
+        # Calculate exact directional story weights from explicit input, mass source, or MS_ASCE7
         ms_res: Optional[MassSourceResult] = None
         if story_weights is not None:
-            exact_weights = list(story_weights)
+            if isinstance(story_weights, dict):
+                sw_upper = {str(k).upper(): list(v) for k, v in story_weights.items()}
+                missing_dirs = [d for d in active_dirs if d not in sw_upper]
+                if missing_dirs:
+                    raise ValueError(
+                        f"story_weights dict is missing direction(s) {missing_dirs}."
+                    )
+                weights_by_dir: Dict[str, List[float]] = {d: sw_upper[d] for d in active_dirs}
+            else:
+                weights_by_dir = {d: list(story_weights) for d in active_dirs}
         elif mass_source is not None or getattr(model, "mass_source", None) is not None:
             ms_target = mass_source if mass_source is not None else getattr(model, "mass_source", None)
             ms_res = calculate_mass_source(
                 model, mass_source=ms_target, units=active_units, base_elevation=base_elev
             )
-            exact_weights = self._story_weights_from_mass_source(
+            if not ms_res.above_base_seismic_weight:
+                raise ValueError(
+                    "ASCE 7-22 §12.7.2 effective seismic weight W above the base is not defined for this model "
+                    "(no elevation lies above the base)."
+                )
+            weights_by_dir = self._story_weights_from_mass_source(
                 model, ms_res, elevations, base_elevation=base_elev
             )
-            if sum(exact_weights) <= 1e-3:
+            if all(sum(weights_by_dir.get(d, [])) <= 1e-3 for d in active_dirs):
                 asce7_ms = create_asce7_mass_source(
                     model,
                     storage_live_case_ids=storage_live_cases,
@@ -630,7 +643,12 @@ class LoadGenerator:
                 ms_res = calculate_mass_source(
                     model, mass_source=asce7_ms, units=active_units, base_elevation=base_elev
                 )
-                exact_weights = self._story_weights_from_mass_source(
+                if not ms_res.above_base_seismic_weight:
+                    raise ValueError(
+                        "ASCE 7-22 §12.7.2 effective seismic weight W above the base is not defined for this model "
+                        "(no elevation lies above the base)."
+                    )
+                weights_by_dir = self._story_weights_from_mass_source(
                     model, ms_res, elevations, base_elevation=base_elev
                 )
         else:
@@ -648,15 +666,22 @@ class LoadGenerator:
             ms_res = calculate_mass_source(
                 model, mass_source=asce7_ms, units=active_units, base_elevation=base_elev
             )
-            exact_weights = self._story_weights_from_mass_source(
+            if not ms_res.above_base_seismic_weight:
+                raise ValueError(
+                    "ASCE 7-22 §12.7.2 effective seismic weight W above the base is not defined for this model "
+                    "(no elevation lies above the base)."
+                )
+            weights_by_dir = self._story_weights_from_mass_source(
                 model, ms_res, elevations, base_elevation=base_elev
             )
 
-        # Ensure model has defined dead loads/sections
-        if sum(exact_weights) <= 1e-3:
-            raise ValueError(
-                "Model has zero effective seismic weight W. Ensure dead load cases, member sections, or materials are defined on the model."
-            )
+        # Ensure every requested direction has positive effective seismic weight (ASCE 7-22 §12.7.2 / §12.8.1)
+        for d in active_dirs:
+            if sum(weights_by_dir.get(d, [])) <= 1e-3:
+                raise ValueError(
+                    f"Model has zero effective seismic weight W in direction '{d}'. "
+                    "Ensure dead load cases, nodal added_mass, member sections, or materials are defined."
+                )
 
         if params is None:
             raise ValueError(
@@ -664,14 +689,17 @@ class LoadGenerator:
             )
         seismic_params = params
 
-        elf_result = calculate_seismic_elf(
-            stories=story_list,
-            story_weights=exact_weights,
-            params=seismic_params,
-            base_elevation=base_elev,
-            units=active_units,
-            custom_period=custom_period,
-        )
+        elf_by_dir: Dict[str, StoryForceResult] = {
+            d: calculate_seismic_elf(
+                stories=story_list,
+                story_weights=weights_by_dir[d],
+                params=seismic_params,
+                base_elevation=base_elev,
+                units=active_units,
+                custom_period=custom_period,
+            )
+            for d in active_dirs
+        }
 
         # Resolve per-node lumped seismic masses only if the model defines horizontal rigid diaphragms
         nodes_map = {n.id: n for n in model.nodes}
@@ -778,47 +806,31 @@ class LoadGenerator:
                 f"to nodal seismic mass so the resultant acts at the center of mass (ASCE 7-22 §12.8.4.1)."
             )
 
-        dir_choice = direction.upper().strip()
-        do_x = dir_choice in ("X", "BOTH")
-        do_y = dir_choice in ("Y", "BOTH")
-
-        if do_y and not is_3d:
-            if dir_choice == "Y":
-                raise ValueError(
-                    "Y-direction lateral seismic load is not applicable to 2D models where Y is the vertical gravity axis."
-                )
-            do_y = False
-
-        if not do_x and not do_y:
-            raise ValueError(f"Invalid direction '{direction}'. Must be 'X', 'Y', or 'both'.")
-
-        cases_created: List[LoadCase] = []
-
+        case_id_by_dir: Dict[str, str] = {}
         if do_x and do_y:
             base_id = seismic_case_id.rstrip("_XY") if seismic_case_id else "EQ"
-            case_id_x = f"{base_id}_X"
-            case_id_y = f"{base_id}_Y"
+            case_id_by_dir = {"X": f"{base_id}_X", "Y": f"{base_id}_Y"}
         elif do_x:
-            case_id_x = seismic_case_id or "EQ_X"
-            case_id_y = None
+            case_id_by_dir = {"X": seismic_case_id or "EQ_X"}
         else:
-            case_id_x = None
-            case_id_y = seismic_case_id or "EQ_Y"
+            case_id_by_dir = {"Y": seismic_case_id or "EQ_Y"}
 
-        if do_x:
-            point_loads_x: List[PointLoad] = []
+        cases_created: List[LoadCase] = []
+        for axis_dir in active_dirs:
+            cid = case_id_by_dir[axis_dir]
+            elf_dir = elf_by_dir[axis_dir]
+            pts: List[PointLoad] = []
             for idx, elev in enumerate(elevations):
-                point_loads_x.extend(_story_point_loads(elev, elf_result.story_forces[idx + 1], "X"))
-
-            case_x = LoadCase(
-                id=case_id_x,
-                name="Seismic Load (ASCE 7 ELF - X)",
+                pts.extend(_story_point_loads(elev, elf_dir.story_forces[idx + 1], axis_dir))
+            case_obj = LoadCase(
+                id=cid,
+                name=f"Seismic Load (ASCE 7 ELF - {axis_dir})",
                 load_type="seismic",
-                direction="X",
-                point_loads=point_loads_x,
+                direction=axis_dir,
+                point_loads=pts,
                 auto_load="ASCE 7-22",
                 seismic_params={
-                    "direction": "X",
+                    "direction": axis_dir,
                     "sds": float(seismic_params.sds),
                     "sd1": float(seismic_params.sd1),
                     "s1": float(seismic_params.s1) if getattr(seismic_params, "s1", None) is not None else None,
@@ -828,51 +840,19 @@ class LoadGenerator:
                     "site_class": str(getattr(seismic_params, "site_class", "D") or "D"),
                     "system_type": str(getattr(seismic_params, "system_type", "rc_smf") or "rc_smf"),
                     "method": int(getattr(seismic_params, "method", 2) or 2),
-                    "base_shear": float(elf_result.base_shear),
-                    "weight_used": float(elf_result.total_weight),
-                    "period_used": float(elf_result.ta or elf_result.period),
-                    "coeff_used": float(elf_result.cs),
+                    "base_shear": float(elf_dir.base_shear),
+                    "weight_used": float(elf_dir.total_weight),
+                    "period_used": float(elf_dir.ta or elf_dir.period),
+                    "coeff_used": float(elf_dir.cs),
                 },
             )
-            model.load_cases = [lc for lc in model.load_cases if lc.id != case_id_x]
-            model.load_cases.append(case_x)
-            cases_created.append(case_x)
+            model.load_cases = [lc for lc in model.load_cases if lc.id != cid]
+            model.load_cases.append(case_obj)
+            cases_created.append(case_obj)
 
-        if do_y:
-            point_loads_y: List[PointLoad] = []
-            for idx, elev in enumerate(elevations):
-                point_loads_y.extend(_story_point_loads(elev, elf_result.story_forces[idx + 1], "Y"))
-
-            case_y = LoadCase(
-                id=case_id_y,
-                name="Seismic Load (ASCE 7 ELF - Y)",
-                load_type="seismic",
-                direction="Y",
-                point_loads=point_loads_y,
-                auto_load="ASCE 7-22",
-                seismic_params={
-                    "direction": "Y",
-                    "sds": float(seismic_params.sds),
-                    "sd1": float(seismic_params.sd1),
-                    "s1": float(seismic_params.s1) if getattr(seismic_params, "s1", None) is not None else None,
-                    "tl": float(seismic_params.tl) if getattr(seismic_params, "tl", None) is not None else None,
-                    "r_factor": float(getattr(seismic_params, "r_factor", 8.0) or 8.0),
-                    "importance_factor": float(getattr(seismic_params, "importance_factor", 1.0) or 1.0),
-                    "site_class": str(getattr(seismic_params, "site_class", "D") or "D"),
-                    "system_type": str(getattr(seismic_params, "system_type", "rc_smf") or "rc_smf"),
-                    "method": int(getattr(seismic_params, "method", 2) or 2),
-                    "base_shear": float(elf_result.base_shear),
-                    "weight_used": float(elf_result.total_weight),
-                    "period_used": float(elf_result.ta or elf_result.period),
-                    "coeff_used": float(elf_result.cs),
-                },
-            )
-            model.load_cases = [lc for lc in model.load_cases if lc.id != case_id_y]
-            model.load_cases.append(case_y)
-            cases_created.append(case_y)
-
-        ret_case = cases_created[0] if len(cases_created) == 1 else cases_created
-        return ret_case, elf_result
+        if len(cases_created) == 1:
+            return cases_created[0], elf_by_dir[active_dirs[0]]
+        return cases_created, elf_by_dir
 
     def apply_lateral_wind(
         self,
@@ -891,11 +871,10 @@ class LoadGenerator:
         Supports directional wind ('X', 'Y', or 'both'). ``basic_wind_speed`` (the site's mapped V) and
         ``tributary_width`` (the loaded width of the frame, model length unit) are required.
         """
-        from struct_core import vertical_axis as get_vertical_axis
         model = self._unwrap_model(model_or_project)
         active_units = self.get_units(model_or_project)
-        v_axis = get_vertical_axis(model)
         is_3d = detect_model_dimensionality(model) == "3d"
+        v_axis = resolve_vertical_axis(model, is_3d=is_3d)
 
         self.messages = []
         base_elev = (

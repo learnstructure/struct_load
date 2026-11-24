@@ -215,9 +215,9 @@ def demo_model_derived_seismic_weight():
     weights = generator.calculate_model_seismic_weight(model, elevations)
 
     print(f"Calculated story seismic weights directly from model elements and dead load cases:")
-    print(f"  Floor 1 (Z = 3.5 m): W_1 = {weights[0]:.2f} kN")
-    print(f"  Roof    (Z = 7.0 m): W_2 = {weights[1]:.2f} kN")
-    print(f"  Total Seismic Weight W = {sum(weights):.2f} kN")
+    print(f"  Floor 1 (Z = 3.5 m): W_1 = {weights['X'][0]:.2f} kN")
+    print(f"  Roof    (Z = 7.0 m): W_2 = {weights['X'][1]:.2f} kN")
+    print(f"  Total Seismic Weight W_X = {sum(weights['X']):.2f} kN")
 
     # Apply lateral seismic using the generator
     params = SeismicParameters(sds=1.0, sd1=0.5, site_class="D", risk_category="II", r_factor=8.0)

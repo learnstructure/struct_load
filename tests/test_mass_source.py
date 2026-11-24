@@ -89,9 +89,9 @@ def test_mass_source_load_combinations(sample_2d_portal_model):
 
     res = calculate_mass_source(model, mass_source=ms)
 
-    assert res.total_seismic_weight == pytest.approx(157.5, rel=1e-4)
+    assert res.total_seismic_weight["X"] == pytest.approx(157.5, rel=1e-4)
     expected_mass = 157.5 / 9.80665
-    assert res.total_mass == pytest.approx(expected_mass, rel=1e-4)
+    assert res.total_mass["X"] == pytest.approx(expected_mass, rel=1e-4)
 
     # Member distributed loads are lumped to end nodes via consistent static end reactions
     # (for symmetric uniform loads: 50% to N3, 50% to N4).
@@ -107,8 +107,9 @@ def test_mass_source_with_element_self_mass(sample_2d_portal_model):
     Concrete density = 2400 kg/m^3. Section A = 0.4 * 0.4 = 0.16 m^2.
     Column height = 4 m (two columns = 8 m). Beam span = 6 m. Total length = 14 m.
     Volume = 14 * 0.16 = 2.24 m^3.
-    Self mass = 2.24 * 2400 = 5376 kg = 5.376 tonnes.
-    Self weight = 5.376 * 9.80665 = 52.72 kN.
+    Self mass = 2.24 * 2400 = 5376 kg = 5.376 tonnes (whole assembled mass).
+    Restrained base (y = 0) holds lower half of two columns = 2 * 2 * 0.16 * 2400 = 1.536 tonnes.
+    Above-base seismic mass (Story1, y = 4) = 5.376 - 1.536 = 3.840 tonnes.
     """
     model = sample_2d_portal_model
     ms = MassSource(
@@ -120,8 +121,8 @@ def test_mass_source_with_element_self_mass(sample_2d_portal_model):
 
     res = calculate_mass_source(model, mass_source=ms)
 
-    assert res.total_mass == pytest.approx(5.376, rel=1e-3)
-    assert res.total_seismic_weight == pytest.approx(5.376 * 9.80665, rel=1e-3)
+    assert res.total_mass["X"] == pytest.approx(5.376, rel=1e-3)
+    assert res.total_seismic_weight["X"] == pytest.approx(3.840 * 9.80665, rel=1e-3)
     # Center of mass X should be 3.0 m (symmetric frame)
     assert res.center_of_mass[0] == pytest.approx(3.0, abs=1e-4)
 
@@ -196,7 +197,7 @@ def test_asce7_mass_source_storage_vs_general_live():
     # Equipment: 8 * 6 = 48 kN
     # Total W = 120 + 45 + 30 + 48 = 243 kN
     res = calculate_mass_source(model, mass_source=ms)
-    assert res.total_seismic_weight == pytest.approx(243.0, rel=1e-4)
+    assert res.total_seismic_weight["X"] == pytest.approx(243.0, rel=1e-4)
 
 
 def test_asce7_mass_source_snow_threshold():
@@ -229,7 +230,7 @@ def test_asce7_mass_source_snow_threshold():
     assert "SNOW" not in factors_low
 
     res_low = calculate_mass_source(model, mass_source=ms_low_snow)
-    assert res_low.total_seismic_weight == pytest.approx(60.0, rel=1e-4)  # 10 kN/m * 6 m = 60 kN
+    assert res_low.total_seismic_weight["X"] == pytest.approx(60.0, rel=1e-4)  # 10 kN/m * 6 m = 60 kN
 
     # Case B: Heavy snow load Pf = 2.5 kPa (> 2.16 kPa threshold) -> 15% snow
     ms_heavy_snow = create_asce7_mass_source(
@@ -242,7 +243,7 @@ def test_asce7_mass_source_snow_threshold():
 
     # Total W = Dead (60 kN) + 0.15 * Snow (12 * 6 = 72 kN) = 60 + 10.8 = 70.8 kN
     res_heavy = calculate_mass_source(model, mass_source=ms_heavy_snow)
-    assert res_heavy.total_seismic_weight == pytest.approx(70.8, rel=1e-4)
+    assert res_heavy.total_seismic_weight["X"] == pytest.approx(70.8, rel=1e-4)
 
 
 
@@ -271,8 +272,10 @@ def test_mass_source_skips_self_weight_loads_when_element_mass_included():
 
     g = 9.80665
     self_weight = 2400.0 * g / 1000.0 * 0.16 * (4.0 + 4.0 + 6.0)
+    base_half_cols = 2400.0 * g / 1000.0 * 0.16 * (2.0 + 2.0)
     sdl = 1.5 * 5.0 * 6.0
-    assert res.total_seismic_weight == pytest.approx(self_weight + sdl, rel=1e-6)
+    assert res.total_mass["X"] * g == pytest.approx(self_weight + sdl, rel=1e-6)
+    assert res.total_seismic_weight["X"] == pytest.approx(self_weight - base_half_cols + sdl, rel=1e-6)
 
 
 def test_element_mass_and_weight_modifiers_act_as_in_sap2000():
@@ -283,6 +286,8 @@ def test_element_mass_and_weight_modifiers_act_as_in_sap2000():
 
     def model(mods):
         return StructuralModel(
+            dimension="3D",
+            vertical_axis="Z",
             nodes=[Node(id="A", x=0.0, y=0.0, z=0.0), Node(id="B", x=4.0, y=0.0, z=0.0)],
             materials=[ElasticMaterial(id="C", E=25e6, unit_weight=24.0)],
             sections=[RectangularSection(id="R", material_id="C", b=0.3, h=0.5)],
@@ -295,7 +300,7 @@ def test_element_mass_and_weight_modifiers_act_as_in_sap2000():
         return -calculate_self_weight(model(mods), units="kN, m").element_loads[0].wz
 
     def mass(mods):
-        return calculate_mass_source(model(mods), units="kN, m").total_mass
+        return calculate_mass_source(model(mods), units="kN, m").total_mass["X"]
 
     assert weight(None) == pytest.approx(24.0 * 0.15)
     assert weight({"weight": 0.5}) == pytest.approx(0.5 * weight(None))
@@ -315,6 +320,8 @@ def test_nodal_added_mass_converted_to_consistent_units():
     from struct_core import Support
 
     model = StructuralModel(
+        dimension="3D",
+        vertical_axis="Z",
         units="kN, m",
         nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
                                                                   added_mass=NodalMass(ux=10_000.0, uy=10_000.0, uz=10_000.0))],
@@ -326,8 +333,8 @@ def test_nodal_added_mass_converted_to_consistent_units():
     ms = MassSource(id="MS", include_element_mass=False, include_added_mass=True, factors=[])
     res = calculate_mass_source(model, mass_source=ms, units="kN, m")
     assert res.nodal_masses["2"] == pytest.approx((10.0, 10.0, 10.0), rel=1e-9)
-    assert res.total_mass == pytest.approx(10.0, rel=1e-9)
-    assert res.total_seismic_weight == pytest.approx(10.0 * 9.80665, rel=1e-9)
+    assert res.total_mass == pytest.approx({"X": 10.0, "Y": 10.0, "Z": 10.0}, rel=1e-9)
+    assert res.total_seismic_weight == pytest.approx({"X": 10.0 * 9.80665, "Y": 10.0 * 9.80665}, rel=1e-9)
 
 
 def test_asymmetric_member_loads_lumped_by_consistent_end_reactions():
@@ -410,6 +417,8 @@ def test_explicit_zero_density_material_allowed_while_missing_density_refused():
         material_weight_density(mat_missing, units)
 
     model = StructuralModel(
+        dimension="3D",
+        vertical_axis="Z",
         units="kN, m",
         nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
                                                                   added_mass=NodalMass(ux=5000.0, uy=5000.0, uz=5000.0))],
@@ -422,7 +431,7 @@ def test_explicit_zero_density_material_allowed_while_missing_density_refused():
     assert sw.element_loads == []
     ms = MassSource(id="MS", include_element_mass=True, include_added_mass=True, factors=[])
     res = calculate_mass_source(model, mass_source=ms, units="kN, m")
-    assert res.total_mass == pytest.approx(5.0, rel=1e-12)
+    assert res.total_mass["X"] == pytest.approx(5.0, rel=1e-12)
 
 
 def test_base_mass_excluded_consistently_with_or_without_explicit_base_elevation():
@@ -468,9 +477,11 @@ def test_base_mass_excluded_consistently_with_or_without_explicit_base_elevation
 
     res_exp = calculate_mass_source(m_explicit, mass_source=ms)
     res_inf = calculate_mass_source(m_inferred, mass_source=ms)
-    assert res_exp.story_weights[4.0] == pytest.approx(expected_story1_w, rel=1e-6)
-    assert res_inf.story_weights[4.0] == pytest.approx(expected_story1_w, rel=1e-6)
-    assert res_inf.story_weights[0.0] == pytest.approx(15.36, rel=1e-6)
+    assert res_exp.story_weights["X"][4.0] == pytest.approx(expected_story1_w, rel=1e-6)
+    assert res_inf.story_weights["X"][4.0] == pytest.approx(expected_story1_w, rel=1e-6)
+    assert res_exp.total_seismic_weight["X"] == pytest.approx(expected_story1_w, rel=1e-6)
+    assert res_inf.total_seismic_weight["X"] == pytest.approx(expected_story1_w, rel=1e-6)
+    assert res_inf.story_weights["X"][0.0] == pytest.approx(15.36, rel=1e-6)
     assert any("lowest support" in msg for msg in res_inf.messages)
 
     params = SeismicParameters(sds=1.0, sd1=0.4, site_class="D", risk_category="II", r_factor=8.0)

@@ -24,12 +24,13 @@ def test_model_derived_seismic_weight():
 
     elevations = [3.5, 7.0]
     story_weights = gen.calculate_model_seismic_weight(model, elevations)
-    assert len(story_weights) == 2
-    assert story_weights[0] > 0.0
-    assert story_weights[1] > 0.0
+    assert set(story_weights) == {"X", "Y"}
+    assert len(story_weights["X"]) == 2
+    assert story_weights["X"][0] > 0.0
+    assert story_weights["X"][1] > 0.0
 
     # Total weight should equal sum of story weights
-    total_w = sum(story_weights)
+    total_w = sum(story_weights["X"])
     assert total_w > 100.0  # reasonable for 2-story building frame
 
 
@@ -52,6 +53,7 @@ def test_apply_lateral_seismic_3d_both_directions():
 
     assert isinstance(cases, list)
     assert len(cases) == 2
+    assert isinstance(elf_res, dict) and set(elf_res) == {"X", "Y"}
     case_ids = {c.id for c in cases}
     assert "EQ_X" in case_ids
     assert "EQ_Y" in case_ids

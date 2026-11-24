@@ -4,13 +4,14 @@
 The fixture holds the projects in the former schema (one translational mass m and one rotational inertia i per node).
 
 1. 3D: the former models, rebuilt with ux = uy = uz = m and rx = ry = rz = i on every node, give the fixture's
-   results bitwise. 2D: a 2D model has no UZ, RX, or RY (D3), so it is rebuilt with ux = uy = m and rz = i; the former
-   code filled the out-of-plane slot (index 2) of the nodal masses inconsistently (with the node mass, except under
-   lateral_only), so that slot is not compared. Its only reader was the mean total_mass, now the mean of the two
-   in-plane totals, which is checked by its exact floating-point relation. ``element_masses`` was removed: it could
-   only be filled by a read of an element field that struct_core never had.
-2. 3D with the new schema rules (unconnected rigid-diaphragm joint: no out-of-plane mass, D6) differs from (1) only in
-   the removed component and in the quantities computed from it, within the round-off bound of the sums involved.
+   results per horizontal direction (D4 Rule R1: total_seismic_weight, total_mass, story_masses, story_weights,
+   calculate_model_seismic_weight, and ELF StoryForceResult are keyed by direction; equal lateral masses give the
+   identical scalar values per direction). 2D: a 2D model has UX, UY, and RZ only (D3) and W_X only (D4 R1).
+2. Under lateral_only=True (marked ``expected_to_change`` in M0, updated in M3 for D5), vertical DOFs (UZ in 3D,
+   UY in 2D) are zeroed across all lumped mass including element half-masses, while horizontal totals, seismic
+   weights, story masses, center of mass, and rigid Z-diaphragm summaries are unchanged.
+3. 3D with D6 (unconnected joint CM1 with no out-of-plane mass) differs from (1) only in UZ of CM1 and
+   ``total_mass['Z']`` by exactly 8.0 t (D4 R1 seismic weights and horizontal COM no longer depend on UZ).
 """
 
 import copy
@@ -65,7 +66,7 @@ def load_results(p: Project) -> dict:
             "total_seismic_weight": r.total_seismic_weight,
             "total_mass": r.total_mass,
             "center_of_mass": list(r.center_of_mass),
-            "story_masses": {repr(k): v for k, v in r.story_masses.items()},
+            "story_masses": {d: {repr(k): v for k, v in sm.items()} for d, sm in r.story_masses.items()},
             "diaphragm_masses": {k: {"mass": d.mass, "mass_1": d.mass_1, "mass_2": d.mass_2, "weight": d.weight,
                                      "center_of_mass": list(d.center_of_mass),
                                      "rotational_inertia": d.rotational_inertia,
@@ -82,8 +83,15 @@ def load_results(p: Project) -> dict:
                                system_type=None)
     cases, sres = gen.apply_lateral_seismic(q, params=params, direction="both" if p.model.dimension == "3D" else "X")
     cases = cases if isinstance(cases, list) else [cases]
+    if isinstance(sres, dict):
+        res_payload = {
+            d: {k: v for k, v in vars(sr).items() if isinstance(v, (int, float, str, list, dict, type(None)))}
+            for d, sr in sres.items()
+        }
+    else:
+        res_payload = {k: v for k, v in vars(sres).items() if isinstance(v, (int, float, str, list, dict, type(None)))}
     out["elf"] = {
-        "result": {k: v for k, v in vars(sres).items() if isinstance(v, (int, float, str, list, dict, type(None)))},
+        "result": res_payload,
         "cases": {str(c.id): sorted([[str(pl.node_id), pl.fx, pl.fy, getattr(pl, "fz", 0.0), getattr(pl, "mz", 0.0)]
                                      for pl in c.point_loads]) for c in cases},
     }
@@ -95,61 +103,136 @@ def test_former_models_reproduce_the_m0_baseline_exactly(name):
     expected = copy.deepcopy(BASELINE["results"][name])
     is_2d = BASELINE["projects"][name]["model"].get("dimension") == "2D"
     actual = load_results(rebuild(BASELINE["projects"][name], new_schema_rules=is_2d))
+    vert_idx = 1 if is_2d else 2
+    vert_axis = "Y" if is_2d else "Z"
+    exp_dims = ("X",) if is_2d else ("X", "Y")
+
     for ms in ("default", "model_mass_source", "lateral_only"):
         exp, act = expected[ms], actual[ms]
         assert all(v == 0.0 for v in exp.pop("element_masses").values())
-        if is_2d:
+
+        if ms == "lateral_only":
+            # D5: vertical DOF is zeroed across nodal_masses and nodal_lumped_masses (including element half-masses)
             for key in ("nodal_masses", "nodal_lumped_masses"):
                 for nid in exp[key]:
-                    # Index 2 has no DOF in 2D; it never exceeds index 0, so max(m_vec) (center of mass, story masses,
-                    # story weights) is unchanged
-                    assert act[key][nid][2] <= act[key][nid][0]
+                    assert act[key][nid][vert_idx] == 0.0
+                    act[key][nid][vert_idx] = exp[key][nid][vert_idx]
+                    if is_2d:
+                        assert act[key][nid][2] == 0.0
+                        act[key][nid][2] = exp[key][nid][2]
+            assert act["total_mass"][vert_axis] == 0.0
+        elif is_2d:
+            for key in ("nodal_masses", "nodal_lumped_masses"):
+                for nid in exp[key]:
+                    assert act[key][nid][2] == 0.0
                     act[key][nid][2] = exp[key][nid][2]
-        if is_2d and ms != "lateral_only":
-            # Former: fl(fl(a + a + a) / 3) of three equal directional totals a, two roundings (at 3a and at /3), which
-            # can differ from a by an ulp. New: (a + a) / 2 = a exactly (doubling and halving change only the exponent).
-            a = act["total_mass"]
-            assert exp["total_mass"] == (a + a + a) / 3.0
-            assert exp["total_seismic_weight"] == ((a + a + a) / 3.0) * G
-            assert act["total_seismic_weight"] == a * G
-            # center_of_mass = fl(N / total) with the same numerator N in both: fl(cm * total) equals N within gamma(2)
-            for c_e, c_a in zip(exp["center_of_mass"], act["center_of_mass"]):
-                p_e, p_a = c_e * exp["total_mass"], c_a * a
-                assert abs(p_e - p_a) <= gamma(2) * (abs(p_e) + abs(p_a))
-            act["center_of_mass"] = exp["center_of_mass"]
-            act["total_mass"], act["total_seismic_weight"] = exp["total_mass"], exp["total_seismic_weight"]
+
+        # D4 Rule R1 + ASCE 7-22 §12.7.2: directional totals, seismic weights (above base), and story masses
+        model_dict = BASELINE["projects"][name]["model"]
+        base_elev = float(model_dict.get("base_elevation") or 0.0)
+        n_terms = len(model_dict["nodes"]) + len(model_dict.get("elements", []))
+        assert set(act["story_masses"]) == set(exp_dims)
+        for d in exp_dims:
+            for elev_k, exp_m in exp["story_masses"].items():
+                assert abs(act["story_masses"][d][elev_k] - exp_m) <= gamma(n_terms + 2) * (act["story_masses"][d][elev_k] + exp_m)
+
+        assert set(act["total_seismic_weight"]) == set(exp_dims)
+        a = act["total_mass"]["X"]
+        for d in exp_dims:
+            assert act["total_mass"][d] == a
+            m_base = act["story_masses"][d][repr(base_elev)]
+            assert abs(act["total_seismic_weight"][d] - (a - m_base) * G) <= gamma(n_terms + 4) * a * G
+            if ms != "lateral_only":
+                assert abs(exp["total_seismic_weight"] - (act["total_seismic_weight"][d] + m_base * G)) <= gamma(n_terms + 5) * exp["total_seismic_weight"]
+        if not is_2d and ms != "lateral_only":
+            assert act["total_mass"]["Z"] == a
+        assert exp["total_mass"] == (a + a + a) / 3.0 if ms != "lateral_only" else True
+        # Compare horizontal center_of_mass (and vertical z in 3D) against numerator N = fl(cm * total_M0) within gamma(2)
+        n_check = 2 if is_2d else 3
+        for idx_c in range(n_check):
+            p_e = exp["center_of_mass"][idx_c] * exp["total_mass"]
+            p_a = act["center_of_mass"][idx_c] * a
+            assert abs(p_e - p_a) <= gamma(2) * (abs(p_e) + abs(p_a))
+        if is_2d:
+            assert act["center_of_mass"][2] == 0.0
+
+        act["total_mass"] = exp["total_mass"]
+        act["total_seismic_weight"] = exp["total_seismic_weight"]
+        act["center_of_mass"] = exp["center_of_mass"]
+        act["story_masses"] = exp["story_masses"]
+
+    # calculate_model_seismic_weight and ELF StoryForceResult are keyed by direction in M3
+    exp_cw = expected["calculate_model_seismic_weight"]
+    act_cw = actual["calculate_model_seismic_weight"]
+    assert set(act_cw) == set(exp_dims)
+    for d in exp_dims:
+        assert act_cw[d] == exp_cw
+    actual["calculate_model_seismic_weight"] = exp_cw
+
+    if not is_2d:
+        exp_elf_res = expected["elf"]["result"]
+        act_elf_res = actual["elf"]["result"]
+        assert set(act_elf_res) == {"X", "Y"}
+        assert act_elf_res["X"] == exp_elf_res
+        assert act_elf_res["Y"] == exp_elf_res
+        actual["elf"]["result"] = exp_elf_res
+
     assert actual == expected
+
+
+@pytest.mark.parametrize("name", sorted(BASELINE["projects"]))
+def test_total_seismic_weight_equals_sum_of_elf_story_weights(name):
+    """ASCE 7-22 §12.7.2: MassSourceResult.total_seismic_weight[d] uses the same base rule as ELF
+    story weights (mass above the base times g) and excludes mass lumped at the restrained base.
+    """
+    model_dict = BASELINE["projects"][name]["model"]
+    is_2d = model_dict.get("dimension") == "2D"
+    base_elev = float(model_dict.get("base_elevation") or 0.0)
+    exp_dims = ("X",) if is_2d else ("X", "Y")
+    n_terms = len(model_dict["nodes"]) + len(model_dict.get("elements", []))
+
+    p = rebuild(BASELINE["projects"][name], new_schema_rules=True)
+    r = calculate_mass_source(p, mass_source=p.model.mass_source)
+    gen = LoadGenerator()
+    params = SeismicParameters(
+        sds=1.0, sd1=0.4, site_class="D", risk_category="II", r_factor=8.0, tl=8.0, system_type=None
+    )
+    _, sres = gen.apply_lateral_seismic(copy.deepcopy(p), params=params, direction="both" if not is_2d else "X")
+    n_stories = len(p.model.stories)
+
+    for d in exp_dims:
+        elf_d = sres if is_2d else sres[d]
+        above_exact = sum(w for e, w in r.story_weights[d].items() if e > base_elev + 1e-9)
+        assert r.total_seismic_weight[d] == pytest.approx(above_exact, rel=gamma(n_stories + 2), abs=0.0)
+        # ELF story weights are rounded to 2 decimal places per story by _story_weights_from_mass_source
+        assert abs(r.total_seismic_weight[d] - elf_d.total_weight) <= (
+            0.005 * n_stories + gamma(n_stories + 2) * r.total_seismic_weight[d]
+        )
+        above_rounded_sum = sum(round(w, 2) for e, w in r.story_weights[d].items() if e > base_elev + 1e-9)
+        assert elf_d.total_weight == pytest.approx(above_rounded_sum, rel=gamma(n_stories + 1), abs=0.0)
+        assert r.story_weights[d][base_elev] > 0.0
+        assert abs((r.total_mass[d] * G - r.story_weights[d][base_elev]) - r.total_seismic_weight[d]) <= (
+            gamma(n_terms + 4) * r.total_mass[d] * G
+        )
 
 
 @pytest.mark.parametrize("name", ["diaphragm_3d", "frame_3d"])
 def test_new_schema_rules_change_only_the_removed_components(name):
     former = load_results(rebuild(BASELINE["projects"][name], new_schema_rules=False))
     new = load_results(rebuild(BASELINE["projects"][name], new_schema_rules=True))
-    model = BASELINE["projects"][name]["model"]
-    n_terms = len(model["nodes"]) + len(model.get("elements", []))  # terms of each directional mass total
     for ms in ("default", "model_mass_source", "lateral_only"):
         f, n = former[ms], new[ms]
-        # The removed component: UZ of the unconnected joint CM1 (D6). Under lateral_only the vertical component is not
-        # counted in either model. CM1 has no element, so its lumped mass is its nodal mass.
-        removed = {"CM1": 8.0} if name == "diaphragm_3d" and ms != "lateral_only" else {}  # 8000 kg = 8 t (kN, m)
+        # D6 removes UZ (8000 kg = 8.0 t) from the unconnected joint CM1. Under D4 Rule R1, UZ does not enter
+        # W_X, W_Y, story_masses, center_of_mass, or diaphragm summaries, so only CM1[2] and total_mass['Z'] change.
+        removed = {"CM1": 8.0} if name == "diaphragm_3d" and ms != "lateral_only" else {}
         for nid, dm in removed.items():
             for key in ("nodal_masses", "nodal_lumped_masses"):
                 assert (f[key][nid][2], n[key][nid][2]) == (dm, 0.0)
                 n[key][nid][2] = f[key][nid][2]
         if removed:
-            t_f, t_n = f["total_mass"], n["total_mass"]
-            # total_mass = fl(fl(tx + ty + tz) / 3), each directional total a recursive sum of n_terms positive terms:
-            # |fl - exact| <= gamma(n_terms + 3) * total. The difference of the two totals is (8 t) / 3 within
-            # gamma(n_terms + 3) * (t_f + t_n), plus one rounding of the subtraction.
             dm = sum(removed.values())
-            assert abs((t_f - t_n) - dm / 3.0) <= gamma(n_terms + 3) * (t_f + t_n) + U * abs(t_f - t_n)
-            w_f, w_n = f["total_seismic_weight"], n["total_seismic_weight"]  # one more rounding (x g)
-            assert abs((w_f - w_n) - dm * G / 3.0) <= gamma(n_terms + 4) * (w_f + w_n) + U * abs(w_f - w_n)
-            # center_of_mass = fl(N / total): N = sum(max(mx, my, mz) x) is the same sum in both models (max is unchanged
-            # at CM1, where mx = my = 8 >= mz), so fl(cm * total) equals N within gamma(2) in each model.
-            for c_f, c_n in zip(f["center_of_mass"], n["center_of_mass"]):
-                p_f, p_n = c_f * t_f, c_n * t_n
-                assert abs(p_f - p_n) <= gamma(2) * (abs(p_f) + abs(p_n))
-            for key in ("total_mass", "total_seismic_weight", "center_of_mass"):
-                n[key] = f[key]
+            tz_f, tz_n = f["total_mass"]["Z"], n["total_mass"]["Z"]
+            n_terms = len(BASELINE["projects"][name]["model"]["nodes"]) + len(BASELINE["projects"][name]["model"].get("elements", []))
+            assert abs((tz_f - tz_n) - dm) <= gamma(n_terms + 1) * (tz_f + tz_n)
+            n["total_mass"]["Z"] = tz_f
     assert new == former

@@ -6,9 +6,44 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Added
+- `tests/test_directional_mass.py`: hand-computed M3 verification with IEEE-754 round-off bounds (`gamma_n`) covering
+  directional `W_X` / `W_Y` (D4 Rule R1, ASCE 7-22 §12.7.2), directional `story_masses`, `story_weights`, and
+  `center_of_mass` (`X_cm` weighted by `m_y`, `Y_cm` by `m_x`), 2D `W_X`-only and D3 out-of-plane added-mass refusal,
+  `lateral_only=True` across element half-masses, shells, and rigid `Z`/`X` diaphragms (`DiaphragmMassSummary` keeping
+  `RZ` only, matching `fem3d` `T^T M T`), flat shell slabs at `z = 0`, directional ELF base shear and vertical
+  distribution `C_vx` (ASCE 7-22 §12.8.1, §12.8.3, §12.8.4.1), and §12.8.7 stability coefficient independence from `W_X`/`W_Y`.
+
 ### Changed
-- `tests/test_diaphragms.py`: updated `test_diaphragm_mass_summary_x_y_axes_and_lateral_only` for `fem3d`'s M2 `lateral_only=True`
-  DOF mask on `UZ`, `RX`, and `RY` (`struct_core/DIRECTIONAL_MASS_PLAN.md`, D5) ahead of M3 updating `DiaphragmMassSummary`.
+- **Directional mass source, D4 Rule R1 effective seismic weight, and D5 `lateral_only` (`struct_core/DIRECTIONAL_MASS_PLAN.md`, M3):**
+  - `MassSourceResult.total_seismic_weight`, `story_masses`, and `story_weights` are now keyed per horizontal direction
+    (`"X"`, `"Y"` in 3D; `"X"` only in 2D); `total_seismic_weight` shares the single `story_masses_for_elevations`
+    base-exclusion rule with `LoadGenerator._story_weights_from_mass_source` so `W` represents mass above the
+    restrained base times `g` per ASCE 7-22 §12.7.2, equal to the sum of the ELF story weights. When no elevation lies
+    above the base (single-elevation horizontal models), `MassSourceResult.above_base_seismic_weight` is `False`,
+    `total_seismic_weight` falls back to whole-model horizontal mass times `g` with an explicit note in `messages`, and
+    `LoadGenerator.apply_lateral_seismic` refuses such models. `total_mass` keeps the
+    whole assembled translational mass (including mass at the restrained base) per active global axis (`"X"`, `"Y"`, `"Z"`
+    in 3D; `"X"`, `"Y"` in 2D). Vertical components and rotational inertias never enter `W`, story weights, or horizontal
+    `center_of_mass`.
+  - `calculate_mass_source` enforces D3 on 2D models (refusing nonzero `uz`, `rx`, `ry`), computes directional `center_of_mass`
+    (`X_cm` by `m_y`, `Y_cm` by `m_x`, `Z_cm` by `m_x + m_y`), and zeroes vertical mass on element half-masses in
+    `nodal_lumped_masses` and `RX`/`RY` inertias plus `UZ` mass in `DiaphragmMassSummary` under `lateral_only=True`.
+  - `LoadGenerator.calculate_model_seismic_weight` returns directional story weight dicts, and
+    `LoadGenerator.apply_lateral_seismic` builds `EQ_X` with `W_X` / X story weights and `EQ_Y` with `W_Y` / Y story
+    weights per ASCE 7-22 §12.7.2, §12.8.1, and §12.8.3 (returning a `{direction: StoryForceResult}` dict when
+    `direction="both"` in 3D), with its full `Parameters` docstring restored and updated for directional `story_weights`
+    and return values.
+  - `detect_model_dimensionality` (`engine/geometry.py`) recognizes models with `dimension=None` and `shell_elements`
+    or `diaphragms` as 3D: shells and rigid diaphragms exist only in 3D in `struct_core`/`fem2d`, whereas a coplanar
+    horizontal slab or diaphragm floor in a single `z = const` plane has zero `z`-span and previously fell back to
+    `"2d"`, dropping vertical `UZ` mass (`tests/test_geometry_3d.py`); `resolve_vertical_axis` keeps `detect_stories`
+    and `resolve_base_elevation` consistent on such coplanar 3D models.
+  - Restored `tests/test_diaphragms.py::test_diaphragm_mass_summary_x_y_axes_and_lateral_only` to one unified assertion
+    block matching `fem3d`'s `M_r` and `master_coords` for both `lateral_only=False` and `lateral_only=True`.
+  - Updated `tests/test_equal_mass_baseline.py` (equal-mass models match M0 baseline; verified `total_seismic_weight[d]`
+    equals the sum of ELF story weights for `frame_2d`, `frame_3d`, and `diaphragm_3d`; `lateral_only` and D6
+    differences verified against D4 R1 and D5) and existing tests and examples for directional outputs and above-base `W`.
 - `calculate_mass_source` reads the components of `struct_core.Node.added_mass` (`struct_core/DIRECTIONAL_MASS_PLAN.md`, M1): `ux`, `uy`, `uz` add to
   the nodal masses, with the vertical component left out under `lateral_only`; the rigid-diaphragm summary reads the
   inertia about the diaphragm normal. For a 2D model, `total_mass` is the mean of the two in-plane totals (its nodes

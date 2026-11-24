@@ -177,16 +177,17 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
     # 1 beam self-weight: 24.0 * 0.15 * 6.0 = 21.60 kN
     # SuperDead on beam: 10.0 * 6.0 = 60.00 kN -> total = 95.04 kN
     expected = 13.44 + 21.60 + 60.00
-    assert w_stories == [pytest.approx(expected, rel=1e-6)]
+    assert w_stories == {"X": [pytest.approx(expected, rel=1e-6)], "Y": [pytest.approx(expected, rel=1e-6)]}
 
     ms = create_asce7_mass_source(model, include_element_mass=True)
     ms_res = calculate_mass_source(model, mass_source=ms, units="kN, m", base_elevation=0.0)
-    assert ms_res.story_weights[3.5] == pytest.approx(expected, rel=1e-6)
-    assert ms_res.total_seismic_weight == pytest.approx(expected + 13.44, rel=1e-6)
+    assert ms_res.story_weights["X"][3.5] == pytest.approx(expected, rel=1e-6)
+    assert ms_res.total_seismic_weight["X"] == pytest.approx(expected, rel=1e-6)
+    assert ms_res.total_mass["X"] * ms_res.gravity_accel == pytest.approx(expected + 13.44, rel=1e-6)
 
     # Also verify materialized self-weight (is_self_weight=True) is not double-counted
     model_mat = model.model_copy(deep=True)
     apply_self_weight(model_mat, target_case_id="DEAD", units="kN, m")
     w_mat = gen.calculate_model_seismic_weight(model_mat, [3.5], base_elevation=0.0)
-    assert w_mat == [pytest.approx(expected, rel=1e-6)]
+    assert w_mat == {"X": [pytest.approx(expected, rel=1e-6)], "Y": [pytest.approx(expected, rel=1e-6)]}
 
