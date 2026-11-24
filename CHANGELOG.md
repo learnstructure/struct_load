@@ -6,6 +6,9 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- Documentation (`README.md`, M6): fixed `calculate_mass_source` / `total_seismic_weight` snippet and documented directional above-base `W_X, W_Y`, directional COM, and `lateral_only` support.
+
 ### Added
 - `tests/test_directional_mass.py`: hand-computed M3 verification with IEEE-754 round-off bounds (`gamma_n`) covering
   directional `W_X` / `W_Y` (D4 Rule R1, ASCE 7-22 §12.7.2), directional `story_masses`, `story_weights`, and

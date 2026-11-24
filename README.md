@@ -48,8 +48,8 @@ A building code load determination and management package for the [Structural En
     - Roof gardens: 100% ($1.0$, Item 5).
   - Commercial-grade mass source evaluation converting load cases into inertial mass ($m = \sum c_i W_i / g$). With `include_element_mass=True`, frame and shell loads flagged `is_self_weight` are skipped so element self-weight is counted once (`apply_gravity_loads` stores self-weight and superimposed dead as separate entries of the dead case).
   - `generate_combinations` applies the dead-load factor to every dead-type case (e.g. `DEAD` and `SuperDead`).
-  - Supports frame self-masses ($\rho \cdot A \cdot L$), shell self-masses and `ShellLoad` pressures (lumped to corner nodes via `struct_core.geometry.shell_corner_weights`, CSI §10.11), assigned nodal added masses (`Node.added_mass`, one value per translation), and load case forces (point loads, distributed loads, area loads, shell loads). Gravity and roof load generators (`apply_gravity_loads`, `apply_roof_loads`, `distribute_area_loads_to_beams`) apply to frame beams only, not shell elements.
-  - Calculates total seismic weight $W$, total inertial mass $M$, global Center of Mass $(X_{cm}, Y_{cm}, Z_{cm})$, and story-by-story mass distribution.
+  - Supports frame self-masses ($\rho \cdot A \cdot L$), shell self-masses and `ShellLoad` pressures (lumped to corner nodes via `struct_core.geometry.shell_corner_weights`, CSI §10.11), assigned nodal added masses (`Node.added_mass`, six directional components: `ux`, `uy`, `uz`, `rx`, `ry`, `rz`), and load case forces (point loads, distributed loads, area loads, shell loads). Gravity and roof load generators (`apply_gravity_loads`, `apply_roof_loads`, `distribute_area_loads_to_beams`) apply to frame beams only, not shell elements.
+  - Calculates per-direction above-base seismic weight $W_X, W_Y$, whole-model inertial mass $M_X, M_Y, M_Z$, directional Center of Mass $(X_{cm}, Y_{cm}, Z_{cm})$, and per-direction story masses and weights.
   - `create_asce7_mass_source(model, ...)` factory automatically configures code-compliant mass source from model load cases.
   - Directly consumed by `fem2d` and `fem3d` adapters for modal and response spectrum dynamic analysis.
 - **Seismic Design Category & Lateral Procedures (ASCE 7-22 Chapters 11 & 12)**:
@@ -177,6 +177,7 @@ apply_self_weight(project)  # supports in-place and return: project = apply_self
 
 ```python
 from struct_load import (
+    calculate_mass_source,
     create_asce7_mass_source,
     determine_seismic_design_category,
     calculate_accidental_torsion,
@@ -194,8 +195,8 @@ ms = create_asce7_mass_source(
     general_live_factor=0.0,    # General Live is 0%
     flat_roof_snow_pressure=1.2, # < 2.16 kPa (45 psf) -> 0% per Item 4
 )
-res = ms.evaluate(project.model)
-print(f"Total Seismic Weight: {res.total_weight:.2f} kN, Center of Mass: {res.center_of_mass}")
+res = calculate_mass_source(project.model, mass_source=ms)
+print(f"Seismic Weight (X/Y): {res.total_seismic_weight}, Center of Mass: {res.center_of_mass}")
 
 # Accidental Torsion & Amplification (Section 12.8.4)
 M_ta = calculate_accidental_torsion(fx=120.0, building_width=30.0, ax=1.0)  # 180 kN*m
