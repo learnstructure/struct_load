@@ -199,8 +199,8 @@ res = calculate_mass_source(project.model, mass_source=ms)
 print(f"Seismic Weight (X/Y): {res.total_seismic_weight}, Center of Mass: {res.center_of_mass}")
 
 # Accidental Torsion & Amplification (Section 12.8.4)
-M_ta = calculate_accidental_torsion(fx=120.0, building_width=30.0, ax=1.0)  # 180 kN*m
-ax = calculate_torsional_amplification(delta_max=0.025, delta_avg=0.018)    # Ax = 1.34
+M_ta = calculate_accidental_torsion(fx=120.0, perpendicular_dimension=30.0, ax=1.0)  # 180.0 kN*m
+ax_res = calculate_torsional_amplification(delta_max=0.025, delta_avg=0.018)         # ax_res.ax ~= 1.3395
 
 # Story Drift Verification (Section 12.12 & Table 12.12-1)
 drift_ok, delta, delta_a = check_story_drift_limit(

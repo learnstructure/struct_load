@@ -437,3 +437,22 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         abs=1e-9,
     )
     assert len(cx_only.point_loads) == 8
+
+
+def test_rigid_diaphragm_eligibility_canonical_in_struct_load():
+    import struct_agent.tools.diaphragms as agent_diaph
+    from struct_load import RigidDiaphragmEligibility, check_rigid_diaphragm_eligibility
+
+    # D7: single canonical location in struct_load, zero re-exports in struct_agent.tools.diaphragms
+    assert not hasattr(agent_diaph, "check_rigid_diaphragm_eligibility")
+    assert not hasattr(agent_diaph, "RigidDiaphragmEligibility")
+
+    proj = _asymmetric_2story_project(with_diaphragms=False)
+    elig_ok = check_rigid_diaphragm_eligibility(proj.model, slab_type="concrete_slab")
+    assert isinstance(elig_ok, RigidDiaphragmEligibility)
+    assert elig_ok.eligible is True
+    assert elig_ok.failed_conditions == []
+
+    elig_flex = check_rigid_diaphragm_eligibility(proj.model, slab_type="wood")
+    assert elig_flex.eligible is False
+    assert "diaphragm_construction" in elig_flex.failed_conditions

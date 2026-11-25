@@ -6,6 +6,14 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Added
+- **ASCE 7-22 §12.3.1.2 eligibility relocation & torsion helpers (`struct_load/ACCIDENTAL_TORSION_PLAN.md`, M1):**
+  - Moved `RigidDiaphragmEligibility` and `check_rigid_diaphragm_eligibility` from `struct_agent` into `codes/asce7_diaphragm.py` and exported them as the single canonical location from `struct_load` (`tests/test_diaphragms.py`).
+  - Added `TorsionalAmplificationResult`, `EdgeTirResult`, `evaluate_tir_from_edges`, and `evaluate_torsional_amplification_from_edges` in `codes/asce7_seismic.py` supporting extreme twist reversal (`avg <= 0`: unbounded TIR exceeding finite thresholds, $A_x = 3.0$ clamped per §12.8.4.3).
+
+### Changed
+- `calculate_accidental_torsion` and `calculate_torsional_amplification` (`codes/asce7_seismic.py`): removed premature `round(..., 3)` truncation, removed silent `ax` clamping in `calculate_accidental_torsion`, and replaced the `delta_avg <= 1e-9 -> 1.0` silent fallback in `calculate_torsional_amplification` with explicit `ValueError` validation and `TorsionalAmplificationResult` clamp reporting (`tests/test_codes.py`).
+
 ### Changed
 - **ASCE 7-22 §12.7.2 item 4 snow threshold (`engine/mass_source.py`, M6 follow-up):** converted the primary `45 lb/ft^2` threshold directly to the model's pressure unit via `conversion_factor("lb, ft", active_units, "pressure")` (replacing the rounded `2.16 kN/m^2`) and enforced strict `p_f > threshold` with a `1 + 1e-12` round-off tolerance so `p_f = 45 psf` does not trigger the `0.15` snow mass factor (`tests/test_mass_source.py::test_asce7_mass_source_snow_threshold_45_psf_boundary`).
 - Documentation (`README.md`, M6): fixed `calculate_mass_source` / `total_seismic_weight` snippet and documented directional above-base `W_X, W_Y`, directional COM, and `lateral_only` support.

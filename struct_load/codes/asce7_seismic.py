@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
 
 @dataclass
@@ -858,14 +858,36 @@ def determine_seismic_design_category(
     return governing
 
 
+@dataclass(frozen=True)
+class TorsionalAmplificationResult:
+    """Result of ASCE 7-22 §12.8.4.3 Eq. (12.8-15) torsional amplification factor Ax."""
+
+    ax: float
+    ax_raw: Optional[float]
+    clamped: Literal["none", "min_1.0", "max_3.0", "max_3.0_reversal"]
+    clause: str = "ASCE 7-22 §12.8.4.3"
+
+
+@dataclass(frozen=True)
+class EdgeTirResult:
+    """Result of ASCE 7-22 §12.3.2.1.1 Eq. (12.3-2) TIR from opposing edge story drifts."""
+
+    drift_max: float
+    drift_avg: float
+    tir: Optional[float]
+    tir_unbounded: bool
+    clause: str = "ASCE 7-22 §12.3.2.1.1"
+
+
 def calculate_accidental_torsion(
     fx: float,
     perpendicular_dimension: float,
     ax: float = 1.0,
+    eccentricity_ratio: float = 0.05,
 ) -> float:
     """
     Calculate accidental torsional moment Mta at a given floor level per ASCE 7-22 Section 12.8.4.2:
-    Mta = Ax * (0.05 * B) * Fx
+    Mta = Ax * (eccentricity_ratio * B) * |Fx|
 
     Parameters
     ----------
@@ -874,22 +896,42 @@ def calculate_accidental_torsion(
     perpendicular_dimension : float
         Building plan dimension perpendicular to the direction of applied force B [m or ft].
     ax : float, default=1.0
-        Torsional amplification factor Ax (>= 1.0, <= 3.0) per Section 12.8.4.3.
+        Torsional amplification factor Ax in [1.0, 3.0] per Section 12.8.4.3.
+    eccentricity_ratio : float, default=0.05
+        Accidental eccentricity ratio (ASCE 7-22 §12.8.4.2 specifies 0.05).
 
     Returns
     -------
     float
-        Accidental torsional moment Mta [kN*m or kip*ft].
+        Accidental torsional moment Mta [kN*m or kip*ft] at full precision.
     """
-    ax_eff = min(3.0, max(1.0, float(ax)))
-    eccentricity = 0.05 * abs(perpendicular_dimension)
-    return round(ax_eff * eccentricity * abs(fx), 3)
+    fx_val = float(fx)
+    b_val = float(perpendicular_dimension)
+    ax_val = float(ax)
+    ecc_val = float(eccentricity_ratio)
+    for name, val in (
+        ("fx", fx_val),
+        ("perpendicular_dimension", b_val),
+        ("ax", ax_val),
+        ("eccentricity_ratio", ecc_val),
+    ):
+        if not math.isfinite(val):
+            raise ValueError(f"{name} must be finite, got {val!r}.")
+    if b_val < 0.0:
+        raise ValueError(f"perpendicular_dimension must be >= 0.0, got {perpendicular_dimension!r}.")
+    if ecc_val < 0.0:
+        raise ValueError(f"eccentricity_ratio must be >= 0.0, got {eccentricity_ratio!r}.")
+    if ax_val < 1.0 or ax_val > 3.0:
+        raise ValueError(
+            f"ax must lie in [1.0, 3.0] per ASCE 7-22 §12.8.4.3, got {ax!r}."
+        )
+    return ax_val * ecc_val * b_val * abs(fx_val)
 
 
 def calculate_torsional_amplification(
     delta_max: float,
     delta_avg: float,
-) -> float:
+) -> TorsionalAmplificationResult:
     """
     Calculate accidental torsional amplification factor Ax per ASCE 7-22 Section 12.8.4.3 Eq. (12.8-15):
     Ax = (delta_max / (1.2 * delta_avg))^2, with 1.0 <= Ax <= 3.0.
@@ -897,21 +939,86 @@ def calculate_torsional_amplification(
     Parameters
     ----------
     delta_max : float
-        Maximum displacement at level x computed assuming Ax = 1.0 [mm or in].
+        Maximum displacement at level x computed assuming Ax = 1.0 [length unit].
     delta_avg : float
-        Average of displacements at extreme points at level x computed assuming Ax = 1.0 [mm or in].
+        Average of displacements at extreme points at level x computed assuming Ax = 1.0 [length unit].
 
     Returns
     -------
-    float
-        Torsional amplification factor Ax (between 1.0 and 3.0).
+    TorsionalAmplificationResult
+        Full-precision clamped Ax, raw Eq. (12.8-15) value, and clamp indicator.
     """
-    if delta_avg <= 1e-9:
-        return 1.0
-    ratio = delta_max / (1.2 * delta_avg)
-    ax = ratio ** 2
-    ax_clamped = min(3.0, max(1.0, ax))
-    return round(ax_clamped, 3)
+    d_max = float(delta_max)
+    d_avg = float(delta_avg)
+    if not math.isfinite(d_max) or not math.isfinite(d_avg):
+        raise ValueError(f"delta_max and delta_avg must be finite, got delta_max={delta_max!r}, delta_avg={delta_avg!r}.")
+    if d_avg <= 0.0:
+        raise ValueError(
+            f"delta_avg must be strictly positive (> 0) for ASCE 7-22 §12.8.4.3 Eq. (12.8-15), got {delta_avg!r} "
+            f"(for extreme twist reversal with edge displacements, use evaluate_torsional_amplification_from_edges)."
+        )
+    if d_max < 0.0:
+        raise ValueError(f"delta_max must be >= 0.0, got {delta_max!r}.")
+    if d_max < d_avg - 1e-12 * d_avg:
+        raise ValueError(
+            f"delta_max ({delta_max!r}) cannot be less than delta_avg ({delta_avg!r})."
+        )
+    ax_raw = (d_max / (1.2 * d_avg)) ** 2
+    if ax_raw < 1.0:
+        ax = 1.0
+        clamped: Literal["none", "min_1.0", "max_3.0", "max_3.0_reversal"] = "min_1.0"
+    elif ax_raw > 3.0:
+        ax = 3.0
+        clamped = "max_3.0"
+    else:
+        ax = ax_raw
+        clamped = "none"
+    return TorsionalAmplificationResult(ax=ax, ax_raw=ax_raw, clamped=clamped)
+
+
+def evaluate_tir_from_edges(drift_edge_min: float, drift_edge_max: float) -> EdgeTirResult:
+    """
+    Evaluate ASCE 7-22 §12.3.2.1.1 Eq. (12.3-2) Torsional Irregularity Ratio from opposing edge
+    story drifts in the applied seismic force direction.
+
+    When extreme twist reverses an edge drift such that Delta_avg <= 0, tir is None with
+    tir_unbounded=True (exceeds every finite threshold).
+    """
+    d1 = float(drift_edge_min)
+    d2 = float(drift_edge_max)
+    if not math.isfinite(d1) or not math.isfinite(d2):
+        raise ValueError(f"Opposing edge story drifts must be finite, got {drift_edge_min!r} and {drift_edge_max!r}.")
+    d_max = max(abs(d1), abs(d2))
+    if d_max == 0.0:
+        raise ValueError("Both opposing edge story drifts are zero; TIR is undefined.")
+    d_avg = 0.5 * (d1 + d2)
+    if d_avg <= 0.0:
+        return EdgeTirResult(drift_max=d_max, drift_avg=d_avg, tir=None, tir_unbounded=True)
+    return EdgeTirResult(drift_max=d_max, drift_avg=d_avg, tir=d_max / d_avg, tir_unbounded=False)
+
+
+def evaluate_torsional_amplification_from_edges(
+    disp_edge_min: float,
+    disp_edge_max: float,
+) -> TorsionalAmplificationResult:
+    """
+    Evaluate ASCE 7-22 §12.8.4.3 Eq. (12.8-15) Ax from opposing edge level displacements relative
+    to the base in the applied seismic force direction.
+
+    When extreme twist reverses an edge displacement such that delta_avg <= 0, ASCE 7-22 §12.8.4.3
+    ('not required to exceed 3.0') caps Ax at 3.0 with clamped='max_3.0_reversal'.
+    """
+    u1 = float(disp_edge_min)
+    u2 = float(disp_edge_max)
+    if not math.isfinite(u1) or not math.isfinite(u2):
+        raise ValueError(f"Opposing edge displacements must be finite, got {disp_edge_min!r} and {disp_edge_max!r}.")
+    u_max = max(abs(u1), abs(u2))
+    if u_max == 0.0:
+        raise ValueError("Both opposing edge displacements are zero; Ax is undefined.")
+    u_avg = 0.5 * (u1 + u2)
+    if u_avg <= 0.0:
+        return TorsionalAmplificationResult(ax=3.0, ax_raw=None, clamped="max_3.0_reversal")
+    return calculate_torsional_amplification(u_max, u_avg)
 
 
 def calculate_design_story_drift(

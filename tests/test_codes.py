@@ -366,31 +366,273 @@ def test_asce7_combinations_ev_and_overstrength():
 
 
 def test_asce7_accidental_torsion_and_amplification():
-    from struct_load import calculate_accidental_torsion, calculate_torsional_amplification
+    from struct_load import (
+        TorsionalAmplificationResult,
+        calculate_accidental_torsion,
+        calculate_torsional_amplification,
+    )
 
     # Base force Fx = 100 kN, building width perpendicular B = 20 m
-    # Accidental eccentricity = 0.05 * 20 = 1.0 m
-    # Mta = 1.0 * 1.0 * 100 = 100 kN*m
+    # Accidental eccentricity = 0.05 * 20 = 1.0 m -> Mta = 100.0 kN*m
     mta = calculate_accidental_torsion(fx=100.0, perpendicular_dimension=20.0, ax=1.0)
-    assert mta == 100.0
+    assert mta == pytest.approx(100.0, rel=1e-12)
 
-    # With amplification factor Ax = 1.5 -> Mta = 150 kN*m
-    mta_amp = calculate_accidental_torsion(fx=100.0, perpendicular_dimension=20.0, ax=1.5)
-    assert mta_amp == 150.0
+    # Full float64 precision (no premature rounding to 3 decimals)
+    mta_precise = calculate_accidental_torsion(fx=123.456, perpendicular_dimension=17.89, ax=1.5625)
+    assert mta_precise == pytest.approx(1.5625 * 0.05 * 17.89 * 123.456, rel=1e-12)
+    assert mta_precise != round(mta_precise, 3)
 
     # Torsional amplification Ax (Eq. 12.8-15):
-    # delta_max = 15 mm, delta_avg = 10 mm
-    # Ax = (15 / (1.2 * 10))^2 = (15 / 12)^2 = 1.25^2 = 1.5625 -> rounded 1.562
-    ax = calculate_torsional_amplification(delta_max=15.0, delta_avg=10.0)
-    assert ax == pytest.approx(1.562, abs=0.01)
+    # delta_max = 15, delta_avg = 10 -> Ax = (15 / 12)^2 = 1.5625 (exact, unclamped)
+    res = calculate_torsional_amplification(delta_max=15.0, delta_avg=10.0)
+    assert isinstance(res, TorsionalAmplificationResult)
+    assert res.ax_raw == pytest.approx(1.5625, rel=1e-12)
+    assert res.ax == pytest.approx(1.5625, rel=1e-12)
+    assert res.clamped == "none"
 
-    # Lower bound: if delta_max / (1.2 * delta_avg) <= 1.0, Ax = 1.0
-    ax_min = calculate_torsional_amplification(delta_max=10.0, delta_avg=10.0)
-    assert ax_min == 1.0
+    # Lower bound: delta_max == delta_avg -> ax_raw = (1/1.2)^2 < 1.0 -> clamped to 1.0
+    res_min = calculate_torsional_amplification(delta_max=10.0, delta_avg=10.0)
+    assert res_min.ax_raw == pytest.approx((1.0 / 1.2) ** 2, rel=1e-12)
+    assert res_min.ax == pytest.approx(1.0, rel=1e-12)
+    assert res_min.clamped == "min_1.0"
 
     # Upper bound: Ax capped at 3.0
-    ax_max = calculate_torsional_amplification(delta_max=50.0, delta_avg=10.0)
-    assert ax_max == 3.0
+    res_max = calculate_torsional_amplification(delta_max=50.0, delta_avg=10.0)
+    assert res_max.ax_raw == pytest.approx((50.0 / 12.0) ** 2, rel=1e-12)
+    assert res_max.ax == pytest.approx(3.0, rel=1e-12)
+    assert res_max.clamped == "max_3.0"
+
+    # Very small positive delta_avg (unit-independent) must not fall back silently to 1.0
+    res_tiny = calculate_torsional_amplification(delta_max=1.5e-12, delta_avg=1.0e-12)
+    assert res_tiny.ax == pytest.approx(1.5625, rel=1e-12)
+    assert res_tiny.clamped == "none"
+
+    # Invalid inputs raise ValueError (no silent clamping or fallbacks)
+    with pytest.raises(ValueError, match="delta_avg"):
+        calculate_torsional_amplification(delta_max=0.0, delta_avg=0.0)
+    with pytest.raises(ValueError, match="delta_avg"):
+        calculate_torsional_amplification(delta_max=1.0, delta_avg=-0.5)
+    with pytest.raises(ValueError, match="delta_max"):
+        calculate_torsional_amplification(delta_max=0.8, delta_avg=1.0)
+    with pytest.raises(ValueError):
+        calculate_torsional_amplification(delta_max=float("nan"), delta_avg=1.0)
+
+    with pytest.raises(ValueError, match="ax"):
+        calculate_accidental_torsion(fx=100.0, perpendicular_dimension=20.0, ax=0.9)
+    with pytest.raises(ValueError, match="ax"):
+        calculate_accidental_torsion(fx=100.0, perpendicular_dimension=20.0, ax=3.1)
+    with pytest.raises(ValueError, match="perpendicular_dimension"):
+        calculate_accidental_torsion(fx=100.0, perpendicular_dimension=-5.0, ax=1.0)
+    with pytest.raises(ValueError):
+        calculate_accidental_torsion(fx=float("inf"), perpendicular_dimension=20.0, ax=1.0)
+
+
+def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
+    """
+    ASCE 7-22 §12.3.2.1.1 / §12.8.4.3 edge reversal rule:
+    When extreme torsional twist pushes one opposing edge against the applied load such that
+    Delta_avg <= 0 and delta_avg <= 0, TIR is unbounded (tir=None, tir_unbounded=True, exceeds
+    every finite threshold) and Ax caps at 3.0 (ax_clamped='max_3.0_reversal').
+    """
+    from fem3d.adapters import model_from_core, result_to_core
+    from struct_core import (
+        AnalysisResult,
+        BeamElement,
+        ConcreteMaterial,
+        Diaphragm,
+        LoadCase,
+        NodalMass,
+        Node,
+        PointLoad,
+        Project,
+        RectangularSection,
+        Story,
+        StoryTorsionSummary,
+        StructuralModel,
+        Support,
+        TorsionCaseEvaluation,
+        TorsionalIrregularityReport,
+        from_json,
+        to_json,
+    )
+    from struct_load import (
+        EdgeTirResult,
+        TorsionalAmplificationResult,
+        evaluate_tir_from_edges,
+        evaluate_torsional_amplification_from_edges,
+    )
+
+    # Low-level edge evaluator checks across regimes
+    e_ok = evaluate_tir_from_edges(0.008, 0.012)
+    assert isinstance(e_ok, EdgeTirResult)
+    assert e_ok.tir == pytest.approx(1.2, rel=1e-12)
+    assert e_ok.tir_unbounded is False
+
+    e_rev = evaluate_tir_from_edges(-0.025, 0.015)
+    assert e_rev.tir is None
+    assert e_rev.tir_unbounded is True
+    assert e_rev.drift_max == pytest.approx(0.025)
+    assert e_rev.drift_avg == pytest.approx(-0.005)
+
+    ax_rev = evaluate_torsional_amplification_from_edges(-0.025, 0.015)
+    assert isinstance(ax_rev, TorsionalAmplificationResult)
+    assert ax_rev.ax == pytest.approx(3.0, rel=1e-12)
+    assert ax_rev.ax_raw is None
+    assert ax_rev.clamped == "max_3.0_reversal"
+
+    with pytest.raises(ValueError, match="zero"):
+        evaluate_tir_from_edges(0.0, 0.0)
+    with pytest.raises(ValueError, match="zero"):
+        evaluate_torsional_amplification_from_edges(0.0, 0.0)
+
+    # Physical 1-story 3D frame: y in [0, 10] m, stiff X-blade columns clustered near (x=2.5, y=2.0),
+    # slender corner columns, heavy mass at y=0, and +X lateral load at Y_F = -0.5 m (past south edge).
+    # Because Y_CR (~2.0) lies between y_mid (5.0) and Y_F (-0.5) with small K_theta, the north edge (y=10)
+    # displaces strongly in -X so avg edge drift <= 0 and avg edge displacement <= 0.
+    coords_bot = [
+        (1, 0.0, 0.0, 0.0),
+        (2, 5.0, 0.0, 0.0),
+        (3, 5.0, 10.0, 0.0),
+        (4, 0.0, 10.0, 0.0),
+        (5, 2.4, 2.5, 0.0),
+        (6, 2.6, 2.5, 0.0),
+    ]
+    nodes = [Node(id=nid, x=x, y=y, z=z) for nid, x, y, z in coords_bot]
+    for nid, x, y, _ in coords_bot:
+        m = 20000.0 if y == 0.0 else 100.0
+        nodes.append(
+            Node(
+                id=nid + 10,
+                x=x,
+                y=y,
+                z=3.5,
+                added_mass=NodalMass(ux=m, uy=m, uz=m),
+            )
+        )
+
+    mat = ConcreteMaterial(id="C30", E=25.0e6, nu=0.2, fc=30.0e3)
+    sec_corner = RectangularSection(id="COL_SLIM", material_id="C30", b=0.12, h=0.12)
+    # Vertical +Z column (roll_angle=0): local 3 aligns with global -X, so I2 (= h*b^3/12) resists X-bending
+    sec_core = RectangularSection(id="WALL_CORE", material_id="C30", b=1.80, h=0.15)
+
+    elems = [
+        BeamElement(id=f"C{i}", start_node=i, end_node=i + 10, section_id="COL_SLIM")
+        for i in (1, 2, 3, 4)
+    ] + [
+        BeamElement(id=f"W{i}", start_node=i, end_node=i + 10, section_id="WALL_CORE")
+        for i in (5, 6)
+    ]
+    supps = [Support.fixed_3d(i) for i in range(1, 7)]
+    diaph = Diaphragm(id="D1", name="Roof", node_ids=[11, 12, 13, 14, 15, 16], axis="Z")
+    lc = LoadCase(
+        id="EQ_X_ECC_NEGY",
+        load_type="seismic",
+        direction="x",
+        eccentricity_axis="y",
+        eccentricity_sign=-1,
+        eccentricity_ratio=0.05,
+        # Apply Fx = +100 kN at y=0 with accidental moment for -0.5 m shift: Mz = +0.5 * 100 = +50 kN*m
+        point_loads=[PointLoad(node_id=11, fx=50.0, mz=25.0), PointLoad(node_id=12, fx=50.0, mz=25.0)],
+    )
+    model = StructuralModel(
+        dimension="3D",
+        vertical_axis="Z",
+        units="kN, m",
+        base_elevation=0.0,
+        stories=[Story(name="Roof", elevation=3.5)],
+        nodes=nodes,
+        supports=supps,
+        materials=[mat],
+        sections=[sec_corner, sec_core],
+        elements=elems,
+        diaphragms=[diaph],
+        load_cases=[lc],
+    )
+    proj = Project(model=model, units="kN, m")
+
+    s = model_from_core(proj, load_case_id="EQ_X_ECC_NEGY", include_self_weight=False)
+    s.solve()
+    res = result_to_core(s)
+    ux_south = float(res.node_results[11].displacement.ux)
+    ux_north = float(res.node_results[14].displacement.ux)
+    assert ux_south > 0.0
+    assert ux_north < 0.0
+    assert 0.5 * (ux_south + ux_north) < 0.0  # extreme twist reversal: delta_avg < 0
+
+    tir_res = evaluate_tir_from_edges(ux_south, ux_north)
+    ax_res = evaluate_torsional_amplification_from_edges(ux_south, ux_north)
+    assert tir_res.tir is None
+    assert tir_res.tir_unbounded is True
+    assert ax_res.ax == pytest.approx(3.0, rel=1e-12)
+    assert ax_res.ax_raw is None
+    assert ax_res.clamped == "max_3.0_reversal"
+
+    ev = TorsionCaseEvaluation(
+        story_name="Roof",
+        diaphragm_id="D1",
+        elevation=3.5,
+        direction="x",
+        shift_axis="y",
+        shift_sign=-1,
+        load_case_id="EQ_X_ECC_NEGY",
+        perpendicular_dimension=10.0,
+        eccentricity_ratio=0.05,
+        story_force=100.0,
+        accidental_moment_unamplified=50.0,
+        drift_edge_min=ux_south,
+        drift_edge_max=ux_north,
+        drift_max=tir_res.drift_max,
+        drift_avg=tir_res.drift_avg,
+        tir=tir_res.tir,
+        tir_unbounded=tir_res.tir_unbounded,
+        disp_edge_min=ux_south,
+        disp_edge_max=ux_north,
+        disp_max=tir_res.drift_max,
+        disp_avg=tir_res.drift_avg,
+        ax_raw=ax_res.ax_raw,
+        ax=ax_res.ax,
+        ax_clamped=ax_res.clamped,
+        accidental_moment_amplified=50.0 * ax_res.ax,
+    )
+    summary = StoryTorsionSummary(
+        story_name="Roof",
+        diaphragm_id="D1",
+        elevation=3.5,
+        direction="x",
+        perpendicular_dimension=10.0,
+        tir_pos=1.3,
+        tir_neg=None,
+        tir_max=None,
+        tir_unbounded=True,
+        ax_pos=1.0,
+        ax_neg=3.0,
+        ax_max=3.0,
+        ax_applied=True,
+    )
+    report = TorsionalIrregularityReport(
+        status="evaluated",
+        status_reason="Extreme torsional twist reversal (Delta_avg < 0) on single-story eccentric frame.",
+        torsion_mode="auto",
+        seismic_design_category="D",
+        type_1_status="irregular",
+        tir_x=None,
+        tir_y=None,
+        tir_max=None,
+        tir_unbounded=True,
+        tir_gt_1_2=True,
+        tir_gt_1_4=True,
+        tir_gt_1_4_both_directions_at_any_level=False,
+        tir_gt_1_6=True,
+        accidental_torsion_required=True,
+        accidental_torsion_included=True,
+        ax_amplification_required=True,
+        ax_amplification_applied=True,
+        ax_max=3.0,
+        story_summaries=[summary],
+        evaluations=[ev],
+    )
+    ar = AnalysisResult(analysis_case_id="EQ_X_ECC_NEGY", torsion_report=report)
+    assert from_json(AnalysisResult, to_json(ar)).torsion_report == report
 
 
 def test_asce7_story_drift_limits():

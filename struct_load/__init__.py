@@ -4,9 +4,12 @@ and combination generation for the Structural Engineering Ecosystem.
 """
 
 from .codes.asce7_combinations import generate_asce7_combinations
+from .codes.asce7_diaphragm import RigidDiaphragmEligibility, check_rigid_diaphragm_eligibility
 from .codes.asce7_seismic import (
+    EdgeTirResult,
     SeismicParameters,
     StoryForceResult,
+    TorsionalAmplificationResult,
     approximate_fundamental_period,
     calculate_accidental_torsion,
     calculate_cw,
@@ -19,6 +22,8 @@ from .codes.asce7_seismic import (
     check_story_drift_limit,
     determine_seismic_design_category,
     evaluate_design_spectral_acceleration,
+    evaluate_tir_from_edges,
+    evaluate_torsional_amplification_from_edges,
     get_cu_coefficient,
     SEISMIC_SYSTEM_COEFFICIENTS,
     SEISMIC_SYSTEM_TYPES,
@@ -89,9 +94,14 @@ __all__ = [
     "calculate_live_load_reduction",
     # Combinations
     "generate_asce7_combinations",
+    # Diaphragm eligibility
+    "RigidDiaphragmEligibility",
+    "check_rigid_diaphragm_eligibility",
     # Seismic ELF & Spectrum
     "SeismicParameters",
     "StoryForceResult",
+    "TorsionalAmplificationResult",
+    "EdgeTirResult",
     "approximate_fundamental_period",
     "calculate_seismic_response_coefficient",
     "calculate_seismic_elf",
@@ -103,6 +113,8 @@ __all__ = [
     "determine_seismic_design_category",
     "calculate_accidental_torsion",
     "calculate_torsional_amplification",
+    "evaluate_tir_from_edges",
+    "evaluate_torsional_amplification_from_edges",
     "calculate_design_story_drift",
     "check_story_drift_limit",
     "SEISMIC_SYSTEM_COEFFICIENTS",
