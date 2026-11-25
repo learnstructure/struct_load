@@ -7,7 +7,7 @@ redundancy checks for 3D buildings with rigid diaphragms.
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import AbstractSet, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 from struct_core import (
     AnalysisResult,
@@ -526,6 +526,8 @@ def _resolve_edge_drift(
     story_elevs: Sequence[float],
     undiaph_story_levels: Sequence[Tuple[float, List[Node]]],
     has_explicit_stories: bool,
+    lateral_loaded_node_ids: AbstractSet[Union[int, str]],
+    load_case_id: str,
     model: StructuralModel,
     fixed_base_axes: Mapping[Union[int, str], Tuple[bool, bool]],
     result: AnalysisResult,
@@ -600,6 +602,7 @@ def _resolve_edge_drift(
 
         # 3. Resolve vertically aligned displacement at the bottom of the story below top_node
         if best_diaph is not None and z_best_diaph >= z_best_vnode - elev_tol:
+            z_ref = z_best_diaph
             between_undiaph = [
                 z_u
                 for z_u, u_nodes in undiaph_story_levels
@@ -615,6 +618,7 @@ def _resolve_edge_drift(
             low_pmin, _low_pmax, low_umin, low_slope = diaph_fields[best_diaph.id]
             u_low = _eval_field(perp_coord, low_pmin, low_umin, low_slope)
         elif best_vnode is not None:
+            z_ref = z_best_vnode
             between_undiaph = [
                 z_u
                 for z_u, u_nodes in undiaph_story_levels
@@ -631,7 +635,7 @@ def _resolve_edge_drift(
             if nr_low is not None:
                 u_low = float(nr_low.displacement.ux if force_axis == "x" else nr_low.displacement.uy)
             else:
-                fx_sup, fy_sup = fixed_base_axes[best_vnode.id] if best_vnode.id in fixed_base_axes else (False, False)
+                fx_sup, fy_sup = fixed_base_axes.get(best_vnode.id, (False, False))
                 is_fixed = fx_sup if force_axis == "x" else fy_sup
                 if abs(z_best_vnode - base_z) <= elev_tol and is_fixed:
                     u_low = 0.0
@@ -641,6 +645,7 @@ def _resolve_edge_drift(
                         f"node {top_node.id!r} is missing displacement results in {result.analysis_case_id!r}."
                     )
         else:
+            z_ref = base_z
             covering_undiaph = [
                 z_u
                 for z_u, u_nodes in undiaph_story_levels
@@ -663,6 +668,27 @@ def _resolve_edge_drift(
                     "cannot assume lower-level displacement is zero."
                 )
             u_low = 0.0
+
+        # 4. Any non-story aligned joint strictly between the chosen lower reference z_ref and z_d
+        #    that carries added mass or a lateral point load is an unidentified floor, not a mesh split.
+        for z_unk, n_unk in unknown_v_nodes:
+            if not (z_ref + elev_tol < z_unk < z_d - elev_tol):
+                continue
+            has_mass = not n_unk.added_mass.is_zero()
+            has_lat_load = n_unk.id in lateral_loaded_node_ids
+            if has_mass or has_lat_load:
+                signals = []
+                if has_mass:
+                    signals.append("added_mass")
+                if has_lat_load:
+                    signals.append(f"lateral point load in {load_case_id!r}")
+                raise ValueError(
+                    f"Diaphragm {diaph.id!r} edge node {top_node.id!r} (z={z_d:g}) has vertically aligned "
+                    f"intermediate joint {n_unk.id!r} at z={z_unk:g} above lower reference z={z_ref:g} "
+                    f"carrying {' and '.join(signals)}; it appears to be an unidentified floor lacking a "
+                    "rigid diaphragm or horizontal floor beams (ASCE 7-22 §12.8.6.5 / §11.2); "
+                    "define model.stories explicitly."
+                )
 
         oriented_drifts.append(dir_sign * (u_top - u_low))
 
@@ -843,11 +869,7 @@ def evaluate_torsional_irregularity(
     for lc in ecc_cases:
         f_axis, _ = _parse_horizontal_direction(lc.direction)
         key = (f_axis, lc.eccentricity_sign)
-        is_amplified = (
-            bool(lc.seismic_params["ax_amplified"])
-            if (lc.seismic_params and "ax_amplified" in lc.seismic_params)
-            else False
-        )
+        is_amplified = bool((lc.seismic_params or {}).get("ax_amplified", False))
         if key not in screen_cases or not is_amplified:
             screen_cases[key] = lc
 
@@ -910,12 +932,7 @@ def evaluate_torsional_irregularity(
         edges_by_sign: Dict[Literal[1, -1], Dict[str, Tuple[float, float, float, float, List[Node], List[Node]]]] = {}
         for s_sign in (1, -1):
             lc = screen_cases[(d_axis, s_sign)]
-            is_amplified_case = (
-                bool(lc.seismic_params["ax_amplified"])
-                if (lc.seismic_params and "ax_amplified" in lc.seismic_params)
-                else False
-            )
-            if is_amplified_case:
+            if bool((lc.seismic_params or {}).get("ax_amplified", False)):
                 raise ValueError(
                     f"Load case {lc.id!r} includes amplified Ax != 1.0; ASCE 7-22 §12.3.2.1.1 and §12.8.4.3 "
                     "require computing TIR and Ax once from results with Ax = 1.0."
@@ -947,6 +964,11 @@ def evaluate_torsional_irregularity(
 
                 disp_edge_min = dir_sign * u_edge_min
                 disp_edge_max = dir_sign * u_edge_max
+                lateral_loaded_node_ids = {
+                    pl.node_id
+                    for pl in (lc.point_loads or [])
+                    if abs(float(pl.fx)) > 0.0 or abs(float(pl.fy)) > 0.0 or abs(float(pl.mz)) > 0.0
+                }
                 drift_edge_min = _resolve_edge_drift(
                     min_edge_nodes,
                     perp_min,
@@ -959,6 +981,8 @@ def evaluate_torsional_irregularity(
                     story_elevs,
                     undiaph_story_levels,
                     has_explicit_stories,
+                    lateral_loaded_node_ids,
+                    lc.id,
                     model,
                     fixed_base_axes,
                     res,
@@ -980,6 +1004,8 @@ def evaluate_torsional_irregularity(
                     story_elevs,
                     undiaph_story_levels,
                     has_explicit_stories,
+                    lateral_loaded_node_ids,
+                    lc.id,
                     model,
                     fixed_base_axes,
                     res,

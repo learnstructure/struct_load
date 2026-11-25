@@ -1245,3 +1245,128 @@ def test_midheight_column_split_beamless_without_and_with_stories() -> None:
     )
     _assert_d2_split_matches_unsplit(rep_unsplit_st, rep_split_st, res_split)
     assert any(ev.diaphragm_id == "D2" and ev.story_name == "Story2" for ev in rep_split_st.evaluations)
+
+
+def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() -> None:
+    """
+    ASCE 7-22 §12.8.6.5 / §11.2:
+    3-story columns-only 8x6 m frame with levels at z=4.0, 7.5, 11.0, added mass and ELF point loads
+    at all three levels, and rigid diaphragms at z=4.0 (D1) and z=11.0 (D3) only (no beams, no
+    model.stories). An aligned intermediate joint carrying added_mass or a lateral point load
+    between D1 and D3 is an unidentified floor, not a mesh split:
+    1) Without model.stories -> ValueError asking to define model.stories (tested with both mass+load,
+       added_mass only, and lateral point load only).
+    2) With model.stories -> D3 drift equals the true one-story drift (z=11.0 minus z=7.5) to 1e-12.
+    """
+    mat = ElasticMaterial(id="MAT1", name="Concrete", E=3.0e7, nu=0.25, rho=0.0)
+    sec_col = RectangularSection(id="SEC_COL", name="Col", material_id="MAT1", b=0.40, h=0.40)
+    sec_stiff = RectangularSection(id="SEC_STIFF", name="ColStiff", material_id="MAT1", b=0.65, h=0.65)
+
+    plan = [("A", 0.0, 0.0), ("B", 8.0, 0.0), ("C", 0.0, 6.0), ("D", 8.0, 6.0)]
+    nodes: List[Node] = []
+    supports: List[Support] = []
+    elements: List[BeamElement] = []
+    for tag, x, y in plan:
+        nodes.extend([
+            Node(id=f"{tag}0", x=x, y=y, z=0.0),
+            Node(id=f"{tag}1", x=x, y=y, z=4.0, added_mass=NodalMass(ux=20.0, uy=20.0)),
+            Node(id=f"{tag}2", x=x, y=y, z=7.5, added_mass=NodalMass(ux=18.0, uy=18.0)),
+            Node(id=f"{tag}3", x=x, y=y, z=11.0, added_mass=NodalMass(ux=15.0, uy=15.0)),
+        ])
+        supports.append(Support.fixed_3d(f"{tag}0"))
+        col_sec = "SEC_STIFF" if tag in ("A", "B") else "SEC_COL"
+        elements.extend([
+            BeamElement(id=f"C1_{tag}", start_node=f"{tag}0", end_node=f"{tag}1", section_id=col_sec),
+            BeamElement(id=f"C2_{tag}", start_node=f"{tag}1", end_node=f"{tag}2", section_id=col_sec),
+            BeamElement(id=f"C3_{tag}", start_node=f"{tag}2", end_node=f"{tag}3", section_id=col_sec),
+        ])
+
+    model = StructuralModel(
+        dimension="3D",
+        nodes=nodes,
+        elements=elements,
+        sections=[sec_col, sec_stiff],
+        materials=[mat],
+        supports=supports,
+        diaphragms=[
+            Diaphragm(id="D1", node_ids=[f"{t}1" for t, _, _ in plan], axis="Z", rigidity="rigid"),
+            Diaphragm(id="D3", node_ids=[f"{t}3" for t, _, _ in plan], axis="Z", rigidity="rigid"),
+        ],
+        base_elevation=0.0,
+    )
+    base_x = LoadCase(
+        id="EQ_X",
+        load_type="seismic",
+        direction="x",
+        point_loads=[
+            *[PointLoad(node_id=f"{t}1", fx=10.0) for t, _, _ in plan],
+            *[PointLoad(node_id=f"{t}2", fx=18.0) for t, _, _ in plan],
+            *[PointLoad(node_id=f"{t}3", fx=25.0) for t, _, _ in plan],
+        ],
+    )
+    model.load_cases = build_eccentric_seismic_cases(model, [base_x])
+    solved = _solve_fem3d(model, [c.id for c in model.load_cases])
+
+    # 1a. Added mass + lateral point load at z=7.5 without beams or stories -> ValueError
+    with pytest.raises(ValueError, match=r"define model\.stories"):
+        evaluate_torsional_irregularity(model, solved, torsion_mode="auto", seismic_design_category="D")
+
+    # 1b. Added mass only at z=7.5 (point loads on z=7.5 removed) -> still ValueError
+    lvl2_ids = {f"{t}2" for t, _, _ in plan}
+    m_mass_only = model.model_copy(
+        update={
+            "load_cases": [
+                lc.model_copy(
+                    update={"point_loads": [pl for pl in lc.point_loads if pl.node_id not in lvl2_ids]}
+                )
+                for lc in model.load_cases
+            ]
+        }
+    )
+    with pytest.raises(ValueError, match=r"define model\.stories"):
+        evaluate_torsional_irregularity(m_mass_only, solved, torsion_mode="auto", seismic_design_category="D")
+
+    # 1c. Lateral point load only at z=7.5 (added_mass cleared at z=7.5) -> still ValueError
+    m_load_only = model.model_copy(
+        update={
+            "nodes": [
+                nd.model_copy(update={"added_mass": NodalMass()}) if nd.id in lvl2_ids else nd
+                for nd in model.nodes
+            ]
+        }
+    )
+    with pytest.raises(ValueError, match=r"define model\.stories"):
+        evaluate_torsional_irregularity(m_load_only, solved, torsion_mode="auto", seismic_design_category="D")
+
+    # 2. With model.stories defined, D3 drift equals true one-story drift (u(z=11.0) - u(z=7.5)) to 1e-12
+    m_with_stories = model.model_copy(
+        update={
+            "stories": [
+                Story(name="Story1", elevation=4.0),
+                Story(name="Story2", elevation=7.5),
+                Story(name="Story3", elevation=11.0),
+            ]
+        }
+    )
+    rep = evaluate_torsional_irregularity(
+        m_with_stories, solved, torsion_mode="auto", seismic_design_category="D"
+    )
+    for s_sign in (1, -1):
+        ev_d3 = next(ev for ev in rep.evaluations if ev.diaphragm_id == "D3" and ev.shift_sign == s_sign)
+        res = solved[ev_d3.load_case_id]
+        expected_min = max(
+            res.node_results["A3"].displacement.ux - res.node_results["A2"].displacement.ux,
+            res.node_results["B3"].displacement.ux - res.node_results["B2"].displacement.ux,
+        )
+        expected_max = max(
+            res.node_results["C3"].displacement.ux - res.node_results["C2"].displacement.ux,
+            res.node_results["D3"].displacement.ux - res.node_results["D2"].displacement.ux,
+        )
+        wrong_two_story_min = max(
+            res.node_results["A3"].displacement.ux - res.node_results["A1"].displacement.ux,
+            res.node_results["B3"].displacement.ux - res.node_results["B1"].displacement.ux,
+        )
+        assert ev_d3.story_name == "Story3"
+        assert ev_d3.drift_edge_min == pytest.approx(expected_min, rel=1e-12)
+        assert ev_d3.drift_edge_max == pytest.approx(expected_max, rel=1e-12)
+        assert ev_d3.drift_edge_min < wrong_two_story_min

@@ -217,16 +217,27 @@ The sign convention for M_ta is: X force with +Y shift gives Mz = −e Fx. Y for
 
 ### 4.4 Gate T0: live D14 probe (before any solver code)
 
-Build P3 through `struct_link` in ETABS 23 and SAP2000 27. Use a user spectrum function with two points,
-(0, 0.5) and (10, 0.5), in g, and an RS scale factor of 9.80665. Use CQC, 5% damping, 9 modes, and
-EigenTol = 1e-11. Run these RS cases:
+Write the probe as a live test, `struct_link/tests/test_rsa_torsion_probe.py`. It runs only with `pytest --csi`.
 
-- **A0:** X and Y, eccentricity 0.
-- **A1:** X and Y, `SetEccentricity(0.05)`.
-- **A2:** X and Y, `SetDiaphragmEccentricityOverride` with lengths e = A_x x 0.05 x B_perp for A_x =
-  (1.0, 1.2, 1.5) at (D1, D2, D3).
-
-Read the quantities of 4.2 through the API.
+- **Model:** build P3 as a `struct_core` project, with a `ModalAnalysis` of 9 modes and `ResponseSpectrumAnalysis`
+  cases in X and Y. Give them `sds = sd1 = None`, `scale_factor = 4.903325` (0.5 g), CQC, and
+  `damping_ratio = 0.05`. Without `sds` and `sd1`, `struct_link` sends a unit user spectrum (Sa = 1.0 at every
+  period), so the scale factor gives the constant 0.5 g of §4.1.
+- **Push:** use `Sap2000LiveSession.push_project` and `EtabsLiveSession.push_project`. For EigenTol = 1e-11 and the
+  section properties (J; shear deformation off), reuse what `verify_project_with_sap2000` and
+  `verify_project_with_etabs` do. Do not re-implement them.
+- **Eccentricity:** `push_project` writes eccentricity 0. Set it afterwards with the raw API on `session.sap_model`
+  (`LoadCases.ResponseSpectrum.SetEccentricity` and `SetDiaphragmEccentricityOverride`). Check the ETABS signatures
+  in `references/CSI_OAPI_html_ETABS/`. Exporting the eccentricity from `struct_core` is M4.
+- **Runs:** for X and Y,
+  - **A0:** eccentricity 0;
+  - **A1:** `SetEccentricity(0.05)`;
+  - **A2:** `SetDiaphragmEccentricityOverride` with lengths e = A_x x 0.05 x B_perp, for A_x = (1.0, 1.2, 1.5) at
+    (D1, D2, D3).
+- **Read:** the quantities of §4.2, with the existing `struct_link` result readers (joint displacements and frame
+  forces of RS cases).
+- **Compare** with `fem3d/tests/p3_reference_values.txt` and `fem3d/tests/reference_rsa_torsion_p3.py`. Do not edit
+  either file.
 
 Pass criteria:
 1. **A0** equals the "RSA centered" column to 1e-6 relative for every quantity. If it does not, the model differs.
@@ -241,9 +252,16 @@ programs use if it is R1, R2, or R4. All three are readings of C12.9.1.5. If the
 SAP2000 differ, or if no column matches, stop and ask the user. R3 is not a static moment "combined with" the MRSA
 results.
 
-### 4.5 Implementation tests (in `fem3d/tests` and `structdyn/tests`, solver-level and through `struct_core`)
+### 4.5 Implementation tests
 
 Use the chosen column (R*) of Appendix A. The tolerance is 1e-9 relative unless stated.
+
+T1 to T6, T8, and T9 are solver-level tests in `fem3d/tests`. They call `Structure.response_spectrum_analysis` with
+the constant spectrum (`spectrum_curve` returning 4.903325 m/s² for every period). An ASCE 7-22 design spectrum
+cannot be constant over all nine P3 periods. Also add one wiring test: the same P3 run through the path that M3 adds
+from `struct_core` (`ResponseSpectrumAnalysis.eccentricity_ratio` and `diaphragm_ax`) gives the solver-level result to
+1e-12. T7 tests the `struct_load` function that prepares the RSA torsion input from the M2 report. T10 tests the
+combinations. The test files are named in the Step 2 decision (§4.7).
 
 - **T1. No change without eccentricity.** With `eccentricity_ratio = 0`, the RSA results of P3 and of every
   existing RSA test are identical to the current code (1e-12). The oracle `research_paper/tests/test_benchmark_suite.py`
@@ -258,11 +276,13 @@ Use the chosen column (R*) of Appendix A. The tolerance is 1e-9 relative unless 
   column R* of that table.
 - **T4. Y direction:** T2 and T3 repeated for Y.
 - **T5. Envelope and signs.** For every quantity, the design envelope is [−(r + abs(s)), +(r + abs(s))] for R1 and
-  R4, or the R2 and R3 forms. Both the +shift and the −shift static cases are considered. Their responses are equal
-  and opposite here, because A_x is the same for both signs (see T7c).
-- **T6. Scaling.** Apply the §12.9.1.4.1 force scale V/V_t with a factor of 1.37. Every T2 quantity becomes 1.37
-  times its T2 value, because M_ta comes from the scaled MRSA forces (U1 excludes R0).
-- **T7. Gates and findings** (struct_load / struct_agent):
+  R4, and [−(r + CQC_n(s_n)), +(r + CQC_n(s_n))] for R2. Both the +shift and the −shift static cases are
+  considered. Their responses are equal and opposite here, because A_x is the same for both signs (see T7c).
+- **T6. Scaling.** Scale the MRSA by 1.37, as the §12.9.1.4.1 factor V/V_t would. Every T2 quantity becomes 1.37 times
+  its T2 value, because M_ta comes from the scaled MRSA forces (U1 excludes R0). This holds both when the factor
+  scales the spectrum and when it scales the results afterwards, as `struct_agent` `run_response_spectrum` does. The
+  drift scaling of §12.9.1.4.2 is M5.
+- **T7. Gates and findings** (the `struct_load` RSA torsion preparation function):
   - **a.** Accidental torsion required by the M2 report (`accidental_torsion_required is True`), and an RSA case with
     `eccentricity_ratio == 0`: `TorsionFinding(status="fail", clause="ASCE 7-22 §12.9.1.5")`, with no invented DCR.
   - **b.** `ax_amplification_required is True`, and `diaphragm_ax` missing a Z diaphragm: `ValueError` naming the
@@ -276,8 +296,10 @@ Use the chosen column (R*) of Appendix A. The tolerance is 1e-9 relative unless 
     skip. ETABS ignores eccentricity without diaphragms; we do not.
 - **T8. Two towers at the same levels.** Build one model holding P3 and a copy of P3 shifted by +30 m in X, with the
   level-3 masses changed to (30, 30, 10, 10). The towers are not connected and have their own diaphragms at the same
-  elevations. Each tower's quantities equal those of the same tower analyzed alone, to 1e-9. This checks that the
-  story force is taken per diaphragm. Combined story shears of both towers must not enter M_ta.
+  elevations. Each tower's quantities equal those of the same tower analyzed alone, to 1e-9, and the first tower also
+  equals Appendix A. This checks that the story force is taken per diaphragm. Combined story shears of both towers
+  must not enter M_ta. If T0 selects R1, the Step 2 decision must define the story shear of a diaphragm that shares
+  its level with another diaphragm.
 - **T9. Units.** P3 converted to (kN, mm) and to (kip, in) with `convert_project_units` gives the T2 values after
   conversion back, to 1e-9.
 - **T10. Orthogonal sets (§12.5.1.2, §12.5.4(a), §12.8.4.2.2 item 3).** With RSA X and Y cases and torsion required, the generated
@@ -285,8 +307,12 @@ Use the chosen column (R*) of Appendix A. The tolerance is 1e-9 relative unless 
   - 100% X with torsion + 30% Y centered;
   - 100% X centered + 30% Y with torsion;
   - the same pair for Y.
-  
-  Check one quantity against the reference script functions.
+
+  Each combination must keep the RSA cases sign-less (as `struct_agent` `_seismic_design_envelope` does today) and
+  add the static torsion for each sign. Check the arithmetic on P3: each combination's envelope equals the factored
+  sum of its case results. The case results themselves are fixed by T2 to T4. The reference script gives
+  single-direction quantities only, so do not extend it. The M2 rule of replacing centered ELF cases with eccentric
+  ones does not apply here: under RSA the static torsion is added to the RSA case.
 
 ### 4.6 User decisions (approved 2026-11-24)
 
@@ -300,6 +326,30 @@ Use the chosen column (R*) of Appendix A. The tolerance is 1e-9 relative unless 
   can express it.
 - **U4.** When A_x is required, a missing `diaphragm_ax` entry is an error, not 1.0. Change the M1 field description
   "defaults to 1.0 when omitted" to match, and record the change in the `struct_core` changelog.
+
+### 4.7 Step 2 decision (written after T0, reviewed before solver code)
+
+Add a decision D16 to §2 that settles each item below. Name every new public function, parameter, and schema field.
+List any new default as a question for the user, and do not add it.
+
+1. **Rule:** the rule chosen by T0 (R1, R2, or R4), with the probe numbers. For R1, define the story shear of a
+   diaphragm that shares its level with another diaphragm (T8).
+2. **Solver placement:** where the static torsion is computed. Candidates are `fem3d`
+   `Structure.response_spectrum_analysis`, a new `fem3d` function, or `structdyn`. Cover:
+   - how the per-diaphragm modal inertia forces are formed;
+   - how the ± static cases are solved;
+   - what the RSA output returns (sign-less r, the signed s per sign, or CQC_n(s_n) for R2).
+3. **`struct_core` schema:** the per-diaphragm RSA torsion record of T2 (`rsa_story_force`, `perpendicular_dimension`
+   and its source, `eccentricity_ratio`, `ax` and its source, `accidental_moment`), and where it is stored. Also the
+   new description of `ResponseSpectrumAnalysis.diaphragm_ax` under U4.
+4. **Wiring from `struct_core`:** how `ResponseSpectrumAnalysis.eccentricity_ratio` and `diaphragm_ax` reach the
+   solver. Today no package reads them.
+5. **`struct_load` preparation function (T7):** its name and signature. It takes the M2 `TorsionalIrregularityReport`
+   and an RSA case and returns findings and `diaphragm_ax` = max(A_x(+), A_x(−)) per diaphragm (U2, U3). It raises
+   the U4 error.
+6. **Combinations (T10):** how the sign-less RSA cases and the signed static torsion cases enter
+   `generate_asce7_combinations` and `superpose_results`, including the 100% + 30% placements.
+7. **Test files:** the file of each test T1 to T10.
 
 ### Appendix A. Expected values (from `reference_rsa_torsion_p3.py`)
 
