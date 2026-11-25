@@ -1,6 +1,6 @@
 # Accidental Torsion and Torsional Irregularity Plan (ASCE 7-22)
 
-Status: **In progress** (M2 complete; M3 next).
+Status: **In progress** (M3 Part 1 complete: T0/T0b probes, U1, and D16 approved design ready for review before Part 2 solver code).
 
 ## 1. Purpose and Code Basis
 
@@ -108,9 +108,19 @@ scaled MRSA results of §12.9.1.4. Commentary C12.9.1.5 (p. 674) applies the tot
 offset from the center of mass. The CSI manuals (ETABS 23 Lateral Loads Manual §2.2.3; the SAP2000 OAPI pages of
 `ResponseSpectrum.SetEccentricity` and `SetDiaphragmEccentricityOverride`) describe the inputs but not how the
 programs form $M_{ta}$ in a response spectrum case.
-1. **Story forces for $M_{ta}$ (U1):** scaled MRSA forces per diaphragm. The exact rule (R1, R2, or R4 of §4.3) is
-   the one ETABS 23 and SAP2000 27 use, found by the live probe T0 (§4.4). If the probe gives R3, the programs
-   differ, or no rule matches, stop and ask the user. *Probe result: pending.*
+1. **Story forces for $M_{ta}$ (U1, decided 2026-11-25):** the ecosystem uses **`R1`**, the **ETABS `23.3.2`** rule ($F_i = V_i - V_{i+1}$ from CQC-combined story shears, combined as $\pm(r + |s|)$), for three reasons:
+   - (a) `R1` is the story force of Commentary C12.9.1.5;
+   - (b) the SAP2000 `27.1.0` per-joint CQC rule depends on how a floor's mass is split among joints, because a sum of per-joint CQC values is at least the CQC of their sum ($\sum_{j} \mathrm{CQC}_n(f_{jn}) \ge \mathrm{CQC}_n(\sum_j f_{jn})$), and it also adds torsion from inertia forces perpendicular to the excitation, beyond §12.8.4.2.2 item 2;
+   - (c) the main target is the engineer's ETABS model.
+   - **T0 probe result (2026-11-24, updated 2026-11-25 without workaround after `struct_link` precision fix; `struct_link/tests/test_rsa_torsion_probe.py`):**
+     - **ETABS `23.3.2`:** A0 matches `centered` to `5.961e-15` max relative difference (`4.614e-15` in initial probe). Both **A1** (`SetEccentricity(0.05)`) and **A2** (per-diaphragm overrides via `DatabaseTables` `"Load Case Definitions - Response Spectrum"` columns `OverStory`, `OverDiaph`, `OverEccen`) match **`R1`** to **`5.952e-15`** (A1) and **`4.576e-15`** (A2) max relative difference across all 16 quantities (other candidates: `R2` `1.654e-03`/`2.191e-03`, `R3` `2.739e-02`/`3.410e-02`, `R4` `5.470e-03`/`5.688e-03`). *(ETABS note for M4: `ETABSv1.cCaseResponseSpectrum` has `GetDiaphragmEccentricityOverride` but **no `SetDiaphragmEccentricityOverride`**; per-diaphragm overrides are written via `DatabaseTables` `"Load Case Definitions - Response Spectrum"` (`OverStory`, `OverDiaph`, `OverEccen`). Also fixed the `struct_link` `:g` formatting bug so `TransAccSF = 4.903325` is sent cleanly by `push_project`.)*
+     - **SAP2000 `27.1.0`:** A0 matches `centered` to `2.695e-15` (`3.846e-15` initially) max relative difference. Neither **A1** (`SetEccentricity(0.05)`) nor **A2** (`SetDiaphragmEccentricityOverride`) matches any of `R1`–`R4` within `1e-6` (A1 max rel diff: `R1=2.292e-02`, `R2=2.461e-02`, `R3=5.093e-02`, `R4=2.009e-02`; A2 max rel diff: `R1=3.057e-02`, `R2=3.283e-02`, `R3=6.572e-02`, `R4=2.753e-02`). Reverse-engineering shows SAP2000 `27.1.0` uses a per-joint CQC rule $M_{ta,d} = \sum_{j \in d} \max(e_y \cdot \mathrm{CQC}_n(f_{x,jn}),\, e_x \cdot \mathrm{CQC}_n(f_{y,jn}))$ combined statically as $r + |s|$ (with $e_y = \varepsilon B_y, e_x = \varepsilon B_x$ in A1 and $e_y = e_x = e_{\text{override}}$ in A2), matching all 16 CSI quantities to **`4.057e-15`** (A1) and **`3.313e-15`** (A2). Classified as a **known difference** for M4 (the way the ETABS `I_zz` difference is).
+   - **T0b two-tower probe result (2026-11-25, ETABS `23.3.2`, T8 model in `struct_link/tests/test_rsa_torsion_probe.py`):**
+     - Run A1 (`SetEccentricity(0.05)`, X and Y) on Tower A alone (`9` modes; matches Appendix A `R1` to `8.371e-15`), Tower B alone (`+30 m` in X, level-3 masses `(30, 30, 10, 10)` t; `9` modes), and the combined T8 model (`18` modes, disconnected towers with separate diaphragms `TA_D1..3` and `TB_D1..3` on shared stories `L1`, `L2`, `L3`).
+     - **Result:** Each tower in the combined ETABS model does **not** equal its own standalone run to `1e-9`:
+       - **Tower A (combined vs. alone):** max relative difference = **`3.233e-03`** (at `X.ux_L2_y8`); `within_1e-9 = False`.
+       - **Tower B (combined vs. alone):** max relative difference = **`5.235e-03`** (at `X.ux_L2_y8`); `within_1e-9 = False`.
+     - ETABS `23.3.2` does **not** treat diaphragms on a shared story independently (`Tower A` max rel diff `3.233e-03`, `Tower B` `5.235e-03`, both `> 1e-9`). ETABS's rule for shared stories was not identified. Per user decision (2026-11-25), keep the per-diaphragm multi-tower `R1` definition in D16 (T8 requires per-diaphragm story forces) and record this shared-story discrepancy as an **ETABS known difference** for M4.
 2. **Displacements for $A_x$ (U2):** the M2 ELF eccentric cases at $A_x = 1$, the cases TIR is defined on
    (§12.3.2.1.1). The C12.9.1.5 per-mode method is not used.
 3. **Combination with the MRSA envelope:** both signs of the static torsion are considered. For R1 and R4 the
@@ -144,6 +154,100 @@ The acceptance tests are in §4.
 - **Body Text** (ASCE 7-22 pp. 120–121): **`§12.3.3.4`** covers overstrength $\Omega_0$ for discontinuous elements, whereas **`§12.3.3.5`** specifies the 25% force increase for horizontal Type 1–4 irregularities on diaphragm-to-vertical/collector connections and collectors in SDC D–F.
 - Per Table 12.3-1a Footnote `a` directing readers to the reference section for the governing requirement, the implementation cites **`§12.3.3.5`**.
 
+### D16. M3 RSA Accidental Torsion Design (2026-11-25, revised after Part 1 review)
+
+Settles all seven items of §4.7 plus derived-quantity envelopes using **`R1`**, the ETABS `23.3.2` rule (D14 / U1). All names below are canonical across the ecosystem with no aliases or hidden fallbacks.
+
+1. **Rule (`R1`), multi-diaphragm stories (T8), and complete `diaphragm_ax`:**
+   - For each horizontal RSA case (`direction` in `"X"`, `"Y"`), **`R1`** computes static diaphragm torsional moments $M_{ta,d}$ from CQC-combined (or case modal rule SRSS/ABS) per-diaphragm story shears and combines the static torsional response with the centered RSA envelope $r$ as the symmetric envelope $\pm(r + |s|)$. Probe reference errors on P3 in ETABS `23.3.2`: A0 `5.961e-15`, A1 `5.952e-15`, A2 `4.576e-15`.
+   - **Multi-diaphragm-per-level definition:**
+     - Let $F_{kn}$ be the modal inertia force resultant of rigid `axis="Z"` diaphragm $k$ in the excitation direction, from the scaled MRSA.
+     - Let $S_d$ be diaphragm $d$ together with every rigid `axis="Z"` diaphragm $k$ strictly above it ($z_k > z_d$) whose 2D plan footprint (convex hull of its joints) overlaps the convex-hull footprint of $d$.
+     - $V_d = \mathrm{CQC}_n\!\left(\sum_{k \in S_d} F_{kn}\right)$, where $\mathrm{CQC}_n$ denotes the RSA case's modal combination rule (CQC with `damping_ratio`, SRSS, or ABS).
+     - $F_d = V_d - \mathrm{CQC}_n\!\left(\sum_{k \in S_d,\, k \neq d} F_{kn}\right)$; the second term is `0.0` when no overlapping diaphragm lies above $d$.
+     - $e_{\perp,d} = A_{x,d} \cdot \varepsilon \cdot B_{\perp,d}$ and $M_{ta,d} = e_{\perp,d} \cdot F_d$, applied about the diaphragm master `rz` DOF (`Mz = -M_{ta,d}` for X loading with $+Y$ COM shift; `Mz = +M_{ta,d}` for Y loading with $+X$ COM shift).
+     - With one diaphragm per level, $S_d$ is diaphragm $d$ and all levels above it, so $V_d = V_i$, the second term is $V_{i+1}$, and $F_d = V_i - V_{i+1}$, identical to Appendix A `R1`.
+     - For two disconnected towers on shared stories (T8), their convex-hull footprints do not overlap, so each tower has independent $S_d$, $V_d$, $F_d$, and $M_{ta,d}$. In T0b, ETABS `23.3.2` does not treat diaphragms on a shared story independently (`Tower A` max `3.233e-03`, `Tower B` `5.235e-03`); ETABS's rule for shared stories was not identified. This discrepancy is recorded as an ETABS known difference in M4 while keeping the per-diaphragm definition.
+   - **Complete `diaphragm_ax` requirement and refusals (no implicit `1.0`):** When `eccentricity_ratio > 0`, `diaphragm_ax` MUST name every rigid `axis="Z"` diaphragm in the model, with `1.0` written explicitly where $A_x$ amplification is not required; missing or unknown diaphragm IDs raise `ValueError` in `fem3d.Structure.response_spectrum_analysis`, `fem3d.solve_response_spectrum_from_core`, and `struct_core.validate_structural_model`. Also refuse 2D models (`dimension != "3D"`), 3D models without `axis="Z"` rigid diaphragms, vertical RSA (`direction == "Z"`), `eccentricity_ratio < 0` or `> 0.15`, and non-finite or out-of-range `Ax` (`< 1.0` or `> 3.0`).
+
+2. **Solver placement (`fem3d` vs. `structdyn`) and mass outside diaphragms:**
+   - `structdyn.ResponseSpectrumAnalysis` remains unchanged as a pure reduced-DOF modal spectrum solver; `fem3d` reuses `structdyn`'s CQC/SRSS/ABS modal combination rule helpers for combining scalar modal story-shear series $\sum F_{kn}$ and derived-quantity series (Item 7).
+   - Add module **`fem3d/fem3d/rsa_torsion.py`** called by **`fem3d.Structure.response_spectrum_analysis`** when `eccentricity_ratio > 0.0`. Extend **`fem3d.RigidDiaphragm`** (`fem3d/fem3d/diaphragm.py`) and **`fem3d.Structure.add_diaphragm`** with `dimension_x: Optional[float] = None` and `dimension_y: Optional[float] = None`.
+   - **Parameters on `fem3d.Structure.response_spectrum_analysis`:** `eccentricity_ratio: float = 0.0` *(approved Q1; code compliance is enforced by `prepare_rsa_accidental_torsion` T7a)* and `diaphragm_ax: Optional[Mapping[str, float]] = None` *(required to name every rigid Z diaphragm when `eccentricity_ratio > 0`; Q2)*. No `ax_source` parameter (the solver takes values, not provenance).
+   - **Per-diaphragm modal inertia forces ($F_{kn}$) and mass outside diaphragms:** For each mode $n$ of the active eigensolution with period $T_n$, spectral value $S_a(T_n)$ (`scale_factor * spectrum_curve(T_n)`), participation factor $\Gamma_n$, and expanded full-DOF eigenvector $\phi_{\text{full},n} = T \phi_{\text{red},n}$, the scaled modal equivalent static inertia force vector on the full mesh is
+     $$f_{\text{iner},n} = \text{scale\_factor} \cdot \Gamma_n \cdot S_a(T_n) \cdot M_{\text{full}}\,\phi_{\text{full},n}$$
+     (canceling $\omega_n^2$ analytically); $F_{kn}$ sums the excitation-direction translational entries of $f_{\text{iner},n}$ over `node_ids` of diaphragm $k$. **Mass at joints that are not in any rigid `axis="Z"` diaphragm does not enter $F_{kn}$.** When such joints carry nonzero horizontal lateral mass (X or Y), the solver appends a message to `accidental_torsion["messages"]` stating the excluded mass per direction and the affected joint count/IDs.
+   - **Single `+shift` static solve:** Assemble one global force vector `F_stat_pos` placing `Mz = -M_{ta,d}` (X) or `+M_{ta,d}` (Y) on the kinematic rotational DOF corresponding to each diaphragm's `rz` generalized coordinate, solve the reduced system `K_red u_stat_red = T^T F_stat_pos` once, expand `u_stat_pos = T u_stat_red`, and compute full linear static displacements, support reactions, element forces, and shell resultants (`static`). Under U3 ($\max(A_x(+), A_x(-))$ per diaphragm), the `-shift` response is exact `-s`.
+   - **Return payload (one meaning per key):**
+     - Existing top-level keys of `Structure.response_spectrum_analysis` (`rsa`, `omega`, `periods`, `phi`, `participation_factors`, `effective_mass`, `mass_participation_ratio`, `modal_displacements`, `combined_displacements`, `full_modal_displacements`, `full_combined_displacements`, `modal_element_forces`, `combined_element_forces`, `combined_shell_resultants`, `modal_base_shear`, `combined_base_shear`, `combination_method`) **always hold the centered RSA result $r$**, whatever `eccentricity_ratio` is, so T1 holds trivially.
+     - When `eccentricity_ratio == 0.0`: `"accidental_torsion": None`.
+     - When `eccentricity_ratio > 0.0`: `"accidental_torsion"` dict holds:
+       - `"rule": "R1"`
+       - `"static"`: dict `{"displacements": ..., "reactions": ..., "element_forces": ..., "shell_resultants": ...}` of the single `+shift` static case $s$
+       - `"diaphragm_records"`: list of per-diaphragm dicts matching `RsaDiaphragmTorsionRecord`
+       - `"messages"`: list of solver messages (including excluded non-diaphragm lateral mass per direction when nonzero).
+
+3. **`struct_core` schema, model validation, and superposition guard:**
+   - Add **`RsaDiaphragmTorsionRecord`** and **`RsaAccidentalTorsionResult`** in `struct_core/struct_core/analysis_result/torsion_result.py` (exported from `struct_core.analysis_result` and `struct_core`):
+     - `RsaDiaphragmTorsionRecord(BaseSchemaModel)`: `diaphragm_id: str`, `elevation: float`, `direction: Literal["x", "y"]`, `rsa_story_shear: float` ($V_d$), `rsa_story_force: float` ($F_d = V_d - V_{\text{above}}$), `perpendicular_dimension: float` ($B_{\perp,d}$), `perpendicular_dimension_source: Literal["diaphragm_override", "joint_extents"]`, `eccentricity_ratio: float` ($\varepsilon > 0$), `ax: float` ($1.0 \le A_{x,d} \le 3.0$), `eccentricity_length: float` ($e_{\perp,d} = A_{x,d} \cdot \varepsilon \cdot B_{\perp,d}$, validated consistent), and `accidental_moment: float` ($M_{ta,d} = e_{\perp,d} \cdot F_d$, unsigned magnitude, validated consistent). *(No `ax_source` field; provenance lives on `RsaAccidentalTorsionPrep.ax_source`.)*
+     - `RsaAccidentalTorsionResult(BaseSchemaModel)`: `rule: Literal["R1"]` (**required, no default**; always written by solver), `direction: Literal["x", "y"]`, `eccentricity_ratio: float`, `diaphragm_records: List[RsaDiaphragmTorsionRecord]`, `centered_result_id: str`, `static_torsion_id: str`, `messages: List[str] = Field(default_factory=list)`.
+   - On **`struct_core.AnalysisResult`** (`struct_core/struct_core/analysis_result/analysis_result.py`): add `rsa_torsion: Optional[RsaAccidentalTorsionResult] = None` (validator refuses `rsa_torsion is not None` when `result_type != "rsa"`).
+   - On **`struct_core.ResponseSpectrumAnalysis`** (`struct_core/struct_core/structural_model/analysis.py`): rewrite `diaphragm_ax` description to match U4 / Q2: *"Per-diaphragm ASCE 7-22 §12.8.4.3 torsional amplification factor Ax in [1.0, 3.0], keyed by Diaphragm.id. When eccentricity_ratio > 0, must name every rigid axis='Z' diaphragm in the model (write 1.0 explicitly where Ax amplification is not required); missing or unknown diaphragm IDs raise ValueError."* Record in `struct_core/CHANGELOG.md` in M3 Part 2.
+   - On **`struct_core.validate_structural_model`** (`struct_core/struct_core/structural_model/validation.py`): when any `ResponseSpectrumAnalysis` case has `eccentricity_ratio > 0`, validate that `diaphragm_ax` names every rigid `axis="Z"` diaphragm in the model (and contains no unknown diaphragm IDs), raising `StructuralValidationError` (subclass of `ValueError`) naming missing/unknown IDs.
+   - On **`struct_core.superpose_results`** (`struct_core/struct_core/analysis_result/superposition.py`): raise `ValueError` whenever an active spectral case whose `AnalysisResult` has `rsa_torsion` set (an envelope that already includes accidental torsion) is combined in `factors` with `rsa_torsion.static_torsion_id` (the static torsion case of the same RSA case), naming both case IDs and `output_case_id` so accidental torsion cannot be counted twice.
+
+4. **Wiring from `struct_core` (single input path):**
+   - Update `model_from_core` and `model_to_core` in `fem3d/fem3d/adapters/struct_core_adapter.py` to propagate `Diaphragm.dimension_x` and `Diaphragm.dimension_y` to/from `fem3d.RigidDiaphragm`.
+   - Add **`RsaCoreRunResult`** (dataclass with `combined_result: AnalysisResult`, `centered_result: Optional[AnalysisResult]`, `static_torsion: Optional[AnalysisResult]`), **`rsa_result_to_core`**, and
+     `solve_response_spectrum_from_core(model_or_project, rsa_case, *, modal_case=None, num_modes=None) -> RsaCoreRunResult`
+     in `fem3d/fem3d/adapters/struct_core_adapter.py` (exported from `fem3d`). No `spectrum_curve` or `ax_source` parameter.
+   - **ASCE 7-22 spectrum from case only:** builds `SeismicParameters` from `rsa_case.sds`, `rsa_case.sd1`, `rsa_case.tl`, and `rsa_case.damping_ratio`, using `rsa_case.scale_factor` (evaluating $S_a(T)$ via `struct_load.evaluate_design_spectral_acceleration`). Missing `sds`, `sd1`, `tl`, or `scale_factor` raises `ValueError` naming `rsa_case.id` and the missing fields. (`struct_link`'s `sds = sd1 = None` unit-curve convention is not adopted here; M4 decides how comparisons handle it.)
+   - Enforces complete `diaphragm_ax` when `eccentricity_ratio > 0` (`ValueError` naming missing IDs).
+   - **Output `AnalysisResult`s (one meaning per key):**
+     - `combined_result`: ID `rsa_case.id`, `result_type="rsa"`, holding design envelope **$r + |s|$** (same meaning as ETABS RS case with eccentricity, for reporting, drift, and CSI comparison); populates `rsa_torsion` (`rule="R1"`, `centered_result_id=f"{rsa_case.id}_CENTERED"`, `static_torsion_id=f"{rsa_case.id}_TORS"`) when `eccentricity_ratio > 0`, or `rsa_torsion=None` when `eccentricity_ratio == 0.0`.
+     - `centered_result`: ID `f"{rsa_case.id}_CENTERED"`, `result_type="rsa"`, `rsa_torsion=None`, holding **$r$** (`None` when `eccentricity_ratio == 0.0`).
+     - `static_torsion`: ID `f"{rsa_case.id}_TORS"`, `result_type="static"`, holding signed `+shift` **$s$** (`None` when `eccentricity_ratio == 0.0`).
+
+5. **`struct_load` preparation function (T7):**
+   - Add **`RsaAccidentalTorsionPrep`** and **`prepare_rsa_accidental_torsion(model_or_project, rsa_case, torsion_report, *, ax_policy: Literal["validate_case", "derive_from_report"]) -> RsaAccidentalTorsionPrep`** in `struct_load/struct_load/codes/asce7_torsion.py` (exported from `struct_load`). `ax_policy` is required (no default).
+   - Provenance **`ax_source: Literal["elf_m2_report_max_sign", "explicit_diaphragm_ax", "sdc_b_unity", "not_required_unity"]`** lives exclusively on `RsaAccidentalTorsionPrep` alongside `rsa_case: ResponseSpectrumAnalysis`, `accidental_torsion_active: bool`, `ax_required: bool`, `ax_by_diaphragm: Dict[str, float]`, `findings: List[TorsionFinding]`, and `messages: List[str]`.
+   - Always returns a **complete** `diaphragm_ax` naming every rigid Z diaphragm whenever `eccentricity_ratio > 0`, with `1.0` written explicitly where $A_x$ is not required.
+   - Exact T7 rules:
+     - **T7e:** `eccentricity_ratio > 0` on 2D model, 3D model without rigid `axis="Z"` diaphragms, or vertical (`"Z"`) RSA → `ValueError`.
+     - **T7a:** `torsion_report.accidental_torsion_required is True` and `rsa_case.eccentricity_ratio == 0.0` → `TorsionFinding(status="fail", clause="ASCE 7-22 §12.9.1.5")` (no invented DCR).
+     - **`ax_policy == "validate_case"` (Q2):**
+       - Missing Z diaphragm in `rsa_case.diaphragm_ax` (when `eccentricity_ratio > 0`) → `ValueError` naming missing IDs (T7b / U4).
+       - When `torsion_report.ax_amplification_required is True`, any diaphragm entry `< max(Ax(+), Ax(-))` from `torsion_report` (for `rsa_case.direction`) → `TorsionFinding(status="fail", clause="ASCE 7-22 §12.8.4.3")` (no invented DCR).
+       - Any diaphragm entry `> max(Ax(+), Ax(-))` (still in `[1.0, 3.0]`) → allowed and reported in `messages`.
+     - **`ax_policy == "derive_from_report"` (T7c, T7d):**
+       - When `torsion_report.ax_amplification_required is True`, sets `max(Ax(+), Ax(-))` for every Z diaphragm from `torsion_report` (`ax_source="elf_m2_report_max_sign"`; raises `ValueError` if any Z diaphragm is absent from `torsion_report`).
+       - When `torsion_report.ax_amplification_required is False` (e.g., SDC B with TIR > 1.4, T7d), sets `1.0` explicitly for every Z diaphragm (`ax_source="sdc_b_unity"` in SDC B with §12.8.4.3 message, or `"not_required_unity"` otherwise).
+
+6. **Combinations (T10):**
+   - Add optional keyword parameters `seismic_x_torsion_id: Optional[str] = None` and `seismic_y_torsion_id: Optional[str] = None` to **`struct_load.generate_asce7_combinations`** (`struct_load/struct_load/codes/asce7_combinations.py`), mutually exclusive per direction with `seismic_x_eccentric_ids` / `seismic_y_eccentric_ids` (raising `ValueError` if both are given).
+   - Callers pass **`f"{x_id}_CENTERED"`** / **`f"{y_id}_CENTERED"`** as `seismic_case_id` / `seismic_y_case_id` (the sign-less spectral cases) and **`f"{x_id}_TORS"`** / **`f"{y_id}_TORS"`** as `seismic_x_torsion_id` / `seismic_y_torsion_id` (signed static torsion, factored by `+1` and `-1` on 100% placement and `+0.3` and `-0.3` on 30% placement), **never `rsa_case.id`**.
+   - **Combination counts per gravity combination and reason:**
+     - **Orthogonal two-direction RSA (`orthogonal_combinations=True`): 16 combinations per gravity combination** (`4 placements × 2 spectral axial senses (+1.0, +0.3) and (-1.0, -0.3) × 2 static torsion signs`):
+       1. `100% X_CENTERED + 30% Y_CENTERED ± 100% X_TORS` (`(+1.0, +0.3, ±1.0)` and `(-1.0, -0.3, ±1.0)` → 4)
+       2. `100% Y_CENTERED + 30% X_CENTERED ± 100% Y_TORS` (`(+1.0, +0.3, ±1.0)` and `(-1.0, -0.3, ±1.0)` → 4)
+       3. `100% X_CENTERED + 30% Y_CENTERED ± 30% Y_TORS` (`(+1.0, +0.3, ±0.3)` and `(-1.0, -0.3, ±0.3)` → 4)
+       4. `100% Y_CENTERED + 30% X_CENTERED ± 30% X_TORS` (`(+1.0, +0.3, ±0.3)` and `(-1.0, -0.3, ±0.3)` → 4)
+       *Reason:* Because `*_CENTERED` hold sign-less envelopes ($r_x, r_y \ge 0$), opposite-sign spectral pairs `(+1.0, -0.3)` and `(-1.0, +0.3)` produce the exact same constructive non-axial magnitude ($r_{\text{major}} + 0.3 r_{\text{minor}}$) while their axial values lie strictly between the `(+1.0, +0.3)` max-compression and `(-1.0, -0.3)` min-compression bounds, so mixed spectral signs cannot govern. (Across LRFD combos 6 & 7 this gives 32 seismic combinations; across ASD combos 8, 9, 10 it gives 48.)
+     - **Single-direction RSA: 4 combinations per gravity combination per direction** (`(+1.0, ±1.0)` and `(-1.0, ±1.0)`).
+   - In `struct_core.superpose_results`: pass `spectral_case_ids=(f"{x_id}_CENTERED", f"{y_id}_CENTERED")` (excluding `*_TORS`). Gravity + signed `±s` sum linearly first, and sign-less centered RSA magnitudes add constructively (`|G ± rho*s| + rho*(r_major + 0.3*r_minor)`). Combining an envelope result with `rsa_torsion` set and its own `static_torsion_id` raises `ValueError` per Item 3.
+
+7. **Envelopes of derived quantities (never subtract two envelopes):**
+   - Every linear response quantity $q(u)$ (story drift at an edge point, element force components, reactions) is enveloped as
+     $$q_{\text{env}} = \mathrm{CQC}_n\!\left(q(u_n)\right) + \left|q(u_{\text{static}})\right|$$
+     using the case's modal combination rule (`CQC`, `SRSS`, or `ABS`), with $q(u_{\text{static}}) = 0$ when `eccentricity_ratio == 0.0`.
+   - **Canonical `fem3d` function:** **`rsa_story_drift_envelope(structure, rsa_output, top_node_id, bottom_node_id, axis) -> float`** in `fem3d/fem3d/rsa_torsion.py` (exported from `fem3d`). Evaluates $\Delta_n = u_{\text{top},\text{axis},n} - u_{\text{bot},\text{axis},n}$ across modes from `rsa_output["full_modal_displacements"]`, combines with `rsa_output["rsa"].combine_modal_responses(..., method=rsa_output["combination_method"])`, adds $\left|u_{\text{stat,top},\text{axis}} - u_{\text{stat,bot},\text{axis}}\right|$ from `rsa_output["accidental_torsion"]["static"]["displacements"]` when present, and validates vertical alignment with $z_{\text{top}} > z_{\text{bot}}$ (raising `ValueError` otherwise). M5 reuses `rsa_story_drift_envelope` for ASCE 7-22 §12.8.6 RSA design drifts.
+   - T2's `drift_S3_y8` (and T3/T4/T6/T8/T9 `drift_S3_*`) must use `rsa_story_drift_envelope`.
+
+8. **Test files for T1–T10:**
+   - **`fem3d/tests/test_rsa_accidental_torsion.py`**: T1, T2 (using `rsa_story_drift_envelope` for `drift_S3_y8`), T3, T4, T5, T6, T8, T9, and the `struct_core` wiring test (running P3 with an ASCE 7-22 spectrum `sds`, `sd1`, `tl`, `scale_factor` through `solve_response_spectrum_from_core` and matching a direct `Structure.response_spectrum_analysis` call using the same $S_a(T)$ to `1e-12`).
+   - **`struct_core/tests/test_torsion_schema.py`**: `RsaDiaphragmTorsionRecord`, `RsaAccidentalTorsionResult` (required `rule`), `AnalysisResult.rsa_torsion`, U4/Q2 `diaphragm_ax` description & `validate_structural_model` missing-diaphragm check, and `superpose_results` double-counting `ValueError` guard.
+   - **`struct_load/tests/test_rsa_accidental_torsion.py`**: T7 (`prepare_rsa_accidental_torsion` T7a–T7e plus `validate_case` below-report `fail` finding and above-report allowed message) and T10 (16-per-gravity-combo orthogonal RSA + static torsion combinations and `superpose_results` arithmetic on P3).
+
 ---
 
 ## 3. Milestones
@@ -152,8 +256,8 @@ The acceptance tests are in §4.
 |---|---|---|---|
 | **M1** | `struct_core` schemas (`LoadCase.eccentricity_ratio`, `ResponseSpectrumAnalysis.eccentricity_ratio` & `diaphragm_ax`, `Diaphragm.dimension_x`/`dimension_y`, `TorsionalIrregularityReport` models & consistency validators, unit conversions), move §12.3.1.2 checker to `struct_load`, clean `asce7_seismic.py` + edge twist-reversal helpers, add `TORSION_MODE` default in `struct_agent`. | `[x]` | Passed across all 8 packages (`struct_core` 220, `fem2d` 120, `fem3d` 210, `structdyn` 115, `struct_load` 107, `struct_gui` 111, `struct_link` 300 passed / 1 skipped incl. live CSI, `struct_agent` 203 passed incl. live CSI) |
 | **M2** | `struct_load` accidental torsion engine: per-level $B_\perp$, directional COM moments, §12.8.4.2.1 screening/gate, TIR & non-iterated $A_x$, 32-set orthogonal combinations (including aspect ratio $> 3.3$ test), procedural `TorsionFinding`s, §12.3.4.2 vs §12.3.4.2.1 redundancy, §12.8.6 story-level vertically aligned edge drifts, and §12.9.1.5 triggers. | `[~]` (open: story levels in models without floor beams or `stories`) | `struct_core` 220 passed, `struct_load` 115 passed, `struct_agent` (`-m "not csi and not live"`) 197 passed / 7 deselected, oracle `test_benchmark_suite.py` 262 passed / 2 skipped (0 shifts); `struct_link` and live CSI skipped (`struct_link` unchanged; non-eccentric combinations unchanged) |
-| **M3** | Live CSI RSA probe & D14 derivation; static $M_{ta}$ RSA accidental torsion in `fem3d` and `structdyn`. | `[ ]` | Planned. Acceptance tests in §4 (T0 probe first) |
-| **M4** | `struct_link` SAP2000 27 & ETABS 23 exchange (`ResponseSpectrum` eccentricity/overrides, Auto Seismic diaphragm eccentricity) and live verification (`ux == uy`) to existing comparison tolerances. Probe live in ETABS 23 how Story Max/Avg Drifts treats diaphragm points without a joint below (cantilever slab edges); then decide whether to evaluate the rigid-body field of the supporting lower diaphragm at the projected point instead of refusing. | `[ ]` | Planned |
+| **M3** | Live CSI RSA probe & D14 derivation; static $M_{ta}$ RSA accidental torsion in `fem3d` and `structdyn`. | `[~]` | Part 1 complete (revised per review; ready for Part 2 solver code): `struct_link/tests/test_rsa_torsion_probe.py` T0 (`ETABS 23.3.2` matches `R1` to `5.952e-15`/`4.576e-15`; `SAP2000 27.1.0` uses per-joint CQC matching to `4.057e-15`/`3.313e-15`), U1 decided (`R1`), T0b two-tower check on ETABS `23.3.2` (`Tower A` `3.233e-03`, `Tower B` `5.235e-03`, shared-story rule not identified, recorded as ETABS known difference), D16 revised in §2, `struct_link` full float64 precision fixed + P3 live `.e2k` ETABS read-back verified (`tests/test_etabs_roundtrip.py`). |
+| **M4** | `struct_link` SAP2000 27 & ETABS 23 exchange (`ResponseSpectrum` eccentricity/overrides, Auto Seismic diaphragm eccentricity) and live verification (`ux == uy`) to existing comparison tolerances. **SAP2000 `27.1.0` RSA eccentricity per-joint CQC rule (D14) and ETABS `23.3.2` non-independent shared-story diaphragms (D14 T0b; ETABS's shared-story rule was not identified) will both be classified as known differences** (the way the ETABS `I_zz` difference is). *(Notes: ETABS has no `SetDiaphragmEccentricityOverride` — write overrides via `DatabaseTables` `"Load Case Definitions - Response Spectrum"` `OverStory`/`OverDiaph`/`OverEccen`; CSI import must write `diaphragm_ax` explicitly for every rigid Z diaphragm when `eccentricity_ratio > 0`, writing `1.0` where no override exists.)* **Hidden-fallback sweep in `struct_link` (Rule 1):** audit and eliminate ~90 lines substituting invented values for missing inputs (e.g., `sds or 1.0`, `sd1 or 0.4`, `s1 = sd1 * 0.875`, `r` `8.0`, `omega` `3.0`, `cd` `5.5`, `tl` `8.0`, site `"D"`, `"rc_smf"` across `.s2k`/`.e2k` writers/readers — including ETABS `.e2k` reader setting `SDS = 1.0` when missing — `live_com.py`, and `compare.py`), converting each to an error, a reported value, or an explicit `"not read"` item. Also probe live in ETABS 23 how Story Max/Avg Drifts treats diaphragm points without a joint below (cantilever slab edges); then decide whether to evaluate the rigid-body field of the supporting lower diaphragm at the projected point instead of refusing. | `[ ]` | Planned |
 | **M5** | `struct_agent` tools (`loads.py`, `analysis.py`, `dynamics.py`, `frame_stability.py`, `design.py`), `aci318` adapter propagation, schemas, prompts, and `research_paper/experiment_run.md` log. | `[ ]` | Planned |
 | **M6** | Finalize plan, update `ROADMAP.md` & `CHANGELOG.md`, full monorepo regression. | `[ ]` | Planned |
 
@@ -258,19 +362,21 @@ Use the chosen column (R*) of Appendix A. The tolerance is 1e-9 relative unless 
 
 T1 to T6, T8, and T9 are solver-level tests in `fem3d/tests`. They call `Structure.response_spectrum_analysis` with
 the constant spectrum (`spectrum_curve` returning 4.903325 m/s² for every period). An ASCE 7-22 design spectrum
-cannot be constant over all nine P3 periods. Also add one wiring test: the same P3 run through the path that M3 adds
-from `struct_core` (`ResponseSpectrumAnalysis.eccentricity_ratio` and `diaphragm_ax`) gives the solver-level result to
+cannot be constant over all nine P3 periods. Also add one wiring test: run P3 with an ASCE 7-22 design spectrum
+(`sds`, `sd1`, `tl`, `scale_factor` on `ResponseSpectrumAnalysis`) through `solve_response_spectrum_from_core` and
+verify that it equals the solver-level `Structure.response_spectrum_analysis` call using the same $S_a(T)$ to
 1e-12. T7 tests the `struct_load` function that prepares the RSA torsion input from the M2 report. T10 tests the
 combinations. The test files are named in the Step 2 decision (§4.7).
 
 - **T1. No change without eccentricity.** With `eccentricity_ratio = 0`, the RSA results of P3 and of every
   existing RSA test are identical to the current code (1e-12). The oracle `research_paper/tests/test_benchmark_suite.py`
   passes unchanged.
-- **T2. X direction, A_x = 1.** All 8 quantities equal column R*. The result also records, per diaphragm:
+- **T2. X direction, A_x = 1.** All 8 quantities equal column R* (with `drift_S3_y8` computed by `rsa_story_drift_envelope`,
+  never as a difference of envelopes). The result also records, per diaphragm:
   - `rsa_story_force`, equal to the R* story forces of Appendix A;
   - `perpendicular_dimension` and its source;
   - `eccentricity_ratio`;
-  - `ax` and its source;
+  - `ax` (its source is tested in T7);
   - `accidental_moment`, equal to e_i x F_i.
 - **T3. X direction, A_x = (1.0, 1.2, 1.5)** through `ResponseSpectrumAnalysis.diaphragm_ax`: all 8 quantities equal
   column R* of that table.
@@ -314,10 +420,9 @@ combinations. The test files are named in the Step 2 decision (§4.7).
   single-direction quantities only, so do not extend it. The M2 rule of replacing centered ELF cases with eccentric
   ones does not apply here: under RSA the static torsion is added to the RSA case.
 
-### 4.6 User decisions (approved 2026-11-24)
+### 4.6 User decisions (approved 2026-11-24; U1 decided 2026-11-25)
 
-- **U1.** The M_ta rule is the one the CSI programs use, found by T0, if it is R1, R2, or R4. In any other outcome,
-  stop and ask the user.
+- **U1 (decided 2026-11-25).** Following T0, the ecosystem uses **`R1`**, the ETABS `23.3.2` rule ($F_i = V_i - V_{i+1}$ from CQC story shears, $\pm(r + |s|)$), because: (a) `R1` is the story force of Commentary C12.9.1.5; (b) the SAP2000 `27.1.0` per-joint CQC rule depends on how floor mass is split among joints ($\sum \mathrm{CQC}(f_{jn}) \ge \mathrm{CQC}(\sum f_{jn})$) and adds torsion from perpendicular inertia forces beyond §12.8.4.2.2 item 2; and (c) the main target is the engineer's ETABS model. In M4, SAP2000 `27.1.0`'s RSA eccentricity rule is classified as a known difference. For multi-diaphragm stories (T8), each diaphragm's $V_d$ uses only overlapping-footprint diaphragms above it; in T0b, ETABS `23.3.2` does not treat diaphragms on a shared story independently (`3.233e-03` on Tower A, `5.235e-03` on Tower B; ETABS's rule for shared stories was not identified), recorded as an ETABS known difference while keeping the per-diaphragm rule.
 - **U2.** A_x under RSA comes from the M2 ELF eccentric cases at A_x = 1. Those are the cases TIR is defined on
   (§12.3.2.1.1), and they give one value per level and direction. The C12.9.1.5 alternative (CQC of per-mode edge
   displacements) is not used.
