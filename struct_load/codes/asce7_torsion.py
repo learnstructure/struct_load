@@ -30,7 +30,12 @@ from .asce7_seismic import (
     evaluate_tir_from_edges,
     evaluate_torsional_amplification_from_edges,
 )
-from ..engine.geometry import detect_model_dimensionality, detect_stories, resolve_base_elevation
+from ..engine.geometry import (
+    detect_model_dimensionality,
+    get_beam_elevation,
+    is_horizontal_beam,
+    resolve_base_elevation,
+)
 
 
 def _unwrap_project(
@@ -434,6 +439,47 @@ def _eval_field(perp: float, perp_min: float, u_min: float, slope: float) -> flo
     return u_min + slope * (perp - perp_min)
 
 
+def _resolve_torsion_story_levels(
+    model: StructuralModel,
+    z_diaphs: Sequence[Tuple[Diaphragm, float]],
+    nodes_map: Mapping[Union[int, str], Node],
+    base_z: float,
+    init_tol: float,
+) -> Tuple[List[Story], List[float], bool]:
+    """
+    Resolve elevated story levels for ASCE 7-22 §12.8.6.5 drifts and TIR without ever
+    falling back to bare node elevations.
+
+    Uses ``model.stories`` when defined; otherwise uses rigid Z-diaphragm elevations
+    together with horizontal-beam levels from ``is_horizontal_beam`` / ``get_beam_elevation``.
+    """
+    explicit_stories = getattr(model, "stories", None)
+    if explicit_stories:
+        named_stories = sorted(list(explicit_stories), key=lambda s: float(s.elevation))
+        raw_elevs = [float(s.elevation) for s in named_stories if float(s.elevation) > base_z + init_tol]
+        story_elevs: List[float] = []
+        for ev in sorted(raw_elevs):
+            if not story_elevs or abs(ev - story_elevs[-1]) > init_tol:
+                story_elevs.append(ev)
+        return named_stories, story_elevs, True
+
+    raw_elevs = [float(z_d) for _d, z_d in z_diaphs if float(z_d) > base_z + init_tol]
+    for elem in getattr(model, "elements", None) or []:
+        elem_type = str(getattr(elem, "type", "")).lower()
+        if elem_type not in ("beam", "frame", ""):
+            continue
+        if is_horizontal_beam(elem, nodes_map, is_3d=True, tolerance=init_tol, vertical_axis="z"):
+            elev = float(get_beam_elevation(elem, nodes_map, is_3d=True, vertical_axis="z"))
+            if elev > base_z + init_tol:
+                raw_elevs.append(elev)
+
+    story_elevs = []
+    for ev in sorted(raw_elevs):
+        if not story_elevs or abs(ev - story_elevs[-1]) > init_tol:
+            story_elevs.append(ev)
+    return [], story_elevs, False
+
+
 def _collect_undiaphragmed_story_levels(
     model: StructuralModel,
     z_diaphs: Sequence[Tuple[Diaphragm, float]],
@@ -441,8 +487,8 @@ def _collect_undiaphragmed_story_levels(
     elev_tol: float,
 ) -> List[Tuple[float, List[Node]]]:
     """
-    Collect elevated story levels (from ``detect_stories``) that have no Z-diaphragm within ``elev_tol``.
-    Mid-height column split joints not at a story elevation are ignored per ASCE 7-22 §11.2 / §12.8.6.5.
+    Collect elevated story levels (from ``_resolve_torsion_story_levels``) that have no Z-diaphragm within ``elev_tol``.
+    Bare non-story intermediate joints are never treated as story levels per ASCE 7-22 §11.2 / §12.8.6.5.
     """
     diaph_zs = [z_d for _, z_d in z_diaphs]
     out: List[Tuple[float, List[Node]]] = []
@@ -479,6 +525,7 @@ def _resolve_edge_drift(
     diaph_footprints: Mapping[str, List[Tuple[float, float]]],
     story_elevs: Sequence[float],
     undiaph_story_levels: Sequence[Tuple[float, List[Node]]],
+    has_explicit_stories: bool,
     model: StructuralModel,
     fixed_base_axes: Mapping[Union[int, str], Tuple[bool, bool]],
     result: AnalysisResult,
@@ -505,19 +552,24 @@ def _resolve_edge_drift(
             else u_top_field
         )
 
-        # 1. Highest vertically aligned joint strictly below z_d sitting at a STORY or BASE elevation
+        # 1. Highest vertically aligned joint strictly below z_d sitting at a STORY or BASE elevation,
+        #    plus any vertically aligned intermediate joint whose elevation is not a known story level.
         v_nodes: List[Tuple[float, Node]] = []
+        unknown_v_nodes: List[Tuple[float, Node]] = []
         for n in all_nodes:
             if n.id == top_node.id:
                 continue
             z_n = float(node_elevation(model, n))
             if z_n >= z_d - elev_tol:
                 continue
-            if not _is_story_or_base_elevation(z_n, base_z, story_elevs, elev_tol):
+            if abs(float(n.x) - x_e) > xy_tol or abs(float(n.y) - y_e) > xy_tol:
                 continue
-            if abs(float(n.x) - x_e) <= xy_tol and abs(float(n.y) - y_e) <= xy_tol:
+            if _is_story_or_base_elevation(z_n, base_z, story_elevs, elev_tol):
                 v_nodes.append((z_n, n))
+            elif z_n > base_z + elev_tol:
+                unknown_v_nodes.append((z_n, n))
         v_nodes.sort(key=lambda item: item[0], reverse=True)
+        unknown_v_nodes.sort(key=lambda item: item[0], reverse=True)
         z_best_vnode, best_vnode = v_nodes[0] if v_nodes else (-math.inf, None)
 
         # 2. Highest rigid Z-diaphragm strictly below z_d whose footprint contains (x_e, y_e)
@@ -528,6 +580,23 @@ def _resolve_edge_drift(
         ]
         covering_diaphs.sort(key=lambda item: item[0], reverse=True)
         z_best_diaph, best_diaph = covering_diaphs[0] if covering_diaphs else (-math.inf, None)
+
+        # If model.stories is not defined and no covering diaphragm or known elevated story
+        # lies below z_d, an aligned intermediate joint cannot be disambiguated between a
+        # mid-height mesh split and an undiaphragmed story: refuse instead of picking it or 0.
+        if (
+            not has_explicit_stories
+            and unknown_v_nodes
+            and best_diaph is None
+            and (best_vnode is None or abs(z_best_vnode - base_z) <= elev_tol)
+        ):
+            z_unk, n_unk = unknown_v_nodes[0]
+            raise ValueError(
+                f"Diaphragm {diaph.id!r} edge node {top_node.id!r} has vertically aligned lower joint "
+                f"{n_unk.id!r} at z={z_unk:g}, which is not a defined story, rigid Z-diaphragm, or "
+                f"horizontal-beam level, and no covering diaphragm or known story lies between it and "
+                f"z={z_d:g} (ASCE 7-22 §12.8.6.5 / §11.2); define model.stories explicitly."
+            )
 
         # 3. Resolve vertically aligned displacement at the bottom of the story below top_node
         if best_diaph is not None and z_best_diaph >= z_best_vnode - elev_tol:
@@ -546,11 +615,23 @@ def _resolve_edge_drift(
             low_pmin, _low_pmax, low_umin, low_slope = diaph_fields[best_diaph.id]
             u_low = _eval_field(perp_coord, low_pmin, low_umin, low_slope)
         elif best_vnode is not None:
+            between_undiaph = [
+                z_u
+                for z_u, u_nodes in undiaph_story_levels
+                if z_best_vnode + elev_tol < z_u < z_d - elev_tol
+                and _point_in_xy_footprint(x_e, y_e, [(float(u.x), float(u.y)) for u in u_nodes], xy_tol)
+            ]
+            if between_undiaph:
+                raise ValueError(
+                    f"Diaphragm {diaph.id!r} edge node {top_node.id!r} sits above an undiaphragmed story at "
+                    f"z={between_undiaph[-1]:g} without a vertically aligned joint (ASCE 7-22 §12.8.6.5); "
+                    "add the vertically aligned column joint or assign a diaphragm."
+                )
             nr_low = result.node_results.get(best_vnode.id)
             if nr_low is not None:
                 u_low = float(nr_low.displacement.ux if force_axis == "x" else nr_low.displacement.uy)
             else:
-                fx_sup, fy_sup = fixed_base_axes.get(best_vnode.id, (False, False))
+                fx_sup, fy_sup = fixed_base_axes[best_vnode.id] if best_vnode.id in fixed_base_axes else (False, False)
                 is_fixed = fx_sup if force_axis == "x" else fy_sup
                 if abs(z_best_vnode - base_z) <= elev_tol and is_fixed:
                     u_low = 0.0
@@ -762,7 +843,11 @@ def evaluate_torsional_irregularity(
     for lc in ecc_cases:
         f_axis, _ = _parse_horizontal_direction(lc.direction)
         key = (f_axis, lc.eccentricity_sign)
-        is_amplified = bool((lc.seismic_params or {}).get("ax_amplified", False))
+        is_amplified = (
+            bool(lc.seismic_params["ax_amplified"])
+            if (lc.seismic_params and "ax_amplified" in lc.seismic_params)
+            else False
+        )
         if key not in screen_cases or not is_amplified:
             screen_cases[key] = lc
 
@@ -788,8 +873,9 @@ def evaluate_torsional_irregularity(
             f"Model height above base_elevation={base_z} must be positive to evaluate story drift and torsional irregularity."
         )
     init_tol = 1e-4 * h_scale
-    detected_stories = detect_stories(model, tolerance=init_tol)
-    story_elevs = sorted(float(s.elevation) for s in detected_stories if float(s.elevation) > base_z + init_tol)
+    named_stories, story_elevs, has_explicit_stories = _resolve_torsion_story_levels(
+        model, z_diaphs, nodes_map, base_z, init_tol
+    )
     level_ladder = [base_z] + story_elevs
     level_diffs = [
         level_ladder[i + 1] - level_ladder[i]
@@ -824,7 +910,12 @@ def evaluate_torsional_irregularity(
         edges_by_sign: Dict[Literal[1, -1], Dict[str, Tuple[float, float, float, float, List[Node], List[Node]]]] = {}
         for s_sign in (1, -1):
             lc = screen_cases[(d_axis, s_sign)]
-            if bool((lc.seismic_params or {}).get("ax_amplified", False)):
+            is_amplified_case = (
+                bool(lc.seismic_params["ax_amplified"])
+                if (lc.seismic_params and "ax_amplified" in lc.seismic_params)
+                else False
+            )
+            if is_amplified_case:
                 raise ValueError(
                     f"Load case {lc.id!r} includes amplified Ax != 1.0; ASCE 7-22 §12.3.2.1.1 and §12.8.4.3 "
                     "require computing TIR and Ax once from results with Ax = 1.0."
@@ -840,7 +931,7 @@ def evaluate_torsional_irregularity(
             edges_by_sign[s_sign] = e_map
 
         for diaph, z_d in z_diaphs:
-            story_name = _resolve_story_name(z_d, detected_stories, diaph, elev_tol)
+            story_name = _resolve_story_name(z_d, named_stories, diaph, elev_tol)
             b_perp, b_src = diaphragm_perpendicular_dimension(diaph, nodes_map, d_axis)
 
             case_evals: Dict[Literal[1, -1], TorsionCaseEvaluation] = {}
@@ -867,6 +958,7 @@ def evaluate_torsional_irregularity(
                     diaph_footprints,
                     story_elevs,
                     undiaph_story_levels,
+                    has_explicit_stories,
                     model,
                     fixed_base_axes,
                     res,
@@ -887,6 +979,7 @@ def evaluate_torsional_irregularity(
                     diaph_footprints,
                     story_elevs,
                     undiaph_story_levels,
+                    has_explicit_stories,
                     model,
                     fixed_base_axes,
                     res,
@@ -954,9 +1047,14 @@ def evaluate_torsional_irregularity(
             ev_pos = case_evals[1]
             ev_neg = case_evals[-1]
             summary_unbounded = ev_pos.tir_unbounded or ev_neg.tir_unbounded
-            summary_tir_max = (
-                None if summary_unbounded else max(float(ev_pos.tir or 0.0), float(ev_neg.tir or 0.0))
-            )
+            if summary_unbounded:
+                summary_tir_max = None
+            else:
+                if ev_pos.tir is None or ev_neg.tir is None:
+                    raise ValueError(
+                        f"Missing bounded TIR for diaphragm {diaph.id!r} ({d_axis.upper()})."
+                    )
+                summary_tir_max = max(float(ev_pos.tir), float(ev_neg.tir))
             summaries.append(
                 StoryTorsionSummary(
                     story_name=story_name,

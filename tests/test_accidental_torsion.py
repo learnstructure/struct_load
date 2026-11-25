@@ -1063,7 +1063,23 @@ def test_undiaphragmed_lower_level_drift_uses_joint_displacements_and_overhang_r
     model.load_cases = [base_x, *ecc_cases]
     solved = _solve_fem3d(model, [c.id for c in ecc_cases])
 
-    rep = evaluate_torsional_irregularity(model, solved, torsion_mode="auto", seismic_design_category="D")
+    # Without model.stories or horizontal beams, aligned joint z=4.0 with no covering diaphragm
+    # or known lower story is ambiguous -> must raise ValueError asking to define model.stories
+    with pytest.raises(ValueError, match=r"define model\.stories"):
+        evaluate_torsional_irregularity(model, solved, torsion_mode="auto", seismic_design_category="D")
+
+    # With model.stories explicitly defined, Story 1 (z=4.0) is a known undiaphragmed story
+    model_with_stories = model.model_copy(
+        update={
+            "stories": [
+                Story(name="Story1", elevation=4.0),
+                Story(name="Story2", elevation=7.5),
+            ]
+        }
+    )
+    rep = evaluate_torsional_irregularity(
+        model_with_stories, solved, torsion_mode="auto", seismic_design_category="D"
+    )
     ev_pos = next(ev for ev in rep.evaluations if ev.shift_sign == 1)
     r_pos = solved[ev_pos.load_case_id]
     # Note Story 1 joints A_1, B_1 displace along X even without a diaphragm; D2 drift must subtract u(z=4.0), NOT 0.0
@@ -1081,7 +1097,7 @@ def test_undiaphragmed_lower_level_drift_uses_joint_displacements_and_overhang_r
     assert ev_pos.drift_edge_min < ev_pos.disp_edge_min
 
     # Overhang joint on D2 over Story 1 with NO vertically aligned joint at z=4.0 -> ValueError
-    m_over = model.model_copy(deep=True)
+    m_over = model_with_stories.model_copy(deep=True)
     m_over.nodes.append(Node(id="OV_2", x=4.0, y=-1.5, z=7.5))
     m_over.diaphragms[0].node_ids.append("OV_2")
     res_over = {
@@ -1099,6 +1115,88 @@ def test_undiaphragmed_lower_level_drift_uses_joint_displacements_and_overhang_r
         evaluate_torsional_irregularity(m_over, res_over, torsion_mode="auto", seismic_design_category="D")
 
 
+def _build_two_story_frame_for_split_test(*, split_midheight: bool, with_beams: bool) -> StructuralModel:
+    """Build 2-story 8x6 m frame with rigid diaphragms D1 (z=4.0) and D2 (z=7.5)."""
+    mat = ElasticMaterial(id="MAT1", name="Concrete", E=3.0e7, nu=0.25, rho=0.0)
+    sec_col = RectangularSection(id="SEC_COL", name="Col", material_id="MAT1", b=0.40, h=0.40)
+    sec_stiff = RectangularSection(id="SEC_STIFF", name="ColStiff", material_id="MAT1", b=0.65, h=0.65)
+    sec_beam = RectangularSection(id="SEC_BEAM", name="Beam", material_id="MAT1", b=0.30, h=0.50)
+
+    plan = [("A", 0.0, 0.0), ("B", 8.0, 0.0), ("C", 0.0, 6.0), ("D", 8.0, 6.0)]
+    nodes: List[Node] = []
+    supports: List[Support] = []
+    elements: List[BeamElement] = []
+
+    for tag, x, y in plan:
+        nodes.extend([
+            Node(id=f"{tag}0", x=x, y=y, z=0.0),
+            Node(id=f"{tag}1", x=x, y=y, z=4.0, added_mass=NodalMass(ux=20.0, uy=20.0)),
+            Node(id=f"{tag}2", x=x, y=y, z=7.5, added_mass=NodalMass(ux=15.0, uy=15.0)),
+        ])
+        supports.append(Support.fixed_3d(f"{tag}0"))
+        col_sec = "SEC_STIFF" if tag in ("A", "B") else "SEC_COL"
+        elements.append(BeamElement(id=f"C1_{tag}", start_node=f"{tag}0", end_node=f"{tag}1", section_id=col_sec))
+        if split_midheight:
+            nodes.append(Node(id=f"{tag}M", x=x, y=y, z=5.75))
+            elements.append(BeamElement(id=f"C2L_{tag}", start_node=f"{tag}1", end_node=f"{tag}M", section_id=col_sec))
+            elements.append(BeamElement(id=f"C2U_{tag}", start_node=f"{tag}M", end_node=f"{tag}2", section_id=col_sec))
+        else:
+            elements.append(BeamElement(id=f"C2_{tag}", start_node=f"{tag}1", end_node=f"{tag}2", section_id=col_sec))
+
+    if with_beams:
+        for lvl in ("1", "2"):
+            for idx, (n1, n2) in enumerate((("A", "B"), ("B", "D"), ("D", "C"), ("C", "A")), start=1):
+                elements.append(
+                    BeamElement(id=f"B{lvl}_{idx}", start_node=f"{n1}{lvl}", end_node=f"{n2}{lvl}", section_id="SEC_BEAM")
+                )
+
+    m = StructuralModel(
+        dimension="3D",
+        nodes=nodes,
+        elements=elements,
+        sections=[sec_col, sec_stiff, sec_beam] if with_beams else [sec_col, sec_stiff],
+        materials=[mat],
+        supports=supports,
+        diaphragms=[
+            Diaphragm(id="D1", node_ids=[f"{t}1" for t, _, _ in plan], axis="Z", rigidity="rigid"),
+            Diaphragm(id="D2", node_ids=[f"{t}2" for t, _, _ in plan], axis="Z", rigidity="rigid"),
+        ],
+        base_elevation=0.0,
+    )
+    base_x = LoadCase(
+        id="EQ_X",
+        load_type="seismic",
+        direction="x",
+        point_loads=[
+            *[PointLoad(node_id=f"{t}1", fx=15.0) for t, _, _ in plan],
+            *[PointLoad(node_id=f"{t}2", fx=25.0) for t, _, _ in plan],
+        ],
+    )
+    m.load_cases = build_eccentric_seismic_cases(m, [base_x])
+    return m
+
+
+def _assert_d2_split_matches_unsplit(
+    rep_unsplit,
+    rep_split,
+    res_split: Dict[str, AnalysisResult],
+) -> None:
+    for s_sign in (1, -1):
+        ev_u = next(ev for ev in rep_unsplit.evaluations if ev.diaphragm_id == "D2" and ev.shift_sign == s_sign)
+        ev_s = next(ev for ev in rep_split.evaluations if ev.diaphragm_id == "D2" and ev.shift_sign == s_sign)
+        r_s = res_split[ev_s.load_case_id]
+        expected_dmin = r_s.node_results["A2"].displacement.ux - r_s.node_results["A1"].displacement.ux
+        expected_dmax = r_s.node_results["C2"].displacement.ux - r_s.node_results["C1"].displacement.ux
+        assert ev_s.drift_edge_min == pytest.approx(expected_dmin, rel=1e-12)
+        assert ev_s.drift_edge_max == pytest.approx(expected_dmax, rel=1e-12)
+        assert ev_s.drift_edge_min == pytest.approx(ev_u.drift_edge_min, rel=1e-12)
+        assert ev_s.drift_edge_max == pytest.approx(ev_u.drift_edge_max, rel=1e-12)
+        assert ev_s.tir == pytest.approx(ev_u.tir, rel=1e-12)
+        assert ev_s.ax == pytest.approx(ev_u.ax, rel=1e-12)
+    assert rep_split.tir_x == pytest.approx(rep_unsplit.tir_x, rel=1e-12)
+    assert rep_split.ax_max == pytest.approx(rep_unsplit.ax_max, rel=1e-12)
+
+
 def test_midheight_column_split_ignored_for_story_drift() -> None:
     """
     Review 2 Item 1 (ASCE 7-22 §11.2 / §12.8.6.5):
@@ -1106,85 +1204,44 @@ def test_midheight_column_split_ignored_for_story_drift() -> None:
     Splitting every story-2 column at mid-height z=5.75 must NOT change Story 2 drift (measured
     strictly between D1 and D2), TIR, or Ax.
     """
-    mat = ElasticMaterial(id="MAT1", name="Concrete", E=3.0e7, nu=0.25, rho=0.0)
-    sec_col = RectangularSection(id="SEC_COL", name="Col", material_id="MAT1", b=0.40, h=0.40)
-    sec_stiff = RectangularSection(id="SEC_STIFF", name="ColStiff", material_id="MAT1", b=0.65, h=0.65)
-    sec_beam = RectangularSection(id="SEC_BEAM", name="Beam", material_id="MAT1", b=0.30, h=0.50)
-
-    def _build_two_story_frame(*, split_midheight: bool) -> StructuralModel:
-        plan = [("A", 0.0, 0.0), ("B", 8.0, 0.0), ("C", 0.0, 6.0), ("D", 8.0, 6.0)]
-        nodes: List[Node] = []
-        supports: List[Support] = []
-        elements: List[BeamElement] = []
-
-        for tag, x, y in plan:
-            nodes.extend([
-                Node(id=f"{tag}0", x=x, y=y, z=0.0),
-                Node(id=f"{tag}1", x=x, y=y, z=4.0, added_mass=NodalMass(ux=20.0, uy=20.0)),
-                Node(id=f"{tag}2", x=x, y=y, z=7.5, added_mass=NodalMass(ux=15.0, uy=15.0)),
-            ])
-            supports.append(Support.fixed_3d(f"{tag}0"))
-            col_sec = "SEC_STIFF" if tag in ("A", "B") else "SEC_COL"
-            elements.append(BeamElement(id=f"C1_{tag}", start_node=f"{tag}0", end_node=f"{tag}1", section_id=col_sec))
-            if split_midheight:
-                nodes.append(Node(id=f"{tag}M", x=x, y=y, z=5.75))
-                elements.append(BeamElement(id=f"C2L_{tag}", start_node=f"{tag}1", end_node=f"{tag}M", section_id=col_sec))
-                elements.append(BeamElement(id=f"C2U_{tag}", start_node=f"{tag}M", end_node=f"{tag}2", section_id=col_sec))
-            else:
-                elements.append(BeamElement(id=f"C2_{tag}", start_node=f"{tag}1", end_node=f"{tag}2", section_id=col_sec))
-
-        # Horizontal perimeter beams define story levels (4.0 and 7.5) cleanly via detect_stories
-        for lvl in ("1", "2"):
-            for idx, (n1, n2) in enumerate((("A", "B"), ("B", "D"), ("D", "C"), ("C", "A")), start=1):
-                elements.append(
-                    BeamElement(id=f"B{lvl}_{idx}", start_node=f"{n1}{lvl}", end_node=f"{n2}{lvl}", section_id="SEC_BEAM")
-                )
-
-        m = StructuralModel(
-            dimension="3D",
-            nodes=nodes,
-            elements=elements,
-            sections=[sec_col, sec_stiff, sec_beam],
-            materials=[mat],
-            supports=supports,
-            diaphragms=[
-                Diaphragm(id="D1", node_ids=[f"{t}1" for t, _, _ in plan], axis="Z", rigidity="rigid"),
-                Diaphragm(id="D2", node_ids=[f"{t}2" for t, _, _ in plan], axis="Z", rigidity="rigid"),
-            ],
-            base_elevation=0.0,
-        )
-        base_x = LoadCase(
-            id="EQ_X",
-            load_type="seismic",
-            direction="x",
-            point_loads=[
-                *[PointLoad(node_id=f"{t}1", fx=15.0) for t, _, _ in plan],
-                *[PointLoad(node_id=f"{t}2", fx=25.0) for t, _, _ in plan],
-            ],
-        )
-        m.load_cases = build_eccentric_seismic_cases(m, [base_x])
-        return m
-
-    m_unsplit = _build_two_story_frame(split_midheight=False)
-    m_split = _build_two_story_frame(split_midheight=True)
+    m_unsplit = _build_two_story_frame_for_split_test(split_midheight=False, with_beams=True)
+    m_split = _build_two_story_frame_for_split_test(split_midheight=True, with_beams=True)
 
     res_unsplit = _solve_fem3d(m_unsplit, [c.id for c in m_unsplit.load_cases])
     res_split = _solve_fem3d(m_split, [c.id for c in m_split.load_cases])
 
     rep_unsplit = evaluate_torsional_irregularity(m_unsplit, res_unsplit, torsion_mode="auto", seismic_design_category="D")
     rep_split = evaluate_torsional_irregularity(m_split, res_split, torsion_mode="auto", seismic_design_category="D")
+    _assert_d2_split_matches_unsplit(rep_unsplit, rep_split, res_split)
 
-    ev_u = next(ev for ev in rep_unsplit.evaluations if ev.diaphragm_id == "D2" and ev.shift_sign == 1)
-    ev_s = next(ev for ev in rep_split.evaluations if ev.diaphragm_id == "D2" and ev.shift_sign == 1)
 
-    r_s = res_split[ev_s.load_case_id]
-    expected_dmin = r_s.node_results["A2"].displacement.ux - r_s.node_results["A1"].displacement.ux
-    expected_dmax = r_s.node_results["C2"].displacement.ux - r_s.node_results["C1"].displacement.ux
-    assert ev_s.drift_edge_min == pytest.approx(expected_dmin, rel=1e-12)
-    assert ev_s.drift_edge_max == pytest.approx(expected_dmax, rel=1e-12)
-    assert ev_s.drift_edge_min == pytest.approx(ev_u.drift_edge_min, rel=1e-12)
-    assert ev_s.drift_edge_max == pytest.approx(ev_u.drift_edge_max, rel=1e-12)
-    assert ev_s.tir == pytest.approx(ev_u.tir, rel=1e-12)
-    assert ev_s.ax == pytest.approx(ev_u.ax, rel=1e-12)
-    assert rep_split.tir_x == pytest.approx(rep_unsplit.tir_x, rel=1e-12)
-    assert rep_split.ax_max == pytest.approx(rep_unsplit.ax_max, rel=1e-12)
+def test_midheight_column_split_beamless_without_and_with_stories() -> None:
+    """
+    ASCE 7-22 §12.8.6.5 / §11.2 story-level rule on a beamless 2-story frame:
+    (a) Without floor beams and without model.stories, story levels come from rigid Z-diaphragms
+        D1 (z=4.0) and D2 (z=7.5) only; mid-height column splits at z=5.75 are ignored.
+    (b) With model.stories defined, the result is identical.
+    """
+    m_unsplit = _build_two_story_frame_for_split_test(split_midheight=False, with_beams=False)
+    m_split = _build_two_story_frame_for_split_test(split_midheight=True, with_beams=False)
+
+    res_unsplit = _solve_fem3d(m_unsplit, [c.id for c in m_unsplit.load_cases])
+    res_split = _solve_fem3d(m_split, [c.id for c in m_split.load_cases])
+
+    # (a) Without floor beams or model.stories
+    rep_unsplit = evaluate_torsional_irregularity(m_unsplit, res_unsplit, torsion_mode="auto", seismic_design_category="D")
+    rep_split = evaluate_torsional_irregularity(m_split, res_split, torsion_mode="auto", seismic_design_category="D")
+    _assert_d2_split_matches_unsplit(rep_unsplit, rep_split, res_split)
+
+    # (b) With model.stories explicitly defined
+    stories = [Story(name="Story1", elevation=4.0), Story(name="Story2", elevation=7.5)]
+    m_unsplit_st = m_unsplit.model_copy(update={"stories": stories})
+    m_split_st = m_split.model_copy(update={"stories": stories})
+    rep_unsplit_st = evaluate_torsional_irregularity(
+        m_unsplit_st, res_unsplit, torsion_mode="auto", seismic_design_category="D"
+    )
+    rep_split_st = evaluate_torsional_irregularity(
+        m_split_st, res_split, torsion_mode="auto", seismic_design_category="D"
+    )
+    _assert_d2_split_matches_unsplit(rep_unsplit_st, rep_split_st, res_split)
+    assert any(ev.diaphragm_id == "D2" and ev.story_name == "Story2" for ev in rep_split_st.evaluations)
