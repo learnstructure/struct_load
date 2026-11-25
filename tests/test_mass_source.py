@@ -246,6 +246,45 @@ def test_asce7_mass_source_snow_threshold():
     assert res_heavy.total_seismic_weight["X"] == pytest.approx(70.8, rel=1e-4)
 
 
+def test_asce7_mass_source_snow_threshold_45_psf_boundary():
+    """ASCE 7-22 §12.7.2 item 4 primary threshold is 45 lb/ft^2 (strict p_f > 45 psf)."""
+    from struct_core import conversion_factor
+    from struct_load import create_asce7_mass_source
+
+    def _model(units_str: str) -> StructuralModel:
+        return StructuralModel(
+            units=units_str,
+            nodes=[Node(id="N1", x=0.0, y=0.0), Node(id="N2", x=6.0, y=0.0)],
+            elements=[BeamElement(id="B1", start_node="N1", end_node="N2", section_id="SEC")],
+            materials=[ElasticMaterial(id="MAT", E=25e6, rho=2400.0)],
+            sections=[RectangularSection(id="SEC", material_id="MAT", b=0.3, h=0.5)],
+            load_cases=[
+                LoadCase(id="DEAD", element_loads=[DistributedLoad(element_id="B1", wy=-10.0)]),
+                LoadCase(id="SNOW", element_loads=[DistributedLoad(element_id="B1", wy=-12.0)]),
+            ],
+        )
+
+    def _snow_factor(units_str: str, pf: float) -> float:
+        ms = create_asce7_mass_source(
+            _model(units_str),
+            flat_roof_snow_pressure=pf,
+            include_element_mass=False,
+        )
+        return {f.load_case_id: f.factor for f in ms.factors}.get("SNOW", 0.0)
+
+    # US Customary: 45.0 psf does not exceed 45 psf -> 0; 45.05 psf exceeds -> 0.15
+    assert _snow_factor("lb, ft", 45.0) == 0.0
+    assert _snow_factor("lb, ft", 45.05) == 0.15
+    assert _snow_factor("kip, ft", 0.045) == 0.0
+    assert _snow_factor("kip, ft", 0.04505) == 0.15
+
+    # SI ("kN, m"): primary 45 lb/ft^2 converted (~2.15461 kN/m^2, not rounded 2.16 kN/m^2)
+    cf = conversion_factor("lb, ft", "kN, m", "pressure")
+    assert _snow_factor("kN, m", 45.0 * cf) == 0.0
+    assert _snow_factor("kN, m", 45.05 * cf) == 0.15
+    assert _snow_factor("kN, m", 45.0 / conversion_factor("kN, m", "lb, ft", "pressure")) == 0.0
+
+
 
 def test_mass_source_skips_self_weight_loads_when_element_mass_included():
     """Self-weight loads materialized into a dead case must not be counted a second time as mass."""

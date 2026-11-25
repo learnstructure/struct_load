@@ -1091,8 +1091,8 @@ def create_asce7_mass_source(
     5. Permanent Equipment:
        - Factor: 1.0 (Section 12.7.2 Item 3: total operating weight).
     6. Snow Load:
-       - Factor: 0.15 if flat roof snow load Pf > 45 psf (2.16 kN/m^2) (Section 12.7.2 Item 4).
-       - Factor: 0.0 if Pf <= 45 psf (2.16 kN/m^2).
+       - Factor: 0.15 if flat roof snow load Pf > 45 psf (primary value; 2.16 kN/m^2 is its rounded SI conversion) (Section 12.7.2 Item 4).
+       - Factor: 0.0 if Pf <= 45 psf.
     7. Roof Gardens & Landscaping:
        - Factor: 1.0 (Section 12.7.2 Item 5 per Section 3.1.4).
 
@@ -1114,7 +1114,7 @@ def create_asce7_mass_source(
         List of load case IDs representing Snow loads.
     flat_roof_snow_pressure : float, default=0.0
         Flat roof snow load Pf in active pressure units (e.g. kN/m^2 or psf).
-        If Pf > 2.16 kN/m^2 (45 psf), a factor of 0.15 is applied; otherwise 0.0.
+        If Pf > 45 psf (converted to active pressure units), a factor of 0.15 is applied; otherwise 0.0.
     partition_load_case_ids : List[str], optional
         List of load case IDs representing partition loads (factor = 1.0).
     equipment_case_ids : List[str], optional
@@ -1184,10 +1184,17 @@ def create_asce7_mass_source(
                 if any(k in str(cid).lower() for k in ("garden", "landscap"))
             ]
 
-    # Resolve unit threshold for snow load (ASCE 7-22 Sec 12.7.2 Item 4: 45 psf / 2.16 kN/m^2)
-    active_units = parse_units(units or getattr(getattr(raw_model, "metadata", None), "units", None) or getattr(raw_model, "units", None) or "kN, m")
-    threshold_pressure = 2.16 * conversion_factor("kN, m", active_units, "pressure")
-    snow_factor = 0.15 if flat_roof_snow_pressure > (threshold_pressure - 1e-6) else 0.0
+    # Resolve unit threshold for snow load (ASCE 7-22 §12.7.2 Item 4: primary 45 lb/ft^2;
+    # 2.16 kN/m^2 in the standard is a rounded conversion).
+    active_units = parse_units(
+        units
+        or getattr(getattr(model, "metadata", None), "units", None)
+        or getattr(getattr(raw_model, "metadata", None), "units", None)
+        or getattr(raw_model, "units", None)
+        or "kN, m"
+    )
+    threshold_pressure = 45.0 * conversion_factor("lb, ft", active_units, "pressure")
+    snow_factor = 0.15 if flat_roof_snow_pressure > threshold_pressure * (1.0 + 1e-12) else 0.0
 
     factors: List[MassSourceFactor] = []
 
@@ -1207,7 +1214,7 @@ def create_asce7_mass_source(
     for cid in (equipment_case_ids or []):
         factors.append(MassSourceFactor(load_case_id=cid, factor=1.0))
 
-    # 5. Snow: 0.15 if Pf > 45 psf (2.16 kN/m^2), else 0.0 (ASCE 7-22 Section 12.7.2 Item 4)
+    # 5. Snow: 0.15 if Pf > 45 psf (primary value converted to active pressure units), else 0.0 (ASCE 7-22 §12.7.2 Item 4)
     if snow_factor > 0.0:
         for cid in (snow_load_case_ids or []):
             factors.append(MassSourceFactor(load_case_id=cid, factor=snow_factor))
