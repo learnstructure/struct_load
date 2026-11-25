@@ -5,6 +5,13 @@ and combination generation for the Structural Engineering Ecosystem.
 
 from .codes.asce7_combinations import generate_asce7_combinations
 from .codes.asce7_diaphragm import RigidDiaphragmEligibility, check_rigid_diaphragm_eligibility
+from .codes.asce7_torsion import (
+    build_eccentric_seismic_case,
+    build_eccentric_seismic_cases,
+    diaphragm_perpendicular_dimension,
+    evaluate_torsional_irregularity,
+    extract_ax_by_shift,
+)
 from .codes.asce7_seismic import (
     EdgeTirResult,
     SeismicParameters,
@@ -97,6 +104,12 @@ __all__ = [
     # Diaphragm eligibility
     "RigidDiaphragmEligibility",
     "check_rigid_diaphragm_eligibility",
+    # Accidental torsion & torsional irregularity
+    "diaphragm_perpendicular_dimension",
+    "build_eccentric_seismic_case",
+    "build_eccentric_seismic_cases",
+    "extract_ax_by_shift",
+    "evaluate_torsional_irregularity",
     # Seismic ELF & Spectrum
     "SeismicParameters",
     "StoryForceResult",

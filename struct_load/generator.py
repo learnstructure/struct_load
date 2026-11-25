@@ -24,6 +24,7 @@ from struct_core import (
 )
 
 from .codes.asce7_combinations import generate_asce7_combinations
+from .codes.asce7_torsion import build_eccentric_seismic_cases
 from .codes.asce7_seismic import (
     SeismicParameters,
     StoryForceResult,
@@ -490,6 +491,9 @@ class LoadGenerator:
         snow_cases: Optional[List[str]] = None,
         flat_roof_snow_pressure: float = 0.0,
         equipment_cases: Optional[List[str]] = None,
+        include_accidental_torsion: bool = False,
+        eccentricity_ratio: float = 0.05,
+        ax_by_shift: Optional[Dict[Tuple[str, int], Dict[str, float]]] = None,
     ) -> Tuple[Union[LoadCase, List[LoadCase]], Union[StoryForceResult, Dict[str, StoryForceResult]]]:
         """
         Apply ASCE 7-22 Equivalent Lateral Force (ELF) seismic loads to floor joints.
@@ -850,6 +854,28 @@ class LoadGenerator:
             model.load_cases.append(case_obj)
             cases_created.append(case_obj)
 
+        if ax_by_shift is not None and not include_accidental_torsion:
+            raise ValueError("ax_by_shift requires include_accidental_torsion=True.")
+
+        if include_accidental_torsion:
+            norm_ax_by_shift = None
+            if ax_by_shift is not None:
+                norm_ax_by_shift = {
+                    (str(k[0]).strip().lower(), int(k[1])): v
+                    for k, v in ax_by_shift.items()
+                }
+            ecc_cases = build_eccentric_seismic_cases(
+                model,
+                cases_created,
+                eccentricity_ratio=eccentricity_ratio,
+                ax_by_case_and_diaphragm=norm_ax_by_shift,  # type: ignore[arg-type]
+            )
+            ecc_ids = {ec.id for ec in ecc_cases}
+            model.load_cases = [lc for lc in model.load_cases if lc.id not in ecc_ids]
+            model.load_cases.extend(ecc_cases)
+            cases_created.extend(ecc_cases)
+            return cases_created, elf_by_dir if len(active_dirs) > 1 else elf_by_dir[active_dirs[0]]
+
         if len(cases_created) == 1:
             return cases_created[0], elf_by_dir[active_dirs[0]]
         return cases_created, elf_by_dir
@@ -979,6 +1005,7 @@ class LoadGenerator:
         omega_0: Optional[float] = None,
         seismic_design_category: Optional[str] = None,
         reduce_live_in_seismic: bool = False,
+        include_eccentric_seismic: Optional[bool] = None,
     ) -> List[LoadCombination]:
         """
         Detect present load cases on the model and generate standard ASCE 7 / ACI 318 combinations.
@@ -997,8 +1024,8 @@ class LoadGenerator:
                 rho = float(sb.redundancy_factor)
             if omega_0 is None and getattr(sb, "omega_0", None) is not None:
                 omega_0 = float(sb.omega_0)
-            if seismic_design_category is None and getattr(sb, "sdc", None) is not None:
-                seismic_design_category = str(sb.sdc)
+            if seismic_design_category is None and getattr(sb, "seismic_design_category", None) is not None:
+                seismic_design_category = str(sb.seismic_design_category)
 
         ordered_cases = list(model.load_cases)
         ordered_ids = [lc.id for lc in ordered_cases]
@@ -1015,10 +1042,35 @@ class LoadGenerator:
         wind_y_id: Optional[Any] = None
         eq_x_id: Optional[Any] = None
         eq_y_id: Optional[Any] = None
+        eq_x_ecc_ids: List[Any] = []
+        eq_y_ecc_ids: List[Any] = []
+        eq_x_ecc_by_sign: Dict[int, Any] = {}
+        eq_y_ecc_by_sign: Dict[int, Any] = {}
+
+        ecc_seismic_ids: List[Any] = []
+        for lc in ordered_cases:
+            cat = classify_load_case(lc, allow_unknown=False)
+            if cat == "seismic":
+                ecc_ratio = getattr(lc, "eccentricity_ratio", None)
+                ecc_axis = getattr(lc, "eccentricity_axis", None)
+                ecc_sign = getattr(lc, "eccentricity_sign", None)
+                if (
+                    ecc_ratio is not None
+                    and ecc_ratio > 0.0
+                    and ecc_axis in ("x", "y")
+                    and ecc_sign in (1, -1)
+                ):
+                    ecc_seismic_ids.append(lc.id)
+
+        if ecc_seismic_ids and include_eccentric_seismic is None:
+            raise ValueError(
+                f"Model contains eccentric seismic load case(s) {ecc_seismic_ids}; "
+                "specify include_eccentric_seismic=True or False explicitly."
+            )
 
         for lc in ordered_cases:
             cat = classify_load_case(lc, allow_unknown=False)
-            l_dir = (getattr(lc, "direction", None) or "").upper()
+            l_dir = (getattr(lc, "direction", None) or "").strip().lstrip("+-").upper()
             cid_str = str(lc.id).lower()
 
             if cat in ("dead", "super_dead"):
@@ -1060,23 +1112,65 @@ class LoadGenerator:
                             f"only one wind case per direction is supported (already using {wind_x_id!r} for X)."
                         )
             elif cat == "seismic":
-                is_y = l_dir == "Y" or "_y" in cid_str or cid_str.endswith("y")
-                if is_y:
-                    if eq_y_id is None:
-                        eq_y_id = lc.id
-                    else:
-                        self.messages.append(
-                            f"Load case {lc.id!r} (type 'seismic') was left out of the generated combinations: "
-                            f"only one seismic case per direction is supported (already using {eq_y_id!r} for Y)."
-                        )
+                ecc_ratio = getattr(lc, "eccentricity_ratio", None)
+                ecc_axis = getattr(lc, "eccentricity_axis", None)
+                ecc_sign = getattr(lc, "eccentricity_sign", None)
+                has_ecc = (
+                    ecc_ratio is not None
+                    and ecc_ratio > 0.0
+                    and ecc_axis in ("x", "y")
+                    and ecc_sign in (1, -1)
+                )
+                if l_dir in ("X", "Y"):
+                    is_y = l_dir == "Y"
+                elif has_ecc:
+                    is_y = ecc_axis == "x"
                 else:
-                    if eq_x_id is None:
-                        eq_x_id = lc.id
-                    else:
+                    is_y = "_y" in cid_str or cid_str.endswith("y")
+
+                if has_ecc:
+                    if include_eccentric_seismic is False:
                         self.messages.append(
-                            f"Load case {lc.id!r} (type 'seismic') was left out of the generated combinations: "
-                            f"only one seismic case per direction is supported (already using {eq_x_id!r} for X)."
+                            f"Eccentric seismic load case {lc.id!r} was left out of the generated combinations "
+                            f"because include_eccentric_seismic=False."
                         )
+                        continue
+                    s_sign = int(ecc_sign)
+                    if is_y:
+                        if s_sign not in eq_y_ecc_by_sign:
+                            eq_y_ecc_by_sign[s_sign] = lc.id
+                            eq_y_ecc_ids.append(lc.id)
+                        else:
+                            self.messages.append(
+                                f"Eccentric load case {lc.id!r} was left out of the generated combinations: "
+                                f"sign {s_sign:+d} for Y seismic already uses {eq_y_ecc_by_sign[s_sign]!r}."
+                            )
+                    else:
+                        if s_sign not in eq_x_ecc_by_sign:
+                            eq_x_ecc_by_sign[s_sign] = lc.id
+                            eq_x_ecc_ids.append(lc.id)
+                        else:
+                            self.messages.append(
+                                f"Eccentric load case {lc.id!r} was left out of the generated combinations: "
+                                f"sign {s_sign:+d} for X seismic already uses {eq_x_ecc_by_sign[s_sign]!r}."
+                            )
+                else:
+                    if is_y:
+                        if eq_y_id is None:
+                            eq_y_id = lc.id
+                        else:
+                            self.messages.append(
+                                f"Load case {lc.id!r} (type 'seismic') was left out of the generated combinations: "
+                                f"only one seismic case per direction is supported (already using {eq_y_id!r} for Y)."
+                            )
+                    else:
+                        if eq_x_id is None:
+                            eq_x_id = lc.id
+                        else:
+                            self.messages.append(
+                                f"Load case {lc.id!r} (type 'seismic') was left out of the generated combinations: "
+                                f"only one seismic case per direction is supported (already using {eq_x_id!r} for X)."
+                            )
             elif cat == "partition":
                 self.messages.append(
                     f"Load case {lc.id!r} (type 'partition') was left out of the generated combinations: "
@@ -1111,6 +1205,8 @@ class LoadGenerator:
             omega_0=omega_0,
             seismic_design_category=seismic_design_category,
             reduce_live_in_seismic=reduce_live_in_seismic,
+            seismic_x_eccentric_ids=eq_x_ecc_ids if include_eccentric_seismic else None,
+            seismic_y_eccentric_ids=eq_y_ecc_ids if include_eccentric_seismic else None,
         )
 
         model.load_combinations = combs

@@ -42,6 +42,82 @@ def _lateral_tag(case_ids: Sequence[str], vector: Tuple[float, ...], scale: floa
     return "".join(parts)
 
 
+def _build_seismic_terms(
+    seismic_x_id: Optional[str],
+    seismic_y_id: Optional[str],
+    seismic_x_eccentric_ids: Sequence[str],
+    seismic_y_eccentric_ids: Sequence[str],
+    orthogonal_combinations: bool,
+) -> List[Tuple[Tuple[str, ...], Tuple[float, ...]]]:
+    """
+    Build signed seismic direction factor pairs for ASCE 7-22 combinations.
+
+    When eccentric seismic cases are provided alongside orthogonal X and Y cases under
+    ASCE 7-22 §12.5.4 / §12.8.4.2.2 item 3 (D6), generates the exact 32 orthogonal sets:
+    - 16 sets with accidental shift on the 100% direction and centered 30% direction;
+    - 16 sets with centered 100% direction and accidental shift on the 30% direction.
+    Never places two eccentric cases simultaneously in one combination.
+    """
+    ex_ecc = list(seismic_x_eccentric_ids)
+    ey_ecc = list(seismic_y_eccentric_ids)
+    has_ecc = bool(ex_ecc or ey_ecc)
+
+    if not has_ecc:
+        eq_ids = tuple(e for e in (seismic_x_id, seismic_y_id) if e is not None)
+        if not eq_ids:
+            return []
+        vecs = _direction_vectors(len(eq_ids), orthogonal_combinations and len(eq_ids) == 2)
+        return [(eq_ids, v) for v in vecs]
+
+    terms: List[Tuple[Tuple[str, ...], Tuple[float, ...]]] = []
+    if orthogonal_combinations and (seismic_x_id or ex_ecc) and (seismic_y_id or ey_ecc):
+        if (ex_ecc and seismic_y_id is None) or (ey_ecc and seismic_x_id is None):
+            raise ValueError(
+                "32-set orthogonal seismic combinations require the centered orthogonal load case "
+                "(seismic_case_id for X and seismic_y_case_id for Y) alongside eccentric cases."
+            )
+        # 1) 100% X eccentric + 30% Y centered (8 sets when 2 eccentric X)
+        if ex_ecc and seismic_y_id is not None:
+            for ex_id in ex_ecc:
+                for sx in (1.0, -1.0):
+                    for sy in (0.3, -0.3):
+                        terms.append(((ex_id, seismic_y_id), (sx, sy)))
+        # 2) 100% Y eccentric + 30% X centered (8 sets when 2 eccentric Y)
+        if ey_ecc and seismic_x_id is not None:
+            for ey_id in ey_ecc:
+                for sy in (1.0, -1.0):
+                    for sx in (0.3, -0.3):
+                        terms.append(((seismic_x_id, ey_id), (sx, sy)))
+        # 3) 100% X centered + 30% Y eccentric (8 sets when 2 eccentric Y)
+        if seismic_x_id is not None and ey_ecc:
+            for ey_id in ey_ecc:
+                for sx in (1.0, -1.0):
+                    for sy in (0.3, -0.3):
+                        terms.append(((seismic_x_id, ey_id), (sx, sy)))
+        # 4) 100% Y centered + 30% X eccentric (8 sets when 2 eccentric X)
+        if seismic_y_id is not None and ex_ecc:
+            for ex_id in ex_ecc:
+                for sy in (1.0, -1.0):
+                    for sx in (0.3, -0.3):
+                        terms.append(((ex_id, seismic_y_id), (sx, sy)))
+        return terms
+
+    # Single-direction or non-orthogonal eccentric cases
+    non_orth_ids: List[str] = []
+    if ex_ecc:
+        non_orth_ids.extend(ex_ecc)
+    elif seismic_x_id is not None:
+        non_orth_ids.append(seismic_x_id)
+    if ey_ecc:
+        non_orth_ids.extend(ey_ecc)
+    elif seismic_y_id is not None:
+        non_orth_ids.append(seismic_y_id)
+    for cid in non_orth_ids:
+        terms.append(((cid,), (1.0,)))
+        terms.append(((cid,), (-1.0,)))
+    return terms
+
+
 def generate_asce7_combinations(
     dead_case_id: Union[str, Sequence[str]] = "Dead",
     live_case_id: Optional[Union[str, Sequence[str]]] = "Live",
@@ -59,6 +135,8 @@ def generate_asce7_combinations(
     omega_0: Optional[float] = None,
     seismic_design_category: Optional[str] = None,
     reduce_live_in_seismic: bool = False,
+    seismic_x_eccentric_ids: Optional[Sequence[str]] = None,
+    seismic_y_eccentric_ids: Optional[Sequence[str]] = None,
 ) -> List[LoadCombination]:
     """
     Generate code-compliant factored load combinations per ASCE 7-22 Sections 2.3 and 2.4
@@ -153,9 +231,14 @@ def generate_asce7_combinations(
     D = "__DEAD__"
     L = "__LIVE__" if live_ids else None
     wind_ids = [w for w in (wind_case_id, wind_y_case_id) if w is not None]
-    eq_ids = [e for e in (seismic_case_id, seismic_y_case_id) if e is not None]
     wind_vectors = _direction_vectors(len(wind_ids), orthogonal=False) if wind_ids else []
-    eq_vectors = _direction_vectors(len(eq_ids), orthogonal_combinations and len(eq_ids) == 2) if eq_ids else []
+    seismic_terms = _build_seismic_terms(
+        seismic_case_id,
+        seismic_y_case_id,
+        seismic_x_eccentric_ids or (),
+        seismic_y_eccentric_ids or (),
+        orthogonal_combinations,
+    )
 
     has_ev = sds is not None and not (
         seismic_design_category and seismic_design_category.strip().upper() == "B"
@@ -218,14 +301,14 @@ def generate_asce7_combinations(
             add("COMB_0.9D" + tag, f"0.9D {tag}", {D: 0.9, **lateral(wind_ids, vec, 1.0)})
 
         # 6. (1.2 + 0.2SDS)D + Eh + L + 0.15S;  7. (0.9 - 0.2SDS)D + Eh
-        if eq_ids:
+        if seismic_terms:
             f_e = omega_0 if include_overstrength else rho
             e_label = "Em" if include_overstrength else "E"
             f_live = 0.5 if reduce_live_in_seismic else 1.0
             d_add, d_sub = round(1.2 + ev, 4), round(0.9 - ev, 4)
-            for vec in eq_vectors:
-                tag = _lateral_tag(eq_ids, vec, f_e, e_label)
-                w = {D: d_add, **lateral(eq_ids, vec, f_e)}
+            for term_ids, vec in seismic_terms:
+                tag = _lateral_tag(term_ids, vec, f_e, e_label)
+                w = {D: d_add, **lateral(term_ids, vec, f_e)}
                 name = f"{_fmt(d_add)}D"
                 if L:
                     w[L] = f_live
@@ -234,7 +317,7 @@ def generate_asce7_combinations(
                     w[snow_case_id] = 0.15
                     name += f" + 0.15{snow_case_id}"
                 add("COMB_" + name.replace(" ", "") + tag, f"{name} {tag}", w)
-                add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {D: d_sub, **lateral(eq_ids, vec, f_e)})
+                add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {D: d_sub, **lateral(term_ids, vec, f_e)})
 
     else:  # ASD
         # 1a. D;  2a. D + L
@@ -275,15 +358,15 @@ def generate_asce7_combinations(
 
         # 8. (1.0 + 0.14SDS)D + 0.7Eh;  9. (1.0 + 0.105SDS)D + 0.525Eh + 0.75L + 0.1S;
         # 10. (0.6 - 0.14SDS)D + 0.7Eh
-        if eq_ids:
+        if seismic_terms:
             f_e = omega_0 if include_overstrength else rho
             e_label = "Em" if include_overstrength else "E"
             d8, d9, d10 = round(1.0 + 0.7 * ev, 4), round(1.0 + 0.525 * ev, 4), round(0.6 - 0.7 * ev, 4)
-            for vec in eq_vectors:
-                tag_70 = _lateral_tag(eq_ids, vec, 0.7 * f_e, e_label)
-                add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {D: d8, **lateral(eq_ids, vec, 0.7 * f_e)})
-                tag_525 = _lateral_tag(eq_ids, vec, 0.525 * f_e, e_label)
-                w = {D: d9, **lateral(eq_ids, vec, 0.525 * f_e)}
+            for term_ids, vec in seismic_terms:
+                tag_70 = _lateral_tag(term_ids, vec, 0.7 * f_e, e_label)
+                add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {D: d8, **lateral(term_ids, vec, 0.7 * f_e)})
+                tag_525 = _lateral_tag(term_ids, vec, 0.525 * f_e, e_label)
+                w = {D: d9, **lateral(term_ids, vec, 0.525 * f_e)}
                 name = f"{_fmt(d9)}D"
                 if L:
                     w[L] = 0.75
@@ -292,6 +375,6 @@ def generate_asce7_combinations(
                     w[snow_case_id] = 0.1
                     name += f" + 0.1{snow_case_id}"
                 add("ASD_" + name.replace(" ", "") + tag_525, f"{name} {tag_525}", w)
-                add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {D: d10, **lateral(eq_ids, vec, 0.7 * f_e)})
+                add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {D: d10, **lateral(term_ids, vec, 0.7 * f_e)})
 
     return combs
