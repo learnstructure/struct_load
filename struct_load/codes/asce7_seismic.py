@@ -37,6 +37,9 @@ class SeismicParameters:
     tl : float, optional
         Long-period transition period TL (s) per Sec 11.4.6 (a mapped site value). It only matters for periods above
         4 s, the smallest mapped TL; a period beyond that without TL raises ValueError.
+    damping_ratio : float, default=0.05
+        Modal damping ratio of the structure. It is used only in the CQC modal combination of a response
+        spectrum analysis (Sec 12.9.1.3). The Sec 11.4.5 design spectrum is 5%-damped and does not depend on it.
     s1 : float, optional
         Mapped MCE_R spectral response acceleration parameter at 1-sec period S1 (g)
         per Sec 11.4.2 or 11.4.4. Used for Eq. (12.8-7) when S1 >= 0.6.
@@ -386,10 +389,14 @@ def evaluate_asce7_design_spectrum(
     sds: float,
     sd1: float,
     tl: Optional[float],
-    damping_ratio: float,
 ) -> float:
     """
-    Evaluate the ASCE 7-22 Section 11.4.5 design response spectrum acceleration Sa(T) in g.
+    Evaluate the ASCE 7-22 Section 11.4.5.2 design response spectrum acceleration Sa(T) in g.
+
+    The spectrum is 5%-damped: SDS and SD1 derive from the 5%-damped MCE_R parameters (Sec 11.4.4), and
+    modal response spectrum analysis uses this spectrum as defined (Sec 12.9.1.2). It is never adjusted for
+    the modal damping of a structure. The damping coefficient B of Table 18.7-1 applies only to structures
+    with damping systems (Chapter 18). Modal damping enters the CQC modal combination only (Sec 12.9.1.3).
 
     Parameters
     ----------
@@ -402,9 +409,6 @@ def evaluate_asce7_design_spectrum(
     tl : float or None
         Long-period transition period TL (s) per Sec 11.4.6. ``None`` is permitted only
         while ``period <= 4.0`` s; longer periods raise ``ValueError``.
-    damping_ratio : float
-        Modal damping ratio (0.05 for the unadjusted 5%-damped spectrum; ASCE 7 Chapter 18
-        Table 18.7-1 damping factor B is applied otherwise).
     """
     if sds <= 0.0:
         return 0.0
@@ -420,12 +424,6 @@ def evaluate_asce7_design_spectrum(
         val = sd1 / period if period > 0.0 else sds
     else:
         val = (sd1 * tl) / (period ** 2) if period > 0.0 else sds
-
-    # Damping ratio adjustment if not 5% (ASCE 7 Chapter 18 damping factor B)
-    if abs(damping_ratio - 0.05) > 1e-4:
-        # ASCE 7 Table 18.7-1: B = 4 / (5.6 - ln(100 * damp))
-        b_val = 4.0 / max(0.5, 5.6 - math.log(max(1e-4, 100.0 * damping_ratio)))
-        val = val / b_val
 
     return float(val)
 
@@ -461,7 +459,6 @@ def _eval_single_sa(
         sds=sds_eff,
         sd1=params.sd1,
         tl=params.tl,
-        damping_ratio=params.damping_ratio,
     )
 
 
@@ -477,7 +474,8 @@ def evaluate_design_spectral_acceleration(
     Parameters
     ----------
     params : SeismicParameters
-        Seismic parameters (SDS, SD1, TL, site_class, damping_ratio, etc.).
+        Seismic parameters (SDS, SD1, TL, SDS cap options, etc.). The spectrum is 5%-damped and does not
+        depend on ``params.damping_ratio``.
     period : float or array-like
         Vibration period T in seconds (scalar or array).
     num_stories : int, optional
@@ -510,7 +508,8 @@ def calculate_design_response_spectrum(
     Parameters
     ----------
     params : SeismicParameters
-        Seismic parameters (SDS, SD1, TL, site_class, damping_ratio, etc.).
+        Seismic parameters (SDS, SD1, TL, SDS cap options, etc.). The spectrum is 5%-damped and does not
+        depend on ``params.damping_ratio``.
     periods : array-like, optional
         Pre-defined array of periods T (s). If None, an adaptive grid including
         0.0, T0, Ts, and TL is generated up to max_period.
@@ -533,7 +532,8 @@ def calculate_design_response_spectrum(
         - 'sds': Effective SDS used (g)
         - 'sd1': SD1 used (g)
         - 'site_class': Site soil class (e.g. 'D')
-        - 'damping_ratio': Modal damping ratio (default 0.05)
+        - 'damping_ratio': Modal damping ratio of ``params`` (default 0.05), for the CQC modal combination. The
+          spectrum itself is 5%-damped (Sec 11.4.5) and does not depend on it.
     """
     sds_eff = params.sds
     if params.apply_sds_cap:

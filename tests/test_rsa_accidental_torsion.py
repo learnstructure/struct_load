@@ -8,8 +8,6 @@ Tests for M3 RSA accidental torsion in struct_load:
 
 from __future__ import annotations
 
-import math
-
 import pytest
 
 from struct_core import (
@@ -50,26 +48,24 @@ def test_evaluate_asce7_design_spectrum_branches_and_bitwise_preservation():
     # Hand-computed checks across all four §11.4.5 branches
     sds, sd1, tl = 1.2, 0.6, 8.0
     # T0 = 0.2 * 0.6 / 1.2 = 0.10 s, Ts = 0.6 / 1.2 = 0.50 s
-    assert evaluate_asce7_design_spectrum(0.0, sds=sds, sd1=sd1, tl=tl, damping_ratio=0.05) == pytest.approx(0.48, rel=1e-15)
-    assert evaluate_asce7_design_spectrum(0.05, sds=sds, sd1=sd1, tl=tl, damping_ratio=0.05) == pytest.approx(0.84, rel=1e-15)
-    assert evaluate_asce7_design_spectrum(0.25, sds=sds, sd1=sd1, tl=tl, damping_ratio=0.05) == pytest.approx(1.2, rel=1e-15)
-    assert evaluate_asce7_design_spectrum(1.0, sds=sds, sd1=sd1, tl=tl, damping_ratio=0.05) == pytest.approx(0.6, rel=1e-15)
-    assert evaluate_asce7_design_spectrum(12.0, sds=sds, sd1=sd1, tl=tl, damping_ratio=0.05) == pytest.approx(
+    assert evaluate_asce7_design_spectrum(0.0, sds=sds, sd1=sd1, tl=tl) == pytest.approx(0.48, rel=1e-15)
+    assert evaluate_asce7_design_spectrum(0.05, sds=sds, sd1=sd1, tl=tl) == pytest.approx(0.84, rel=1e-15)
+    assert evaluate_asce7_design_spectrum(0.25, sds=sds, sd1=sd1, tl=tl) == pytest.approx(1.2, rel=1e-15)
+    assert evaluate_asce7_design_spectrum(1.0, sds=sds, sd1=sd1, tl=tl) == pytest.approx(0.6, rel=1e-15)
+    assert evaluate_asce7_design_spectrum(12.0, sds=sds, sd1=sd1, tl=tl) == pytest.approx(
         (0.6 * 8.0) / 144.0, rel=1e-15
     )
 
-    # Damping ratio != 0.05 (Table 18.7-1 B = 4 / (5.6 - ln(100 * 0.10)))
-    b_10 = 4.0 / (5.6 - math.log(10.0))
-    assert evaluate_asce7_design_spectrum(0.25, sds=sds, sd1=sd1, tl=tl, damping_ratio=0.10) == pytest.approx(
-        1.2 / b_10, rel=1e-15
-    )
+    # The §11.4.5 spectrum is 5%-damped: it takes no damping argument (ASCE 7-22 §11.4.5, §12.9.1.2)
+    with pytest.raises(TypeError, match="damping_ratio"):
+        evaluate_asce7_design_spectrum(0.25, sds=sds, sd1=sd1, tl=tl, damping_ratio=0.10)
 
     # tl=None permitted for T <= 4.0 s, refused for T > 4.0 s
-    assert evaluate_asce7_design_spectrum(4.0, sds=sds, sd1=sd1, tl=None, damping_ratio=0.05) == pytest.approx(
+    assert evaluate_asce7_design_spectrum(4.0, sds=sds, sd1=sd1, tl=None) == pytest.approx(
         0.15, rel=1e-15
     )
     with pytest.raises(ValueError, match="TL"):
-        evaluate_asce7_design_spectrum(4.1, sds=sds, sd1=sd1, tl=None, damping_ratio=0.05)
+        evaluate_asce7_design_spectrum(4.1, sds=sds, sd1=sd1, tl=None)
 
     # Bitwise-exact preservation of evaluate_design_spectral_acceleration against pre-refactor output
     ts_full = [0.0, 0.05, 0.1, 0.25, 0.5, 1.0, 4.0, 8.0, 12.0]
@@ -83,17 +79,8 @@ def test_evaluate_asce7_design_spectrum_branches_and_bitwise_preservation():
     p2 = SeismicParameters(
         sds=1.2, sd1=0.6, tl=8.0, site_class="D", risk_category="II", system_type="rc_smf", damping_ratio=0.10
     )
-    exp_p2 = [
-        0.39568978884071443,
-        0.6924571304712502,
-        0.989224472101786,
-        0.989224472101786,
-        0.989224472101786,
-        0.494612236050893,
-        0.12365305901272325,
-        0.061826529506361624,
-        0.027478457558382945,
-    ]
+    # Modal damping 0.10 leaves the 5%-damped spectrum unchanged (hand values of exp_p1)
+    exp_p2 = [0.48, 0.84, 1.2, 1.2, 1.2, 0.6, 0.15, 0.075, 0.03333333333333333]
     for t, exp in zip(ts_full, exp_p2):
         assert float(evaluate_design_spectral_acceleration(p2, t)) == exp
 

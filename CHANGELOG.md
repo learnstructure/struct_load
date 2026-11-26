@@ -6,6 +6,20 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- **5%-damped design spectrum (`ROADMAP.md` §4, 25 November 2026):** the ASCE 7-22 §11.4.5 design spectrum is
+  5%-damped (§11.4.4, §11.4.5) and modal response spectrum analysis uses it as defined (§12.9.1.2).
+  `evaluate_asce7_design_spectrum` no longer divides Sa by the damping coefficient B when the damping ratio is not
+  0.05. That B, `4 / (5.6 - ln(100 beta))`, is the FEMA 440 form quoted in ASCE 7-22 Commentary C18.7.3.1. The
+  normative Table 18.7-1 applies only to structures with damping systems (Chapter 18). Removed the
+  `damping_ratio` parameter of `evaluate_asce7_design_spectrum`; the signature is now
+  `(period, *, sds, sd1, tl)`. `_eval_single_sa`, and so `evaluate_design_spectral_acceleration` and
+  `calculate_design_response_spectrum`, no longer pass `params.damping_ratio` to it.
+  `SeismicParameters.damping_ratio` (default 0.05, unchanged) is the modal damping of the CQC combination only
+  (§12.9.1.3). Results change only for a damping ratio other than 0.05
+  (`tests/test_design_spectrum_damping.py`; the damping 0.10 values in `tests/test_rsa_accidental_torsion.py`
+  are now the 5%-damped values).
+
 ### Added
 - **ASCE 7-22 §12.9.1.5 RSA accidental torsion preparation and combinations (`struct_load/ACCIDENTAL_TORSION_PLAN.md`, M3 Part 2, D16):**
   - Extracted the shared ASCE 7-22 §11.4.5 standard spectrum formula into `evaluate_asce7_design_spectrum(period, *, sds, sd1, tl, damping_ratio)` and shared `_resolve_long_period_transition` helper in `codes/asce7_seismic.py` (exported from `struct_load.codes` and `struct_load`), passed `params.damping_ratio` directly in `_eval_single_sa`, kept `SeismicParameters` strict for ELF with no placeholder fields, and preserved `evaluate_design_spectral_acceleration` bitwise.
