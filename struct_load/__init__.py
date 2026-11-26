@@ -6,11 +6,13 @@ and combination generation for the Structural Engineering Ecosystem.
 from .codes.asce7_combinations import generate_asce7_combinations
 from .codes.asce7_diaphragm import RigidDiaphragmEligibility, check_rigid_diaphragm_eligibility
 from .codes.asce7_torsion import (
+    RsaAccidentalTorsionPrep,
     build_eccentric_seismic_case,
     build_eccentric_seismic_cases,
     diaphragm_perpendicular_dimension,
     evaluate_torsional_irregularity,
     extract_ax_by_shift,
+    prepare_rsa_accidental_torsion,
 )
 from .codes.asce7_seismic import (
     EdgeTirResult,
@@ -28,6 +30,7 @@ from .codes.asce7_seismic import (
     check_sds_cap_eligibility,
     check_story_drift_limit,
     determine_seismic_design_category,
+    evaluate_asce7_design_spectrum,
     evaluate_design_spectral_acceleration,
     evaluate_tir_from_edges,
     evaluate_torsional_amplification_from_edges,
@@ -110,6 +113,8 @@ __all__ = [
     "build_eccentric_seismic_cases",
     "extract_ax_by_shift",
     "evaluate_torsional_irregularity",
+    "RsaAccidentalTorsionPrep",
+    "prepare_rsa_accidental_torsion",
     # Seismic ELF & Spectrum
     "SeismicParameters",
     "StoryForceResult",
@@ -119,6 +124,7 @@ __all__ = [
     "calculate_seismic_response_coefficient",
     "calculate_seismic_elf",
     "calculate_design_response_spectrum",
+    "evaluate_asce7_design_spectrum",
     "evaluate_design_spectral_acceleration",
     "check_sds_cap_eligibility",
     "get_cu_coefficient",

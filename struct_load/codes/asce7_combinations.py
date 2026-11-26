@@ -48,18 +48,89 @@ def _build_seismic_terms(
     seismic_x_eccentric_ids: Sequence[str],
     seismic_y_eccentric_ids: Sequence[str],
     orthogonal_combinations: bool,
+    seismic_x_torsion_id: Optional[str] = None,
+    seismic_y_torsion_id: Optional[str] = None,
 ) -> List[Tuple[Tuple[str, ...], Tuple[float, ...]]]:
     """
     Build signed seismic direction factor pairs for ASCE 7-22 combinations.
 
-    When eccentric seismic cases are provided alongside orthogonal X and Y cases under
-    ASCE 7-22 §12.5.4 / §12.8.4.2.2 item 3 (D6), generates the exact 32 orthogonal sets:
-    - 16 sets with accidental shift on the 100% direction and centered 30% direction;
-    - 16 sets with centered 100% direction and accidental shift on the 30% direction.
-    Never places two eccentric cases simultaneously in one combination.
+    Supports:
+    - Standard centered cases (or 100-30 orthogonal sets);
+    - ELF eccentric cases (32 orthogonal sets per D6);
+    - Sign-less centered RSA cases paired with signed static torsion cases
+      (``seismic_x_torsion_id``, ``seismic_y_torsion_id``) per D16 Item 6:
+      16 orthogonal sets per gravity combination (4 placements x 2 spectral axial senses
+      x 2 static torsion signs), or 4 per gravity combination per direction when single-direction.
     """
     ex_ecc = list(seismic_x_eccentric_ids)
     ey_ecc = list(seismic_y_eccentric_ids)
+
+    if ex_ecc and seismic_x_torsion_id is not None:
+        raise ValueError(
+            "seismic_x_eccentric_ids and seismic_x_torsion_id are mutually exclusive for the X direction."
+        )
+    if ey_ecc and seismic_y_torsion_id is not None:
+        raise ValueError(
+            "seismic_y_eccentric_ids and seismic_y_torsion_id are mutually exclusive for the Y direction."
+        )
+    if seismic_x_torsion_id is not None:
+        if seismic_x_id is None:
+            raise ValueError("seismic_x_torsion_id requires seismic_case_id (the centered X RSA result ID).")
+        if seismic_x_torsion_id == seismic_x_id:
+            raise ValueError("seismic_x_torsion_id cannot equal seismic_case_id.")
+    if seismic_y_torsion_id is not None:
+        if seismic_y_id is None:
+            raise ValueError("seismic_y_torsion_id requires seismic_y_case_id (the centered Y RSA result ID).")
+        if seismic_y_torsion_id == seismic_y_id:
+            raise ValueError("seismic_y_torsion_id cannot equal seismic_y_case_id.")
+
+    has_rsa_tors = seismic_x_torsion_id is not None or seismic_y_torsion_id is not None
+    if has_rsa_tors:
+        if ex_ecc or ey_ecc:
+            raise ValueError(
+                "Cannot mix ELF eccentric cases (seismic_*_eccentric_ids) with RSA static torsion cases "
+                "(seismic_*_torsion_id) in the same combination call."
+            )
+        if seismic_x_id is not None and seismic_y_id is not None:
+            if seismic_x_torsion_id is None or seismic_y_torsion_id is None:
+                raise ValueError(
+                    "When both seismic_case_id and seismic_y_case_id are provided with RSA static torsion, "
+                    "both seismic_x_torsion_id and seismic_y_torsion_id are required."
+                )
+        terms: List[Tuple[Tuple[str, ...], Tuple[float, ...]]] = []
+        if orthogonal_combinations and seismic_x_id is not None and seismic_y_id is not None:
+            # 16 combinations per gravity combo:
+            # 1) 100% X centered + 30% Y centered +- 100% X_TORS
+            for sx, sy in ((1.0, 0.3), (-1.0, -0.3)):
+                for st in (1.0, -1.0):
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_x_torsion_id), (sx, sy, st)))
+            # 2) 100% Y centered + 30% X centered +- 100% Y_TORS
+            for sx, sy in ((0.3, 1.0), (-0.3, -1.0)):
+                for st in (1.0, -1.0):
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_y_torsion_id), (sx, sy, st)))
+            # 3) 100% X centered + 30% Y centered +- 30% Y_TORS
+            for sx, sy in ((1.0, 0.3), (-1.0, -0.3)):
+                for st in (0.3, -0.3):
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_y_torsion_id), (sx, sy, st)))
+            # 4) 100% Y centered + 30% X centered +- 30% X_TORS
+            for sx, sy in ((0.3, 1.0), (-0.3, -1.0)):
+                for st in (0.3, -0.3):
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_x_torsion_id), (sx, sy, st)))
+            return terms
+
+        # Single-direction or non-orthogonal RSA + torsion: 4 combinations per direction with torsion
+        for d_id, t_id in ((seismic_x_id, seismic_x_torsion_id), (seismic_y_id, seismic_y_torsion_id)):
+            if d_id is None:
+                continue
+            if t_id is not None:
+                for sd in (1.0, -1.0):
+                    for st in (1.0, -1.0):
+                        terms.append(((d_id, t_id), (sd, st)))
+            else:
+                terms.append(((d_id,), (1.0,)))
+                terms.append(((d_id,), (-1.0,)))
+        return terms
+
     has_ecc = bool(ex_ecc or ey_ecc)
 
     if not has_ecc:
@@ -69,7 +140,7 @@ def _build_seismic_terms(
         vecs = _direction_vectors(len(eq_ids), orthogonal_combinations and len(eq_ids) == 2)
         return [(eq_ids, v) for v in vecs]
 
-    terms: List[Tuple[Tuple[str, ...], Tuple[float, ...]]] = []
+    terms = []
     if orthogonal_combinations and (seismic_x_id or ex_ecc) and (seismic_y_id or ey_ecc):
         if (ex_ecc and seismic_y_id is None) or (ey_ecc and seismic_x_id is None):
             raise ValueError(
@@ -137,6 +208,8 @@ def generate_asce7_combinations(
     reduce_live_in_seismic: bool = False,
     seismic_x_eccentric_ids: Optional[Sequence[str]] = None,
     seismic_y_eccentric_ids: Optional[Sequence[str]] = None,
+    seismic_x_torsion_id: Optional[str] = None,
+    seismic_y_torsion_id: Optional[str] = None,
 ) -> List[LoadCombination]:
     """
     Generate code-compliant factored load combinations per ASCE 7-22 Sections 2.3 and 2.4
@@ -238,6 +311,8 @@ def generate_asce7_combinations(
         seismic_x_eccentric_ids or (),
         seismic_y_eccentric_ids or (),
         orthogonal_combinations,
+        seismic_x_torsion_id=seismic_x_torsion_id,
+        seismic_y_torsion_id=seismic_y_torsion_id,
     )
 
     has_ev = sds is not None and not (

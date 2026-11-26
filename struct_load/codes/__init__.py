@@ -18,6 +18,7 @@ from .asce7_seismic import (
     calculate_seismic_elf,
     calculate_seismic_response_coefficient,
     check_sds_cap_eligibility,
+    evaluate_asce7_design_spectrum,
     evaluate_design_spectral_acceleration,
     get_cu_coefficient,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "calculate_seismic_response_coefficient",
     "calculate_seismic_elf",
     "calculate_design_response_spectrum",
+    "evaluate_asce7_design_spectrum",
     "evaluate_design_spectral_acceleration",
     "check_sds_cap_eligibility",
     "get_cu_coefficient",

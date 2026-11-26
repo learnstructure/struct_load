@@ -7,6 +7,7 @@ redundancy checks for 3D buildings with rigid diaphragms.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import AbstractSet, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 from struct_core import (
@@ -16,6 +17,7 @@ from struct_core import (
     Node,
     PointLoad,
     Project,
+    ResponseSpectrumAnalysis,
     Story,
     StoryTorsionSummary,
     StructuralModel,
@@ -23,6 +25,7 @@ from struct_core import (
     TorsionFinding,
     TorsionalIrregularityReport,
     node_elevation,
+    rsa_accidental_torsion_errors,
 )
 
 from .asce7_seismic import (
@@ -1378,10 +1381,237 @@ def evaluate_torsional_irregularity(
     )
 
 
+@dataclass
+class RsaAccidentalTorsionPrep:
+    """Prepared ASCE 7-22 §12.9.1.5 RSA accidental torsion inputs, provenance, and findings."""
+
+    rsa_case: ResponseSpectrumAnalysis
+    accidental_torsion_active: bool
+    ax_required: Optional[bool]
+    ax_by_diaphragm: Dict[str, float]
+    ax_source: Optional[
+        Literal["elf_m2_report_max_sign", "explicit_diaphragm_ax", "sdc_b_unity", "not_required_unity"]
+    ]
+    findings: List[TorsionFinding]
+    messages: List[str]
+
+    def __post_init__(self) -> None:
+        valid_sources = ("elf_m2_report_max_sign", "explicit_diaphragm_ax", "sdc_b_unity", "not_required_unity")
+        if self.accidental_torsion_active:
+            if self.ax_source not in valid_sources:
+                raise ValueError(
+                    f"ax_source must be one of {valid_sources} when accidental_torsion_active=True, "
+                    f"got {self.ax_source!r}."
+                )
+            if not self.ax_by_diaphragm:
+                raise ValueError("ax_by_diaphragm must be non-empty when accidental_torsion_active=True.")
+        else:
+            if self.ax_source is not None:
+                raise ValueError(
+                    f"ax_source must be None when accidental_torsion_active=False, got {self.ax_source!r}."
+                )
+            if self.ax_by_diaphragm:
+                raise ValueError(
+                    f"ax_by_diaphragm must be empty ({{}}) when accidental_torsion_active=False, "
+                    f"got {self.ax_by_diaphragm!r}."
+                )
+
+
+def prepare_rsa_accidental_torsion(
+    model_or_project: Union[StructuralModel, Project],
+    rsa_case: ResponseSpectrumAnalysis,
+    torsion_report: TorsionalIrregularityReport,
+    *,
+    ax_policy: Literal["validate_case", "derive_from_report"],
+) -> RsaAccidentalTorsionPrep:
+    """
+    Prepare or validate a ``ResponseSpectrumAnalysis`` case against an M2 ``TorsionalIrregularityReport``
+    per ASCE 7-22 §12.9.1.5 and §12.8.4.3.
+    """
+    if ax_policy not in ("validate_case", "derive_from_report"):
+        raise ValueError(f"ax_policy must be 'validate_case' or 'derive_from_report', got {ax_policy!r}.")
+
+    model, _ = _unwrap_project(model_or_project)
+    ecc = float(rsa_case.eccentricity_ratio)
+    dir_up = str(rsa_case.direction).strip().upper()
+    is_3d = detect_model_dimensionality(model) == "3d"
+    z_diaphs = _diaphragm_z_levels(model) if is_3d else []
+
+    if ecc > 0.0 and ax_policy == "derive_from_report":
+        probe_ax = {d.id: 1.0 for d, _ in z_diaphs}
+        probe_ax.update(dict(rsa_case.diaphragm_ax or {}))
+        case_to_check = rsa_case.model_copy(update={"diaphragm_ax": probe_ax})
+    else:
+        case_to_check = rsa_case
+    model_errs = rsa_accidental_torsion_errors(model, case_to_check)
+    if model_errs:
+        raise ValueError(f"ResponseSpectrumAnalysis {rsa_case.id!r}: " + "; ".join(model_errs))
+
+    findings: List[TorsionFinding] = []
+    messages: List[str] = []
+    ax_req = torsion_report.ax_amplification_required
+
+    if ecc == 0.0:
+        if torsion_report.accidental_torsion_required is True:
+            msg = (
+                f"ASCE 7-22 §12.9.1.5 requires static accidental torsion on ResponseSpectrumAnalysis "
+                f"{rsa_case.id!r} because ELF screening requires accidental torsion, but eccentricity_ratio == 0.0."
+            )
+            messages.append(msg)
+            findings.append(
+                TorsionFinding(
+                    clause="ASCE 7-22 §12.9.1.5",
+                    description="RSA accidental torsion required by ELF screening but eccentricity_ratio is 0",
+                    status="fail",
+                    message=msg,
+                )
+            )
+        elif torsion_report.accidental_torsion_required is None:
+            msg = (
+                f"ASCE 7-22 §12.9.1.5 static accidental torsion requirement on ResponseSpectrumAnalysis "
+                f"{rsa_case.id!r} could not be determined from the M2 torsion report "
+                f"(report status={torsion_report.status!r}, type_1_status={torsion_report.type_1_status!r})."
+            )
+            messages.append(msg)
+            findings.append(
+                TorsionFinding(
+                    clause="ASCE 7-22 §12.9.1.5",
+                    description="RSA accidental torsion requirement undetermined in M2 report",
+                    status="not_determined",
+                    message=msg,
+                )
+            )
+        return RsaAccidentalTorsionPrep(
+            rsa_case=rsa_case.model_copy(deep=True),
+            accidental_torsion_active=False,
+            ax_required=ax_req,
+            ax_by_diaphragm={},
+            ax_source=None,
+            findings=findings,
+            messages=messages,
+        )
+
+    dir_low = dir_up.lower()
+    report_ax: Dict[str, float] = {}
+    for s in getattr(torsion_report, "story_summaries", []) or []:
+        if s.direction == dir_low:
+            report_ax[s.diaphragm_id] = float(s.ax_max)
+    for ev in getattr(torsion_report, "evaluations", []) or []:
+        if ev.direction == dir_low:
+            prev = report_ax.get(ev.diaphragm_id)
+            report_ax[ev.diaphragm_id] = float(ev.ax) if prev is None else max(prev, float(ev.ax))
+
+    z_ids = [d.id for d, _ in z_diaphs]
+
+    if ax_policy == "validate_case":
+        case_ax = dict(rsa_case.diaphragm_ax or {})
+        if ax_req is None:
+            msg = (
+                f"ResponseSpectrumAnalysis {rsa_case.id!r} Ax amplification requirement could not be checked "
+                f"against the M2 torsion report (report status={torsion_report.status!r}, "
+                f"type_1_status={torsion_report.type_1_status!r}; ASCE 7-22 §12.8.4.3); "
+                f"keeping explicit diaphragm_ax."
+            )
+            messages.append(msg)
+            findings.append(
+                TorsionFinding(
+                    clause="ASCE 7-22 §12.8.4.3",
+                    description="RSA diaphragm Ax requirement could not be checked from M2 report",
+                    status="not_determined",
+                    message=msg,
+                )
+            )
+        elif ax_req:
+            missing_rep = [did for did in z_ids if did not in report_ax]
+            if missing_rep:
+                raise ValueError(
+                    f"TorsionalIrregularityReport is missing {dir_up}-direction Ax values for diaphragm(s) "
+                    f"{missing_rep}."
+                )
+            for did in z_ids:
+                got_ax = float(case_ax[did])
+                req_ax = float(report_ax[did])
+                if got_ax < req_ax - 1e-9:
+                    msg = (
+                        f"ResponseSpectrumAnalysis {rsa_case.id!r} diaphragm '{did}' has Ax={got_ax:.4g} < "
+                        f"required max(Ax(+), Ax(-))={req_ax:.4g} from ELF screening (ASCE 7-22 §12.8.4.3)."
+                    )
+                    messages.append(msg)
+                    findings.append(
+                        TorsionFinding(
+                            clause="ASCE 7-22 §12.8.4.3",
+                            description=f"RSA diaphragm '{did}' Ax below required ELF screening Ax",
+                            status="fail",
+                            message=msg,
+                        )
+                    )
+                elif got_ax > req_ax + 1e-9:
+                    messages.append(
+                        f"ResponseSpectrumAnalysis {rsa_case.id!r} diaphragm '{did}' uses conservative "
+                        f"Ax={got_ax:.4g} > ELF screening max(Ax(+), Ax(-))={req_ax:.4g}."
+                    )
+        return RsaAccidentalTorsionPrep(
+            rsa_case=rsa_case.model_copy(deep=True),
+            accidental_torsion_active=True,
+            ax_required=ax_req,
+            ax_by_diaphragm=case_ax,
+            ax_source="explicit_diaphragm_ax",
+            findings=findings,
+            messages=messages,
+        )
+
+    # ax_policy == "derive_from_report"
+    if ax_req is None:
+        raise ValueError(
+            f"Cannot derive diaphragm_ax for ResponseSpectrumAnalysis {rsa_case.id!r} under "
+            f"ASCE 7-22 §12.8.4.3 because torsion_report.ax_amplification_required is None "
+            f"(report status={torsion_report.status!r}, type_1_status={torsion_report.type_1_status!r})."
+        )
+    if ax_req:
+        missing_rep = [did for did in z_ids if did not in report_ax]
+        if missing_rep:
+            raise ValueError(
+                f"TorsionalIrregularityReport is missing {dir_up}-direction Ax values for diaphragm(s) "
+                f"{missing_rep}."
+            )
+        derived_ax = {did: float(report_ax[did]) for did in z_ids}
+        ax_source: Literal["elf_m2_report_max_sign", "explicit_diaphragm_ax", "sdc_b_unity", "not_required_unity"] = (
+            "elf_m2_report_max_sign"
+        )
+    else:
+        derived_ax = {did: 1.0 for did in z_ids}
+        sdc = (torsion_report.seismic_design_category or "").strip().upper()
+        if sdc == "B":
+            ax_source = "sdc_b_unity"
+            messages.append(
+                f"SDC B: ASCE 7-22 §12.8.4.3 torsional amplification Ax applies to SDC C-F only; "
+                f"set Ax = 1.0 explicitly for all {len(z_ids)} rigid axis='Z' diaphragm(s) on {rsa_case.id!r}."
+            )
+        else:
+            ax_source = "not_required_unity"
+            messages.append(
+                f"ASCE 7-22 §12.8.4.3 torsional amplification Ax is not required; set Ax = 1.0 explicitly "
+                f"for all {len(z_ids)} rigid axis='Z' diaphragm(s) on {rsa_case.id!r}."
+            )
+
+    updated_case = rsa_case.model_copy(update={"diaphragm_ax": derived_ax})
+    return RsaAccidentalTorsionPrep(
+        rsa_case=updated_case,
+        accidental_torsion_active=True,
+        ax_required=ax_req,
+        ax_by_diaphragm=derived_ax,
+        ax_source=ax_source,
+        findings=findings,
+        messages=messages,
+    )
+
+
 __all__ = [
     "diaphragm_perpendicular_dimension",
     "build_eccentric_seismic_case",
     "build_eccentric_seismic_cases",
     "extract_ax_by_shift",
     "evaluate_torsional_irregularity",
+    "RsaAccidentalTorsionPrep",
+    "prepare_rsa_accidental_torsion",
 ]

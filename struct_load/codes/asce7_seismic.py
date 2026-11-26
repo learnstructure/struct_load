@@ -96,18 +96,23 @@ class SeismicParameters:
     def long_period_transition(self, period: float) -> float:
         """TL for a response at ``period`` (s). Without a given TL, periods up to the smallest mapped TL (4 s,
         ASCE 7-22 Sec 11.4.6 maps) lie below every possible TL; a longer period needs the site's TL."""
-        if self.tl is not None:
-            return self.tl
-        if period > MIN_MAPPED_TL:
-            raise ValueError(
-                f"The long-period transition period TL (Sec 11.4.6) is needed for T = {period:.2f} s > "
-                f"{MIN_MAPPED_TL:g} s; give the site's mapped TL."
-            )
-        return MIN_MAPPED_TL
+        return _resolve_long_period_transition(self.tl, period)
 
 
 # Smallest long-period transition period TL on the ASCE 7-22 maps (s)
 MIN_MAPPED_TL = 4.0
+
+
+def _resolve_long_period_transition(tl: Optional[float], period: float) -> float:
+    """Resolve ASCE 7-22 Sec 11.4.6 long-period transition TL for ``period`` (s)."""
+    if tl is not None:
+        return float(tl)
+    if period > MIN_MAPPED_TL:
+        raise ValueError(
+            f"The long-period transition period TL (Sec 11.4.6) is needed for T = {period:.2f} s > "
+            f"{MIN_MAPPED_TL:g} s; give the site's mapped TL."
+        )
+    return MIN_MAPPED_TL
 
 # Seismic importance factor Ie by Risk Category (ASCE 7-22 Table 1.5-2)
 IMPORTANCE_FACTORS: Dict[str, float] = {"I": 1.0, "II": 1.0, "III": 1.25, "IV": 1.5}
@@ -375,6 +380,56 @@ def approximate_fundamental_period(
     return round(ta, 3)
 
 
+def evaluate_asce7_design_spectrum(
+    period: float,
+    *,
+    sds: float,
+    sd1: float,
+    tl: Optional[float],
+    damping_ratio: float,
+) -> float:
+    """
+    Evaluate the ASCE 7-22 Section 11.4.5 design response spectrum acceleration Sa(T) in g.
+
+    Parameters
+    ----------
+    period : float
+        Vibration period T (s).
+    sds : float
+        Design short-period spectral acceleration SDS (g).
+    sd1 : float
+        Design 1-second spectral acceleration SD1 (g).
+    tl : float or None
+        Long-period transition period TL (s) per Sec 11.4.6. ``None`` is permitted only
+        while ``period <= 4.0`` s; longer periods raise ``ValueError``.
+    damping_ratio : float
+        Modal damping ratio (0.05 for the unadjusted 5%-damped spectrum; ASCE 7 Chapter 18
+        Table 18.7-1 damping factor B is applied otherwise).
+    """
+    if sds <= 0.0:
+        return 0.0
+
+    t0 = 0.2 * sd1 / sds
+    ts = sd1 / sds
+
+    if period < t0:
+        val = sds * (0.4 + 0.6 * (period / t0)) if t0 > 0.0 else sds
+    elif period <= ts:
+        val = sds
+    elif period <= _resolve_long_period_transition(tl, period):
+        val = sd1 / period if period > 0.0 else sds
+    else:
+        val = (sd1 * tl) / (period ** 2) if period > 0.0 else sds
+
+    # Damping ratio adjustment if not 5% (ASCE 7 Chapter 18 damping factor B)
+    if abs(damping_ratio - 0.05) > 1e-4:
+        # ASCE 7 Table 18.7-1: B = 4 / (5.6 - ln(100 * damp))
+        b_val = 4.0 / max(0.5, 5.6 - math.log(max(1e-4, 100.0 * damping_ratio)))
+        val = val / b_val
+
+    return float(val)
+
+
 def _eval_single_sa(
     params: SeismicParameters,
     period: float,
@@ -401,30 +456,13 @@ def _eval_single_sa(
                     sa_lo, sa_hi = params.sa_spectrum[t_lo], params.sa_spectrum[t_hi]
                     return float(sa_lo + (period - t_lo) / (t_hi - t_lo) * (sa_hi - sa_lo))
 
-    # Standard ASCE 7 Section 11.4.5 design spectrum
-    if sds_eff <= 0.0:
-        return 0.0
-
-    t0 = 0.2 * params.sd1 / sds_eff
-    ts = params.sd1 / sds_eff
-
-    if period < t0:
-        val = sds_eff * (0.4 + 0.6 * (period / t0)) if t0 > 0.0 else sds_eff
-    elif period <= ts:
-        val = sds_eff
-    elif period <= params.long_period_transition(period):
-        val = params.sd1 / period if period > 0.0 else sds_eff
-    else:
-        val = (params.sd1 * params.tl) / (period ** 2) if period > 0.0 else sds_eff
-
-    # Damping ratio adjustment if not 5% (ASCE 7 Chapter 18 damping factor B)
-    damp = getattr(params, "damping_ratio", 0.05)
-    if damp is not None and abs(damp - 0.05) > 1e-4:
-        # ASCE 7 Table 18.7-1: B = 4 / (5.6 - ln(100 * damp))
-        b_val = 4.0 / max(0.5, 5.6 - math.log(max(1e-4, 100.0 * damp)))
-        val = val / b_val
-
-    return float(val)
+    return evaluate_asce7_design_spectrum(
+        period,
+        sds=sds_eff,
+        sd1=params.sd1,
+        tl=params.tl,
+        damping_ratio=params.damping_ratio,
+    )
 
 
 def evaluate_design_spectral_acceleration(
