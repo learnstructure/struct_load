@@ -50,10 +50,12 @@ class SeismicParameters:
         - 'steel_ebf': Steel eccentrically braced frame (Ct=0.030 / 0.0731, x=0.75)
         - 'steel_brbf': Steel buckling-restrained braced frame (Ct=0.030 / 0.0731, x=0.75)
         - 'all_other' / 'rc_shear_wall': All other systems (Ct=0.020 / 0.0488, x=0.75)
-    site_class : str, default='D'
+    site_class : str
         Site soil classification per Sec 11.4.3: 'A', 'B', 'BC', 'C', 'CD', 'D', 'DE', 'E', or 'F'.
-    risk_category : str, default='II'
-        Risk Category per Table 1.5-1: 'I', 'II', 'III', or 'IV'.
+    risk_category : str, optional
+        Risk Category per Table 1.5-1: 'I', 'II', 'III', or 'IV'. Needed for the importance factor when
+        ``importance_factor`` is not given (Table 1.5-2), and for the Sec 12.8.1.3 SDS cap check (Item 6); an error
+        when it is needed and missing (an imported model states I_e but no Risk Category).
     method : int, default=2
         Method to calculate Cs per Sec 12.8.1.1:
         - 1: Method 1 (Eq. 12.8-2) using multi-period design response spectrum Sa(T) / (R/Ie).
@@ -74,7 +76,7 @@ class SeismicParameters:
     sds: float
     sd1: float
     site_class: str
-    risk_category: str
+    risk_category: Optional[str] = None
     system_type: Optional[str] = None
     tl: Optional[float] = None
     damping_ratio: float = 0.05
@@ -94,6 +96,10 @@ class SeismicParameters:
                 raise ValueError("system_type is required when r_factor is not given.")
             self.r_factor = seismic_system_coefficients(self.system_type)[0]
         if self.importance_factor is None:
+            if self.risk_category is None:
+                raise ValueError(
+                    "importance_factor or risk_category is required (ASCE 7-22 Sec 11.5.1, Table 1.5-2)."
+                )
             self.importance_factor = seismic_importance_factor(self.risk_category)
 
     def long_period_transition(self, period: float) -> float:
@@ -245,6 +251,8 @@ def check_sds_cap_eligibility(
         return False, f"Site Class '{site_cls}' is E or F (Sec 12.8.1.3 Item 5)."
 
     # Criterion 6: Risk Category I or II (Sec 12.8.1.3 Item 6)
+    if params.risk_category is None:
+        raise ValueError("The Sec 12.8.1.3 SDS cap check needs the Risk Category (Item 6); risk_category is not given.")
     rc = params.risk_category.strip().upper()
     if rc not in ("I", "II"):
         return False, f"Risk Category '{rc}' is not I or II (Sec 12.8.1.3 Item 6)."
@@ -495,6 +503,49 @@ def evaluate_design_spectral_acceleration(
     return _eval_single_sa(params, float(period), num_stories=num_stories)
 
 
+def _design_spectrum_period_grid(
+    *,
+    t0: float,
+    ts: float,
+    tl: Optional[float],
+    num_points: int,
+    max_period: Optional[float],
+) -> List[float]:
+    """
+    Periods (s) at which the ASCE 7-22 design spectrum is tabulated: 0, 0.01 s, T0, Ts, TL, and ``num_points`` + 1
+    log-spaced periods from 0.01 s to the last period. The last period is ``max_period``, or max(TL + 2, 10) s, or
+    the smallest mapped TL (4 s, Sec 11.4.6) when TL is not given.
+    """
+    t_max = max_period if max_period is not None else (max(tl + 2.0, 10.0) if tl is not None else MIN_MAPPED_TL)
+    crit_pts = {0.0, 0.01, t0, ts, t_max} | ({tl} if tl is not None else set())
+    linear_pts = list(
+        math.pow(10, x) for x in (-2 + i * (math.log10(t_max) + 2) / num_points for i in range(num_points + 1))
+    )
+    all_pts = sorted(crit_pts.union(linear_pts))
+    return [p for p in all_pts if 0.0 <= p <= t_max]
+
+
+def asce7_design_spectrum_points(
+    *,
+    sds: float,
+    sd1: float,
+    tl: Optional[float],
+    num_points: int = 150,
+    max_period: Optional[float] = None,
+) -> Tuple[List[float], List[float]]:
+    """
+    The ASCE 7-22 Sec 11.4.5.2 design spectrum as (periods [s], Sa [g]) points, for a program that takes a
+    tabulated spectrum (a SAP2000 or ETABS user function). The periods are those of
+    :func:`_design_spectrum_period_grid` (the grid and its defaults are those of
+    :func:`calculate_design_response_spectrum`), and Sa is :func:`evaluate_asce7_design_spectrum` at each period.
+    Needs no site class, risk category, or system type.
+    """
+    t0 = 0.2 * sd1 / sds
+    ts = sd1 / sds
+    periods = _design_spectrum_period_grid(t0=t0, ts=ts, tl=tl, num_points=num_points, max_period=max_period)
+    return periods, [evaluate_asce7_design_spectrum(t, sds=sds, sd1=sd1, tl=tl) for t in periods]
+
+
 def calculate_design_response_spectrum(
     params: SeismicParameters,
     periods: Optional[Union[List[float], Any]] = None,
@@ -548,12 +599,7 @@ def calculate_design_response_spectrum(
     if periods is not None:
         t_vals = [float(t) for t in periods]
     else:
-        t_max = max_period if max_period is not None else (max(tl + 2.0, 10.0) if tl is not None else MIN_MAPPED_TL)
-        # Create critical points
-        crit_pts = {0.0, 0.01, t0, ts, t_max} | ({tl} if tl is not None else set())
-        linear_pts = list(math.pow(10, x) for x in (-2 + i * (math.log10(t_max) + 2) / num_points for i in range(num_points + 1)))
-        all_pts = sorted(crit_pts.union(linear_pts))
-        t_vals = [p for p in all_pts if 0.0 <= p <= t_max]
+        t_vals = _design_spectrum_period_grid(t0=t0, ts=ts, tl=tl, num_points=num_points, max_period=max_period)
 
     sa_vals = [float(_eval_single_sa(params, t, num_stories=num_stories)) for t in t_vals]
 

@@ -6,6 +6,17 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Added
+- **Tabulated design spectrum (`ACCIDENTAL_TORSION_PLAN.md` M4 Part 2, 26 November 2026):**
+  `asce7_design_spectrum_points(*, sds, sd1, tl, num_points=150, max_period=None)` returns the ASCE 7-22 §11.4.5.2
+  spectrum as (periods, Sa) on the grid of `calculate_design_response_spectrum` (extracted into
+  `_design_spectrum_period_grid`, unchanged), for the CSI user functions of `struct_link`.
+
+### Changed
+- `SeismicParameters.risk_category` is optional (default `None`). It is needed for the importance factor when
+  `importance_factor` is not given and for the §12.8.1.3 SDS cap check; both raise when it is missing. A CSI import
+  states Ie but no Risk Category, which no longer needs a placeholder.
+
 ### Changed
 - **5%-damped design spectrum (`ROADMAP.md` §4, 25 November 2026):** the ASCE 7-22 §11.4.5 design spectrum is
   5%-damped (§11.4.4, §11.4.5) and modal response spectrum analysis uses it as defined (§12.9.1.2).
