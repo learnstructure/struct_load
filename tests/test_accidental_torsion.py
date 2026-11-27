@@ -1370,3 +1370,171 @@ def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() ->
         assert ev_d3.drift_edge_min == pytest.approx(expected_min, rel=1e-12)
         assert ev_d3.drift_edge_max == pytest.approx(expected_max, rel=1e-12)
         assert ev_d3.drift_edge_min < wrong_two_story_min
+
+
+def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
+    # 1. Single-direction eccentric X (reproduces 1x1x1 concrete_slab apply_lateral_loads(direction='x')):
+    #    10 distinct combinations, generic 'E' omitted from IDs and names, each eccentric case in 4 combos.
+    combs_ecc_x = generate_asce7_combinations(
+        dead_case_id="Dead",
+        live_case_id="Live",
+        seismic_case_id="EQ_X",
+        seismic_x_eccentric_ids=["EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"],
+        orthogonal_combinations=True,
+        design_method="LRFD",
+        sds=0.8,
+    )
+    ids_ecc_x = [c.id for c in combs_ecc_x]
+    assert len(combs_ecc_x) == 10
+    assert len(set(ids_ecc_x)) == 10
+    assert ids_ecc_x == [
+        "COMB_1.4D",
+        "COMB_1.2D+1.6L",
+        "COMB_1.36D+1.0L+1.0EQ_X_ECC_POSY",
+        "COMB_0.74D+1.0EQ_X_ECC_POSY",
+        "COMB_1.36D+1.0L-1.0EQ_X_ECC_POSY",
+        "COMB_0.74D-1.0EQ_X_ECC_POSY",
+        "COMB_1.36D+1.0L+1.0EQ_X_ECC_NEGY",
+        "COMB_0.74D+1.0EQ_X_ECC_NEGY",
+        "COMB_1.36D+1.0L-1.0EQ_X_ECC_NEGY",
+        "COMB_0.74D-1.0EQ_X_ECC_NEGY",
+    ]
+    for ecc_id in ("EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"):
+        matching = [c for c in combs_ecc_x if any(f.load_case_id == ecc_id for f in c.factors)]
+        assert len(matching) == 4
+        assert all(ecc_id in c.id and ecc_id in c.name for c in matching)
+
+    # Same eccentric X set under ASD and LRFD overstrength produces unique IDs and names
+    combs_ecc_asd = generate_asce7_combinations(
+        dead_case_id="Dead",
+        live_case_id="Live",
+        seismic_case_id="EQ_X",
+        seismic_x_eccentric_ids=["EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"],
+        orthogonal_combinations=True,
+        design_method="ASD",
+        sds=0.8,
+    )
+    assert len(combs_ecc_asd) == 14
+    assert len({c.id for c in combs_ecc_asd}) == 14
+    for ecc_id in ("EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"):
+        matching = [c for c in combs_ecc_asd if any(f.load_case_id == ecc_id for f in c.factors)]
+        assert len(matching) == 6
+        assert all(ecc_id in c.id and ecc_id in c.name for c in matching)
+
+    combs_ecc_em = generate_asce7_combinations(
+        dead_case_id="Dead",
+        live_case_id="Live",
+        seismic_case_id="EQ_X",
+        seismic_x_eccentric_ids=["EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"],
+        orthogonal_combinations=True,
+        design_method="LRFD",
+        sds=0.8,
+        include_overstrength=True,
+        omega_0=3.0,
+    )
+    assert len(combs_ecc_em) == 10
+    assert len({c.id for c in combs_ecc_em}) == 10
+    assert all("EQ_X_ECC_" in c.id and "EQ_X_ECC_" in c.name for c in combs_ecc_em[2:])
+
+    # 2. Single centered seismic case and single wind case retain generic 'E', 'Em', 'W'
+    combs_single = generate_asce7_combinations(
+        dead_case_id="Dead",
+        live_case_id="Live",
+        wind_case_id="WIND_X",
+        seismic_case_id="EQ_X",
+        design_method="LRFD",
+        sds=0.8,
+    )
+    single_ids = {c.id for c in combs_single}
+    assert "COMB_1.2D+1.0L+1.0W" in single_ids
+    assert "COMB_1.36D+1.0L+1.0E" in single_ids
+    assert any("1.0E" in c.name for c in combs_single)
+    assert any("1.0W" in c.name for c in combs_single)
+
+    combs_single_em = generate_asce7_combinations(
+        dead_case_id="Dead",
+        live_case_id="Live",
+        seismic_case_id="EQ_X",
+        design_method="LRFD",
+        sds=0.8,
+        include_overstrength=True,
+        omega_0=3.0,
+    )
+    assert any("3.0Em" in c.id and "3.0Em" in c.name for c in combs_single_em)
+
+    # Multi-direction wind uses case IDs in both LRFD and ASD
+    for method in ("LRFD", "ASD"):
+        combs_w2 = generate_asce7_combinations(
+            dead_case_id="Dead",
+            live_case_id="Live",
+            wind_case_id="W_X",
+            wind_y_case_id="W_Y",
+            design_method=method,
+        )
+        w2_ids = [c.id for c in combs_w2]
+        assert len(w2_ids) == len(set(w2_ids))
+        for wid in ("W_X", "W_Y"):
+            assert any(wid in c.id and wid in c.name for c in combs_w2)
+
+    # 3. X and Y seismic cases WITHOUT orthogonal combinations: centered, mixed, and full eccentric
+    for method in ("LRFD", "ASD"):
+        combs_xy_non_orth = generate_asce7_combinations(
+            dead_case_id="Dead",
+            live_case_id="Live",
+            seismic_case_id="EQ_X",
+            seismic_y_case_id="EQ_Y",
+            orthogonal_combinations=False,
+            design_method=method,
+            sds=0.8,
+        )
+        xy_ids = [c.id for c in combs_xy_non_orth]
+        assert len(xy_ids) == len(set(xy_ids))
+        for cid in ("EQ_X", "EQ_Y"):
+            matching = [c for c in combs_xy_non_orth if any(f.load_case_id == cid for f in c.factors)]
+            assert matching and all(cid in c.id and cid in c.name for c in matching)
+
+    combs_mixed_non_orth = generate_asce7_combinations(
+        dead_case_id="Dead",
+        live_case_id="Live",
+        seismic_x_eccentric_ids=["EQ_X_ECC_POSY"],
+        seismic_y_case_id="EQ_Y",
+        orthogonal_combinations=False,
+        design_method="LRFD",
+        sds=0.8,
+    )
+    assert len(combs_mixed_non_orth) == 10
+    assert len({c.id for c in combs_mixed_non_orth}) == 10
+    for cid in ("EQ_X_ECC_POSY", "EQ_Y"):
+        assert len([c for c in combs_mixed_non_orth if cid in c.id and cid in c.name]) == 4
+
+    combs_full_ecc_non_orth = generate_asce7_combinations(
+        dead_case_id="Dead",
+        live_case_id="Live",
+        seismic_case_id="EQ_X",
+        seismic_y_case_id="EQ_Y",
+        seismic_x_eccentric_ids=["EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"],
+        seismic_y_eccentric_ids=["EQ_Y_ECC_POSX", "EQ_Y_ECC_NEGX"],
+        orthogonal_combinations=False,
+        design_method="LRFD",
+        sds=0.8,
+    )
+    assert len(combs_full_ecc_non_orth) == 18
+    assert len({c.id for c in combs_full_ecc_non_orth}) == 18
+    for cid in ("EQ_X_ECC_POSY", "EQ_X_ECC_NEGY", "EQ_Y_ECC_POSX", "EQ_Y_ECC_NEGX"):
+        assert len([c for c in combs_full_ecc_non_orth if cid in c.id and cid in c.name]) == 4
+
+    # 4. Duplicate combination ID guard raises ValueError
+    with pytest.raises(ValueError, match="Duplicate Load Combination ID generated"):
+        generate_asce7_combinations(
+            dead_case_id="Dead",
+            live_case_id="Live",
+            seismic_x_eccentric_ids=["EQ_X_ECC_POSY", "EQ_X_ECC_POSY"],
+        )
+    with pytest.raises(ValueError, match="Duplicate Load Combination ID generated"):
+        generate_asce7_combinations(
+            dead_case_id="Dead",
+            live_case_id="Live",
+            seismic_case_id="EQ_X",
+            seismic_y_case_id="EQ_X",
+            orthogonal_combinations=False,
+        )

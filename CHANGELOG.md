@@ -6,6 +6,14 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Fixed
+- **Unique ASCE 7 load combination IDs and names (`ACCIDENTAL_TORSION_PLAN.md`, 27 November 2026):**
+  `_lateral_tag` (`codes/asce7_combinations.py`) now uses generic labels (`"E"`, `"Em"`, `"W"`) in combination IDs
+  and human-readable names only when the combination set has a single case of that kind; multi-case lateral sets
+  (eccentric seismic, RSA + static torsion, multi-direction non-orthogonal seismic, or multi-direction wind)
+  always include each load case ID in both `id` and `name`. `generate_asce7_combinations` also raises
+  `ValueError` if a duplicate combination ID is ever generated (`tests/test_accidental_torsion.py`).
+
 ### Changed
 - **Modal damping resolution without body fallback (`ACCIDENTAL_TORSION_PLAN.md` M5, 27 November 2026):**
   `calculate_design_response_spectrum` (`codes/asce7_seismic.py`) reads `params.damping_ratio` directly instead of

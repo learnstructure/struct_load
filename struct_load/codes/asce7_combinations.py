@@ -33,12 +33,25 @@ def _direction_vectors(n_dirs: int, orthogonal: bool) -> List[Tuple[float, ...]]
     return vectors
 
 
-def _lateral_tag(case_ids: Sequence[str], vector: Tuple[float, ...], scale: float, label: str) -> str:
-    """Signed lateral part of a combination name, e.g. '+1.0E' or '+1.0EQ_X-0.3EQ_Y'."""
+def _lateral_tag(
+    case_ids: Sequence[str],
+    vector: Tuple[float, ...],
+    scale: float,
+    label: Optional[str],
+) -> str:
+    """Signed lateral part of a combination name, e.g. '+1.0E' or '+1.0EQ_X-0.3EQ_Y'.
+
+    Uses ``label`` when provided (callers pass the generic label only when the
+    combination set has exactly one case of that kind); otherwise uses each case ID.
+    """
+    if label is not None and len(case_ids) > 1:
+        raise ValueError(
+            f"Generic lateral label {label!r} requires a single-case term, got {len(case_ids)} cases."
+        )
     parts = []
     for cid, f in zip(case_ids, vector):
         if abs(f) > 1e-12:
-            parts.append(f"{'+' if f > 0 else '-'}{_fmt(abs(f) * scale)}{label if len(case_ids) == 1 else cid}")
+            parts.append(f"{'+' if f > 0 else '-'}{_fmt(abs(f) * scale)}{label if label is not None else cid}")
     return "".join(parts)
 
 
@@ -277,10 +290,14 @@ def generate_asce7_combinations(
         raise ValueError("omega_0 (Table 12.2-1) is required when include_overstrength=True.")
 
     combs: List[LoadCombination] = []
+    seen_ids: set[str] = set()
     dead_ids: List[str] = [str(dead_case_id)] if isinstance(dead_case_id, str) else [str(d) for d in dead_case_id]
     live_ids: List[str] = ([str(live_case_id)] if isinstance(live_case_id, str) else [str(l) for l in live_case_id]) if live_case_id else []
 
     def add(cid: str, name: str, weights: Dict[str, float]) -> None:
+        if cid in seen_ids:
+            raise ValueError(f"Duplicate Load Combination ID generated: '{cid}'")
+        seen_ids.add(cid)
         expanded: Dict[str, float] = {}
         for case_id, factor in weights.items():
             if case_id == "__DEAD__":
@@ -313,6 +330,16 @@ def generate_asce7_combinations(
         orthogonal_combinations,
         seismic_x_torsion_id=seismic_x_torsion_id,
         seismic_y_torsion_id=seismic_y_torsion_id,
+    )
+    wind_label: Optional[str] = "W" if len(wind_ids) == 1 else None
+    seismic_case_ids = {
+        cid
+        for term_ids, vec in seismic_terms
+        for cid, f in zip(term_ids, vec)
+        if abs(f) > 1e-12
+    }
+    single_seismic_case = len(seismic_case_ids) == 1 and all(
+        len(term_ids) == 1 for term_ids, _ in seismic_terms
     )
 
     has_ev = sds is not None and not (
@@ -356,13 +383,13 @@ def generate_asce7_combinations(
             if L:
                 add("COMB_" + (name + " + 1.0L").replace(" ", ""), name + " + 1.0L", {**base, L: 1.0})
             for vec in wind_vectors:
-                tag = _lateral_tag(wind_ids, vec, 0.5, "W")
+                tag = _lateral_tag(wind_ids, vec, 0.5, wind_label)
                 add("COMB_" + (name + tag).replace(" ", ""), f"{name} {tag}", {**base, **lateral(wind_ids, vec, 0.5)})
 
         # 4a. 1.2D + 1.0W + L + (0.5Lr or 0.3S);  5a. 0.9D + 1.0W
         companions = [(cid, 0.5 if kind == "Lr" else 0.3) for cid, kind in roof_options] or [(None, 0.0)]
         for vec in wind_vectors:
-            tag = _lateral_tag(wind_ids, vec, 1.0, "W")
+            tag = _lateral_tag(wind_ids, vec, 1.0, wind_label)
             for roof_id, f_roof in companions:
                 w = {D: 1.2, **lateral(wind_ids, vec, 1.0)}
                 name = "1.2D"
@@ -378,7 +405,7 @@ def generate_asce7_combinations(
         # 6. (1.2 + 0.2SDS)D + Eh + L + 0.15S;  7. (0.9 - 0.2SDS)D + Eh
         if seismic_terms:
             f_e = omega_0 if include_overstrength else rho
-            e_label = "Em" if include_overstrength else "E"
+            e_label: Optional[str] = ("Em" if include_overstrength else "E") if single_seismic_case else None
             f_live = 0.5 if reduce_live_in_seismic else 1.0
             d_add, d_sub = round(1.2 + ev, 4), round(0.9 - ev, 4)
             for term_ids, vec in seismic_terms:
@@ -414,9 +441,9 @@ def generate_asce7_combinations(
 
         # 5a. D + 0.6W;  6a. D + 0.75L + 0.75(0.6W) + 0.75(Lr or 0.7S);  7a. 0.6D + 0.6W
         for vec in wind_vectors:
-            tag = _lateral_tag(wind_ids, vec, 0.6, "W")
+            tag = _lateral_tag(wind_ids, vec, 0.6, wind_label)
             add(f"ASD_D{tag}", f"D {tag}", {D: 1.0, **lateral(wind_ids, vec, 0.6)})
-            tag_75 = _lateral_tag(wind_ids, vec, 0.45, "W")
+            tag_75 = _lateral_tag(wind_ids, vec, 0.45, wind_label)
             companions = [(cid, 0.75 * (1.0 if kind == "Lr" else 0.7)) for cid, kind in roof_options] or [(None, 0.0)]
             for roof_id, f_roof in companions:
                 w = {D: 1.0, **lateral(wind_ids, vec, 0.45)}
@@ -435,7 +462,7 @@ def generate_asce7_combinations(
         # 10. (0.6 - 0.14SDS)D + 0.7Eh
         if seismic_terms:
             f_e = omega_0 if include_overstrength else rho
-            e_label = "Em" if include_overstrength else "E"
+            e_label = ("Em" if include_overstrength else "E") if single_seismic_case else None
             d8, d9, d10 = round(1.0 + 0.7 * ev, 4), round(1.0 + 0.525 * ev, 4), round(0.6 - 0.7 * ev, 4)
             for term_ids, vec in seismic_terms:
                 tag_70 = _lateral_tag(term_ids, vec, 0.7 * f_e, e_label)
