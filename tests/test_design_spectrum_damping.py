@@ -63,3 +63,17 @@ def test_design_response_spectrum_curve_does_not_depend_on_damping(damping_ratio
     assert curve["sa"] == pytest.approx([sa for _, sa in _HAND], rel=1e-14)
     # The reported value is the modal damping of the parameters, not a spectrum adjustment
     assert curve["damping_ratio"] == damping_ratio
+
+
+def test_design_response_spectrum_requires_damping_ratio_without_fallback():
+    from types import SimpleNamespace
+
+    bad_missing = SimpleNamespace(sds=_SDS, sd1=_SD1, tl=_TL, site_class="D", apply_sds_cap=False, sa_spectrum=None)
+    with pytest.raises(ValueError, match="damping_ratio"):
+        calculate_design_response_spectrum(bad_missing)
+
+    bad_none = SimpleNamespace(
+        sds=_SDS, sd1=_SD1, tl=_TL, site_class="D", apply_sds_cap=False, sa_spectrum=None, damping_ratio=None
+    )
+    with pytest.raises(ValueError, match="damping_ratio"):
+        calculate_design_response_spectrum(bad_none)

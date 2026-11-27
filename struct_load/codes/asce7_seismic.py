@@ -603,6 +603,9 @@ def calculate_design_response_spectrum(
 
     sa_vals = [float(_eval_single_sa(params, t, num_stories=num_stories)) for t in t_vals]
 
+    if not hasattr(params, "damping_ratio") or params.damping_ratio is None:
+        raise ValueError("params.damping_ratio is required (ASCE 7-22 §12.9.1.3).")
+
     return {
         "periods": t_vals,
         "sa": sa_vals,
@@ -612,7 +615,7 @@ def calculate_design_response_spectrum(
         "sds": round(sds_eff, 4),
         "sd1": round(params.sd1, 4),
         "site_class": params.site_class,
-        "damping_ratio": getattr(params, "damping_ratio", 0.05),
+        "damping_ratio": params.damping_ratio,
     }
 
 

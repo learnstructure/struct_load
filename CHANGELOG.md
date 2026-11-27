@@ -6,6 +6,12 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- **Modal damping resolution without body fallback (`ACCIDENTAL_TORSION_PLAN.md` M5, 27 November 2026):**
+  `calculate_design_response_spectrum` (`codes/asce7_seismic.py`) reads `params.damping_ratio` directly instead of
+  using `getattr(params, "damping_ratio", 0.05)` and raises `ValueError` when missing or `None`
+  (`tests/test_design_spectrum_damping.py`).
+
 ### Added
 - **Tabulated design spectrum (`ACCIDENTAL_TORSION_PLAN.md` M4 Part 2, 26 November 2026):**
   `asce7_design_spectrum_points(*, sds, sd1, tl, num_points=150, max_period=None)` returns the ASCE 7-22 §11.4.5.2
