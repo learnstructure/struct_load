@@ -1112,85 +1112,63 @@ def calculate_design_story_drift(
     delta_elastic_top: float,
     delta_elastic_bot: float,
     cd: float,
-    importance_factor: float = 1.0,
+    importance_factor: float,
 ) -> float:
     """
-    Calculate design story drift Delta per ASCE 7-22 Section 12.8.6 Eq. (12.8-16):
-    Delta = (Cd * (delta_top - delta_bot)) / Ie
+    Design story drift Delta per ASCE 7-22 §12.8.6.5 (p. 127): the difference of the Design Earthquake
+    Displacements delta_DE = Cd delta_e / Ie + delta_di (Eq. 12.8-16, §12.8.6.3, p. 126) at the top and bottom of
+    the story, with the diaphragm deformation delta_di neglected as §12.8.6.5 permits:
+    Delta = Cd (delta_top - delta_bot) / Ie.
 
     Parameters
     ----------
-    delta_elastic_top : float
-        Elastic displacement at upper story joint [mm or in].
-    delta_elastic_bot : float
-        Elastic displacement at lower story joint [mm or in].
+    delta_elastic_top, delta_elastic_bot : float
+        Elastic displacements delta_xe at the top and bottom of the story (model length unit).
     cd : float
-        Deflection amplification factor from Table 12.2-1.
-    importance_factor : float, default=1.0
-        Seismic importance factor Ie.
+        Deflection amplification factor Cd (Table 12.2-1).
+    importance_factor : float
+        Seismic importance factor Ie (Table 1.5-2); must be positive.
 
     Returns
     -------
     float
-        Design story drift Delta [mm or in].
+        Design story drift Delta (same length unit), not rounded.
     """
-    delta_e = abs(delta_elastic_top - delta_elastic_bot)
-    ie = max(1e-4, importance_factor)
-    return round((cd * delta_e) / ie, 4)
+    if not importance_factor > 0.0:
+        raise ValueError(f"importance_factor Ie must be positive (ASCE 7-22 Table 1.5-2), got {importance_factor!r}.")
+    return cd * abs(delta_elastic_top - delta_elastic_bot) / importance_factor
 
 
-def check_story_drift_limit(
-    story_drift: float,
-    story_height: float,
-    risk_category: str = "II",
-    system_type: str = "other",
-) -> Tuple[bool, float, float]:
+# ASCE 7-22 Table 12.12-1, Allowable story drift Delta_a / h_sx (p. 134): structure row -> (Risk Category I or II,
+# III, IV). Footnote a (no limit for some single-story structures) is not represented.
+ALLOWABLE_DRIFT_RATIOS: Dict[str, Tuple[float, float, float]] = {
+    # Structures, other than masonry shear wall structures, four stories or less above the base (§11.2), with
+    # interior walls, partitions, and ceilings designed to accommodate the drifts
+    "four_stories_or_less": (0.025, 0.020, 0.015),
+    # Masonry cantilever shear wall structures (footnote b)
+    "masonry_cantilever_shear_wall": (0.010, 0.010, 0.010),
+    "other_masonry_shear_wall": (0.007, 0.007, 0.007),
+    "all_other": (0.020, 0.015, 0.010),
+}
+DRIFT_LIMIT_STRUCTURE_TYPES = tuple(ALLOWABLE_DRIFT_RATIOS)
+_DRIFT_RISK_COLUMN: Dict[str, int] = {"I": 0, "II": 0, "III": 1, "IV": 2}
+
+
+def allowable_story_drift_ratio(structure_type: str, risk_category: str) -> float:
     """
-    Check story drift against allowable drift Delta_a per ASCE 7-22 Table 12.12-1.
+    Allowable story drift ratio Delta_a / h_sx of ASCE 7-22 Table 12.12-1 (p. 134).
 
-    Parameters
-    ----------
-    story_drift : float
-        Design story drift Delta [mm or in].
-    story_height : float
-        Story height hsx [mm or in].
-    risk_category : str, default="II"
-        Risk Category ('I', 'II', 'III', or 'IV').
-    system_type : str, default="other"
-        Structural framing type:
-        - 'cantilever': Cantilever column systems
-        - '4_stories_or_less': <= 4 stories designed to accommodate drift
-        - 'other': All other building structures (default)
-
-    Returns
-    -------
-    Tuple[bool, float, float]
-        (is_compliant, story_drift, allowable_drift)
+    ``structure_type`` is one of :data:`DRIFT_LIMIT_STRUCTURE_TYPES` (the four rows of the table);
+    ``risk_category`` is 'I', 'II', 'III', or 'IV'. Any other value raises ``ValueError``.
     """
-    rc = risk_category.strip().upper()
-    sys = system_type.strip().lower()
-
-    if "cantilever" in sys:
-        factor = 0.010 if rc == "IV" else 0.0125
-    elif "4_stories" in sys:
-        if rc == "IV":
-            factor = 0.015
-        elif rc == "III":
-            factor = 0.020
-        else:
-            factor = 0.025
-    else:
-        if rc == "IV":
-            factor = 0.010
-        elif rc == "III":
-            factor = 0.015
-        else:
-            factor = 0.020
-
-    allowable_drift = round(factor * story_height, 4)
-    is_compliant = story_drift <= (allowable_drift + 1e-6)
-    return is_compliant, round(story_drift, 4), allowable_drift
-
+    if structure_type not in ALLOWABLE_DRIFT_RATIOS:
+        raise ValueError(
+            f"Unknown Table 12.12-1 structure type {structure_type!r}; use one of {list(DRIFT_LIMIT_STRUCTURE_TYPES)}."
+        )
+    rc = str(risk_category).strip().upper()
+    if rc not in _DRIFT_RISK_COLUMN:
+        raise ValueError(f"Unknown Risk Category {risk_category!r}; use one of {list(_DRIFT_RISK_COLUMN)}.")
+    return ALLOWABLE_DRIFT_RATIOS[structure_type][_DRIFT_RISK_COLUMN[rc]]
 
 
 # ASCE 7-22 Table 12.2-1 (moment-resisting frame and braced frame systems used by the ecosystem):
@@ -1238,16 +1216,18 @@ def seismic_system_coefficients(system_type: str) -> Tuple[float, float, float]:
 
 def allowable_story_drift(
     story_height: float,
-    risk_category: str = "II",
+    risk_category: str,
+    structure_type: str,
     system_type: str = "rc_smf",
     seismic_design_category: Optional[str] = None,
     redundancy_factor: float = 1.0,
 ) -> float:
     """
-    Allowable story drift Delta_a per ASCE 7-22 Table 12.12-1 ("All other structures"), divided by
-    rho for systems solely comprising moment frames in SDC D, E, or F (Section 12.12.1.1).
+    Allowable story drift Delta_a = (Delta_a / h_sx) h_sx of ASCE 7-22 Table 12.12-1 (row ``structure_type``, see
+    :func:`allowable_story_drift_ratio`), divided by rho for systems solely comprising moment frames in SDC D, E,
+    or F (§12.12.1.1, p. 133).
     """
-    _, _, delta_a = check_story_drift_limit(0.0, story_height, risk_category=risk_category, system_type="other")
+    delta_a = allowable_story_drift_ratio(structure_type, risk_category) * story_height
     sdc = (seismic_design_category or "").strip().upper()
     if system_type.strip().lower() in MOMENT_FRAME_SYSTEMS and sdc in ("D", "E", "F"):
         delta_a /= redundancy_factor

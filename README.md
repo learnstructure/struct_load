@@ -56,9 +56,9 @@ A building code load determination and management package for the [Structural En
   - **SDC Determination (Section 11.6)**: Evaluates Risk Category (I–IV), $S_{DS}$, $S_{D1}$, and $S_1 \ge 0.75$ criteria per Tables 11.6-1 and 11.6-2 (Categories A through F).
   - **Design Response Spectrum (Section 11.4.5)**: `evaluate_asce7_design_spectrum(period, *, sds, sd1, tl)`, `evaluate_design_spectral_acceleration`, and `calculate_design_response_spectrum` give the two-period spectrum $S_a(T)$ (Eqs. 11.4-3 to 11.4-5). The spectrum is 5%-damped and is never adjusted for damping. `SeismicParameters.damping_ratio` is the modal damping of the CQC combination in response spectrum analysis (Section 12.9.1.3) and nothing else. The damping coefficient $B$ of Table 18.7-1 applies only to structures with damping systems (Chapter 18), which are not modeled.
   - **Accidental Torsion & Amplification (Section 12.8.4 & 12.9.1.5)**: Applies accidental torsional moment $M_{ta} = A_x (e \, B_{\perp}) F_x$ on 3D rigid Z-diaphragm stories using the §12.8.4.2 default eccentricity ratio $e = 0.05$ or caller-supplied `eccentricity_ratio` and torsional amplification factor $A_x = (\delta_{\max} / 1.2 \delta_{\text{avg}})^2$ bounded by $[1.0, 3.0]$ (§12.8.4.3). Supports signed ELF eccentric cases, orthogonal 3D load combinations, and RSA accidental torsion preparation (`prepare_rsa_accidental_torsion`).
-  - **Design Story Drift (Section 12.8.6 & 12.12)**: Computes design story drift $\Delta = C_d (\delta_{\text{top}} - \delta_{\text{bot}}) / I_e$ (Eq. 12.8-16) and verifies compliance against Table 12.12-1 allowable drift limits ($\Delta_a$).
+  - **Design Story Drift (Section 12.8.6 & 12.12)**: `calculate_design_story_drift` gives $\Delta = C_d (\delta_{\text{top}} - \delta_{\text{bot}}) / I_e$ (§12.8.6.5, Eq. 12.8-16 with the diaphragm deformation neglected; $I_e$ required). `allowable_story_drift_ratio(structure_type, risk_category)` gives $\Delta_a / h_{sx}$ of Table 12.12-1 for its four rows (`DRIFT_LIMIT_STRUCTURE_TYPES`: `four_stories_or_less`, `masonry_cantilever_shear_wall`, `other_masonry_shear_wall`, `all_other`); an unknown row or Risk Category raises `ValueError`.
   - **System keys**: `SEISMIC_SYSTEM_TYPES` lists the accepted keys. `normalize_system_type` lower-cases a key and raises ValueError for anything else, and the agent tools reject unknown systems.
-  - **System coefficients and stability**: `seismic_system_coefficients` ($R$, $\Omega_0$, $C_d$ from Table 12.2-1 for RC special, intermediate and ordinary moment frames); `allowable_story_drift` (Table 12.12-1, divided by $\rho$ for moment frames in SDC D–F per §12.12.1.1); `stability_coefficient` ($\theta = P_x \Delta_{xe} / (V_x h_{sx})$, Eq. 12.8-18) and `max_stability_coefficient` ($\theta_{max} = 0.5/(\beta C_d) \le 0.25$, Eq. 12.8-19, not less than 0.10).
+  - **System coefficients and stability**: `seismic_system_coefficients` ($R$, $\Omega_0$, $C_d$ from Table 12.2-1 for RC special, intermediate and ordinary moment frames); `allowable_story_drift(story_height, risk_category, structure_type, ...)` (Table 12.12-1 row `structure_type`, divided by $\rho$ for moment frames in SDC D–F per §12.12.1.1); `stability_coefficient` ($\theta = P_x \Delta_{xe} / (V_x h_{sx})$, Eq. 12.8-18) and `max_stability_coefficient` ($\theta_{max} = 0.5/(\beta C_d) \le 0.25$, Eq. 12.8-19, not less than 0.10).
 - **ASCE 7-22 Snow & Roof Live Loads**:
   - Chapter 7 roof snow load $p_f = 0.7 C_e C_t p_g$ (Eq. 7.3-1; ASCE 7-22 snow loads are strength-level, so there is no $I_s$), with the low-slope minimum $p_m = \min(p_g, p_{m,\max})$ by Risk Category (Table 7.3-4: 25/30/35/40 psf).
   - Section 4.5 minimum roof live load ($L_r = 20 R_1 R_2$, 12–20 psf).
@@ -183,7 +183,8 @@ from struct_load import (
     determine_seismic_design_category,
     calculate_accidental_torsion,
     calculate_torsional_amplification,
-    check_story_drift_limit,
+    calculate_design_story_drift,
+    allowable_story_drift,
 )
 
 # Determine Seismic Design Category (Section 11.6)
@@ -203,10 +204,10 @@ print(f"Seismic Weight (X/Y): {res.total_seismic_weight}, Center of Mass: {res.c
 M_ta = calculate_accidental_torsion(fx=120.0, perpendicular_dimension=30.0, ax=1.0)  # 180.0 kN*m
 ax_res = calculate_torsional_amplification(delta_max=0.025, delta_avg=0.018)         # ax_res.ax ~= 1.3395
 
-# Story Drift Verification (Section 12.12 & Table 12.12-1)
-drift_ok, delta, delta_a = check_story_drift_limit(
-    delta_top=0.045, delta_bot=0.020, cd=5.5, ie=1.0, story_height=3.5, occupancy="office"
-)
+# Story Drift Verification (Section 12.8.6.5, 12.12 & Table 12.12-1)
+delta = calculate_design_story_drift(0.045, 0.020, cd=5.5, importance_factor=1.0)       # 0.1375 m
+delta_a = allowable_story_drift(3.5, risk_category="II", structure_type="all_other")     # 0.020 * 3.5 = 0.07 m
+drift_ok = delta <= delta_a                                                             # False
 ```
 
 ---

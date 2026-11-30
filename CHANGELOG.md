@@ -6,6 +6,23 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- **ASCE 7-22 Table 12.12-1 with its four rows (`struct_agent/RESULTS_QUESTIONS_PLAN.md` R2, 29 November 2026):**
+  `allowable_story_drift_ratio(structure_type, risk_category)` (`codes/asce7_seismic.py`) returns Delta_a / h_sx of
+  ASCE 7-22 Table 12.12-1 (p. 134) for the closed set of rows `DRIFT_LIMIT_STRUCTURE_TYPES`
+  (`four_stories_or_less`, `masonry_cantilever_shear_wall`, `other_masonry_shear_wall`, `all_other`;
+  `ALLOWABLE_DRIFT_RATIOS`). An unknown row or Risk Category raises `ValueError`, and the Risk Category is required.
+  The previous lookup matched substrings and had an invented "cantilever" row (0.0125/0.010); it is gone.
+  `allowable_story_drift(story_height, risk_category, structure_type, ...)` takes the row key (required) and still
+  divides by rho for moment frames in SDC D-F (§12.12.1.1, p. 133).
+- `calculate_design_story_drift` returns Cd (delta_top - delta_bot) / Ie unrounded (§12.8.6.5, Eq. 12.8-16 with the
+  diaphragm deformation neglected); `importance_factor` is required, and a non-positive value raises `ValueError`
+  instead of being clamped to 1e-4.
+
+### Removed
+- `check_story_drift_limit`: `allowable_story_drift` and a comparison replace it (one canonical name). Tests:
+  `tests/test_codes.py` (one case per Table 12.12-1 row and Risk Category, typed from the rendered table).
+
 ### Fixed
 - **Unique ASCE 7 load combination IDs and names (`ACCIDENTAL_TORSION_PLAN.md`, 27 November 2026):**
   `_lateral_tag` (`codes/asce7_combinations.py`) now uses generic labels (`"E"`, `"Em"`, `"W"`) in combination IDs

@@ -635,26 +635,49 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
     assert from_json(AnalysisResult, to_json(ar)).torsion_report == report
 
 
-def test_asce7_story_drift_limits():
-    from struct_load import calculate_design_story_drift, check_story_drift_limit
+# ASCE 7-22 Table 12.12-1 (p. 134), typed from the rendered table: row -> Risk Category -> Delta_a / h_sx
+_TABLE_12_12_1 = {
+    "four_stories_or_less": {"I": 0.025, "II": 0.025, "III": 0.020, "IV": 0.015},
+    "masonry_cantilever_shear_wall": {"I": 0.010, "II": 0.010, "III": 0.010, "IV": 0.010},
+    "other_masonry_shear_wall": {"I": 0.007, "II": 0.007, "III": 0.007, "IV": 0.007},
+    "all_other": {"I": 0.020, "II": 0.020, "III": 0.015, "IV": 0.010},
+}
 
-    # Design drift Delta = Cd * (delta_top - delta_bot) / Ie (Eq. 12.8-16)
-    # delta_top = 25 mm, delta_bot = 15 mm, Cd = 5.5, Ie = 1.0 -> Delta = 5.5 * 10 = 55 mm
-    drift = calculate_design_story_drift(delta_elastic_top=25.0, delta_elastic_bot=15.0, cd=5.5, importance_factor=1.0)
-    assert drift == 55.0
 
-    # Story height = 3500 mm, Risk Category II (allowable factor = 0.020)
-    # Delta_a = 0.020 * 3500 = 70.0 mm
-    is_ok, d_val, d_allow = check_story_drift_limit(story_drift=55.0, story_height=3500.0, risk_category="II")
-    assert is_ok is True
-    assert d_allow == 70.0
+@pytest.mark.parametrize("row,rc", [(row, rc) for row in _TABLE_12_12_1 for rc in ("I", "II", "III", "IV")])
+def test_table_12_12_1_allowable_drift_ratio(row, rc):
+    from struct_load import allowable_story_drift, allowable_story_drift_ratio
 
-    # Risk Category IV (allowable factor = 0.010)
-    # Delta_a = 0.010 * 3500 = 35.0 mm -> 55.0 > 35.0 -> fails
-    is_ok_iv, _, d_allow_iv = check_story_drift_limit(story_drift=55.0, story_height=3500.0, risk_category="IV")
-    assert is_ok_iv is False
-    assert d_allow_iv == 35.0
+    assert allowable_story_drift_ratio(row, rc) == _TABLE_12_12_1[row][rc]
+    # Delta_a = ratio * h_sx (no rounding)
+    assert allowable_story_drift(3500.0, rc, row) == pytest.approx(_TABLE_12_12_1[row][rc] * 3500.0, rel=1e-15)
 
+
+def test_table_12_12_1_closed_rows_and_required_risk_category():
+    from struct_load import DRIFT_LIMIT_STRUCTURE_TYPES, allowable_story_drift_ratio
+
+    assert DRIFT_LIMIT_STRUCTURE_TYPES == tuple(_TABLE_12_12_1)
+    for bad_row in ("cantilever", "other", "4_stories_or_less", "All_Other"):
+        with pytest.raises(ValueError, match="Table 12.12-1 structure type"):
+            allowable_story_drift_ratio(bad_row, "II")
+    with pytest.raises(ValueError, match="Risk Category"):
+        allowable_story_drift_ratio("all_other", "V")
+    with pytest.raises(TypeError):
+        allowable_story_drift_ratio("all_other")  # risk category is required
+
+
+def test_design_story_drift_is_exact_and_needs_ie():
+    from struct_load import calculate_design_story_drift
+
+    # Delta = Cd (delta_top - delta_bot) / Ie (Eq. 12.8-16 with delta_di = 0, §12.8.6.5): 5.5 * 0.0123457 / 1.25
+    assert calculate_design_story_drift(0.0234567, 0.0111110, 5.5, 1.25) == pytest.approx(
+        5.5 * 0.0123457 / 1.25, rel=1e-12)
+    assert calculate_design_story_drift(25.0, 15.0, 5.5, 1.0) == 55.0
+    with pytest.raises(TypeError):
+        calculate_design_story_drift(25.0, 15.0, 5.5)  # Ie is required
+    for ie in (0.0, -1.0):
+        with pytest.raises(ValueError, match="Ie must be positive"):
+            calculate_design_story_drift(25.0, 15.0, 5.5, ie)
 
 
 def _factor_sets(combs):
@@ -717,9 +740,9 @@ def test_asce7_22_table_12_2_1_and_drift_stability_limits():
         seismic_system_coefficients("rc_shear_wall_unknown")
 
     # Table 12.12-1 "all other structures", Risk Category II: 0.020 hsx; SMF in SDC D: / rho (12.12.1.1)
-    assert allowable_story_drift(3500.0, "II", "rc_smf", "D", 1.3) == pytest.approx(0.020 * 3500.0 / 1.3)
-    assert allowable_story_drift(3500.0, "II", "rc_smf", "C", 1.3) == pytest.approx(0.020 * 3500.0)
-    assert allowable_story_drift(3500.0, "IV", "rc_imf", "D", 1.0) == pytest.approx(0.010 * 3500.0)
+    assert allowable_story_drift(3500.0, "II", "all_other", "rc_smf", "D", 1.3) == pytest.approx(0.020 * 3500.0 / 1.3)
+    assert allowable_story_drift(3500.0, "II", "all_other", "rc_smf", "C", 1.3) == pytest.approx(0.020 * 3500.0)
+    assert allowable_story_drift(3500.0, "IV", "all_other", "rc_imf", "D", 1.0) == pytest.approx(0.010 * 3500.0)
 
     # Eq. 12.8-18 and 12.8-19
     assert stability_coefficient(px=1000.0, delta_xe=10.0, vx=100.0, story_height=3500.0) == pytest.approx(10000.0 / 350000.0)
