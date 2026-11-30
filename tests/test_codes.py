@@ -650,7 +650,8 @@ def test_table_12_12_1_allowable_drift_ratio(row, rc):
 
     assert allowable_story_drift_ratio(row, rc) == _TABLE_12_12_1[row][rc]
     # Delta_a = ratio * h_sx (no rounding)
-    assert allowable_story_drift(3500.0, rc, row) == pytest.approx(_TABLE_12_12_1[row][rc] * 3500.0, rel=1e-15)
+    assert allowable_story_drift(3500.0, rc, row, "rc_smf", None, 1.0) == pytest.approx(
+        _TABLE_12_12_1[row][rc] * 3500.0, rel=1e-15)
 
 
 def test_table_12_12_1_closed_rows_and_required_risk_category():
@@ -741,6 +742,11 @@ def test_asce7_22_table_12_2_1_and_drift_stability_limits():
 
     # Table 12.12-1 "all other structures", Risk Category II: 0.020 hsx; SMF in SDC D: / rho (12.12.1.1)
     assert allowable_story_drift(3500.0, "II", "all_other", "rc_smf", "D", 1.3) == pytest.approx(0.020 * 3500.0 / 1.3)
+    # the system, the SDC, and rho are required (no default system or rho; RESULTS_QUESTIONS_PLAN.md R2b, A4)
+    with pytest.raises(TypeError):
+        allowable_story_drift(3500.0, "II", "all_other")
+    with pytest.raises(TypeError):
+        allowable_story_drift(3500.0, "II", "all_other", "rc_smf", "D")
     assert allowable_story_drift(3500.0, "II", "all_other", "rc_smf", "C", 1.3) == pytest.approx(0.020 * 3500.0)
     assert allowable_story_drift(3500.0, "IV", "all_other", "rc_imf", "D", 1.0) == pytest.approx(0.010 * 3500.0)
 

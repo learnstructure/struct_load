@@ -7,6 +7,13 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **`allowable_story_drift` without defaults (`struct_agent/RESULTS_QUESTIONS_PLAN.md` R2b, 29 November 2026):**
+  `system_type`, `seismic_design_category`, and `redundancy_factor` are required (they were "rc_smf", None, and 1.0),
+  so no system or rho is assumed (rule 2 of `.agents/rules/update_rule.md`). The SDC may be None (no division by rho).
+  Callers name them; `struct_agent` `frame_stability` passes the values of the project's seismic basis. Test:
+  `tests/test_codes.py`.
+
+### Changed
 - **ASCE 7-22 Table 12.12-1 with its four rows (`struct_agent/RESULTS_QUESTIONS_PLAN.md` R2, 29 November 2026):**
   `allowable_story_drift_ratio(structure_type, risk_category)` (`codes/asce7_seismic.py`) returns Delta_a / h_sx of
   ASCE 7-22 Table 12.12-1 (p. 134) for the closed set of rows `DRIFT_LIMIT_STRUCTURE_TYPES`
