@@ -6,6 +6,31 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Added
+- **Checked target patterns (`ROADMAP.md` §2, 5 December 2026):** `apply_gravity_loads`, `apply_roof_loads`,
+  `apply_lateral_seismic`, and `apply_lateral_wind` check their target pattern IDs before any load is applied. Two
+  targets with the same ID (case-insensitive) are refused, and so is an ID that names an existing pattern of another
+  load type, or a wind or seismic pattern of the other direction (it would replace those loads). Dead loads may go
+  into an existing `super_dead` pattern, which keeps its type. `LoadGenerator.check_lateral_targets` checks the
+  seismic and wind targets of one request together. `LoadGenerator.partition_case` holds the partition case that
+  `apply_gravity_loads` created (or None). Tests: `tests/test_target_patterns.py`.
+
+### Changed
+- `apply_lateral_wind(wind_case_id=None)`: the ID now applies to every direction, as `seismic_case_id` does in
+  `apply_lateral_seismic` (`direction="both"` gives `<id>_X` and `<id>_Y`). Before, `direction="both"` always wrote
+  `Wind_X` and `Wind_Y`. Without an ID the patterns are `Wind_X` and `Wind_Y` as before.
+
+### Fixed
+- `apply_roof_loads` typed the roof live pattern `live` (guessed from the ID `RoofLive`), so `generate_combinations`
+  combined it as floor live load (1.6 in combination 2a, no 1.6Lr in 3a of ASCE 7-22 §2.3.1); the snow pattern had
+  no type. The generators now pass the load type of every floor-load pattern (`live`, `partition`, `snow`,
+  `roof_live`) instead of letting `apply_floor_load_to_frame` guess it from the ID.
+- `apply_lateral_wind(direction="Y")` named its pattern `Wind_X`; it is `Wind_Y`.
+- `apply_lateral_seismic(direction="both")` stripped every trailing `_`, `X`, and `Y` from `seismic_case_id`
+  (`str.rstrip`), so `"HEAVY"` gave `HEAV_X`; only one trailing `_X` or `_Y` is dropped now.
+- `generate_combinations` took the direction of a wind pattern from its ID when the ID ended in "y" (an X pattern
+  `W_Primary` became the Y wind case). It uses the pattern's `direction` first, as for seismic patterns.
+
 ### Changed
 - **`allowable_story_drift` without defaults (`struct_agent/RESULTS_QUESTIONS_PLAN.md` R2b, 29 November 2026):**
   `system_type`, `seismic_design_category`, and `redundancy_factor` are required (they were "rc_smf", None, and 1.0),
