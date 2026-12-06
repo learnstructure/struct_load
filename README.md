@@ -76,7 +76,7 @@ A building code load determination and management package for the [Structural En
   - Wind and seismic loads are reversible: every combination containing them is generated for both senses ($\pm W$, $\pm Q_E$), which matters for frames that are not symmetric.
   - Supports seismic overstrength $E_{mh} = \Omega_0 Q_E$ (Section 12.4.3); `omega_0` (Table 12.2-1) is required with `include_overstrength=True`.
   - Enforces SDC B vertical seismic effect exemption ($E_v = 0$ per Section 12.4.2.2 Exception 2(a)).
-  - Includes ASCE 7 Section 12.5 orthogonal seismic combinations ($1.0 E_X \pm 0.3 E_Y$ and $0.3 E_X \pm 1.0 E_Y$).
+  - Includes ASCE 7-22 Section 12.5.1.2(a) orthogonal seismic combinations ($1.0 E_X \pm 0.3 E_Y$ and $0.3 E_X \pm 1.0 E_Y$).
 
 ---
 
@@ -126,12 +126,10 @@ seismic_cases, elf_res = generator.apply_lateral_seismic(
     storage_live_cases=["LIVE_STORAGE"],  # 25% per Section 12.7.2 Item 1
 )
 
-# Generate factored ASCE 7-22 LRFD combinations (with vertical seismic Ev = 0.2*Sds*D)
+# Generate factored ASCE 7-22 LRFD combinations (reads S_DS, per-direction rho/Omega_0, SDC, and E_v policy from Project.seismic_criteria)
 combs = generator.generate_combinations(
     project,
     design_method="LRFD",
-    sds=0.75,
-    rho=1.3,
     orthogonal_seismic=True,
 )
 print(f"Generated {len(combs)} load combinations.")

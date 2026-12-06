@@ -783,10 +783,12 @@ def evaluate_torsional_irregularity(
         if sdc not in ("A", "B", "C", "D", "E", "F"):
             raise ValueError(f"Invalid seismic_design_category {sdc_raw!r}; expected 'A'..'F'.")
 
-    rho = redundancy_factor
-    if rho is None and sc is not None:
-        first_sys = sc.systems["x"] if "x" in sc.systems else next(iter(sc.systems.values()))
-        rho = first_sys.redundancy_factor
+    rho_by_dir: Optional[Dict[str, float]] = None
+    if redundancy_factor is not None:
+        rho_val_in = float(redundancy_factor)
+        rho_by_dir = {"x": rho_val_in, "y": rho_val_in}
+    elif sc is not None and sc.systems:
+        rho_by_dir = {d: float(sys_d.redundancy_factor) for d, sys_d in sc.systems.items()}
 
     # D8: Explicit user statement of ASCE 7-22 §12.3.1.1 flexible diaphragm condition -> not_applicable
     if flexible_diaphragm_condition is not None:
@@ -1265,7 +1267,7 @@ def evaluate_torsional_irregularity(
     # Procedural Finding 2d & D12: Redundancy factor rho (§12.3.4.2.1 & §12.3.4.2) in SDC D-F
     if sdc in ("D", "E", "F"):
         if tir_gt_1_4_both:
-            if rho is None:
+            if rho_by_dir is None or not {"x", "y"}.issubset(rho_by_dir):
                 findings.append(
                     TorsionFinding(
                         clause="ASCE 7-22 §12.3.4.2.1",
@@ -1279,12 +1281,19 @@ def evaluate_torsional_irregularity(
                     )
                 )
             else:
-                rho_val = float(rho)
-                status_12_3_4_2_1: Literal["pass", "fail"] = "pass" if rho_val >= 1.3 - 1e-9 else "fail"
+                rho_x, rho_y = rho_by_dir["x"], rho_by_dir["y"]
+                status_12_3_4_2_1: Literal["pass", "fail"] = (
+                    "pass" if rho_x >= 1.3 - 1e-9 and rho_y >= 1.3 - 1e-9 else "fail"
+                )
+                rho_desc = (
+                    f"active rho = {rho_x:g}"
+                    if abs(rho_x - rho_y) < 1e-9
+                    else f"active rho_x = {rho_x:g}, rho_y = {rho_y:g}"
+                )
                 msg = (
                     f"ASCE 7-22 §12.3.4.2.1 requires rho = 1.3 in both orthogonal directions across the entire "
                     f"structure when TIR > 1.4 in both orthogonal directions at any level in SDC {sdc} "
-                    f"(active rho = {rho_val:g})."
+                    f"({rho_desc})."
                 )
                 if status_12_3_4_2_1 == "fail":
                     msg += " Do not auto-modify rho; confirm rho = 1.3 with the engineer."
@@ -1297,7 +1306,11 @@ def evaluate_torsional_irregularity(
                     )
                 )
         elif type_1_status == "irregular":
-            if rho is None:
+            irreg_dirs = [
+                d for d in sorted({ev.direction for ev in evaluations})
+                if any(ev.direction == d and _ev_exceeds(ev, 1.2) for ev in evaluations)
+            ] or sorted({ev.direction for ev in evaluations})
+            if rho_by_dir is None or any(d not in rho_by_dir for d in irreg_dirs):
                 findings.append(
                     TorsionFinding(
                         clause="ASCE 7-22 §12.3.4.2",
@@ -1310,13 +1323,14 @@ def evaluate_torsional_irregularity(
                     )
                 )
             else:
-                rho_val = float(rho)
-                if rho_val < 1.3 - 1e-9:
+                low_dirs = [(d, rho_by_dir[d]) for d in irreg_dirs if rho_by_dir[d] < 1.3 - 1e-9]
+                if low_dirs:
+                    rho_desc = ", ".join(f"rho_{d} = {v:g}" for d, v in low_dirs)
                     msg = (
                         "Type 1 horizontal irregularity disqualifies §12.3.4.2 Item 2, leaving §12.3.4.2 Item 1 "
                         "(notional element/connection removal per Table 12.3-3, including Item 1(c) requiring the "
                         "resulting system not to have Type 1 irregularity with TIR > 1.4) as the remaining route to "
-                        f"rho = 1.0 in SDC {sdc} (active rho = {rho_val:g}). Item 1 was not evaluated."
+                        f"rho = 1.0 in SDC {sdc} (active {rho_desc}). Item 1 was not evaluated."
                     )
                     if tir_gt_1_4:
                         msg += (

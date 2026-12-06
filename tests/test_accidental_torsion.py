@@ -529,17 +529,20 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
     lc_y_p = LoadCase(id="EPSILON", load_type="seismic", direction="y", eccentricity_axis="x", eccentricity_sign=1, eccentricity_ratio=0.05)
     lc_y_n = LoadCase(id="ZETA", load_type="seismic", direction="y", eccentricity_axis="x", eccentricity_sign=-1, eccentricity_ratio=0.05)
 
+    from helpers import make_seismic_criteria
+    criteria_arb = make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0)
     m_arb = StructuralModel(dimension="3D", load_cases=[lc_dead, lc_x, lc_y, lc_x_p, lc_x_n, lc_y_p, lc_y_n])
+    p_arb = Project(model=m_arb, units=Units(force="kN", length="m"), seismic_criteria=criteria_arb)
     gen = LoadGenerator(units=Units(force="kN", length="m"))
     # Review Item 4: None raises explicit ValueError listing eccentric IDs when present on model
     with pytest.raises(ValueError, match="GAMMA") as exc_comb:
-        gen.generate_combinations(m_arb, design_method="LRFD", orthogonal_seismic=True, sds=1.0)
+        gen.generate_combinations(p_arb, design_method="LRFD", orthogonal_seismic=True)
     for eid in ("GAMMA", "DELTA", "EPSILON", "ZETA"):
         assert eid in str(exc_comb.value)
 
     # Review Item 4: False -> centered cases only with messages noting each omitted eccentric case
     centered_only = gen.generate_combinations(
-        m_arb, design_method="LRFD", orthogonal_seismic=True, sds=1.0, include_eccentric_seismic=False
+        p_arb, design_method="LRFD", orthogonal_seismic=True, include_eccentric_seismic=False
     )
     centered_ids = {f.load_case_id for c in centered_only for f in c.factors}
     assert "ALPHA" in centered_ids and "BETA" in centered_ids
@@ -548,13 +551,17 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
         assert any(eid in m and "include_eccentric_seismic=False" in m for m in gen.messages)
 
     # Centered-only model ignores include_eccentric_seismic (None/True/False all work identically)
-    m_cent = StructuralModel(dimension="3D", load_cases=[lc_dead, lc_x, lc_y])
-    assert len(gen.generate_combinations(m_cent, design_method="LRFD", sds=1.0)) == 25
-    assert len(gen.generate_combinations(m_cent, design_method="LRFD", sds=1.0, include_eccentric_seismic=True)) == 25
-    assert len(gen.generate_combinations(m_cent, design_method="LRFD", sds=1.0, include_eccentric_seismic=False)) == 25
+    p_cent = Project(
+        model=StructuralModel(dimension="3D", load_cases=[lc_dead, lc_x, lc_y]),
+        units=Units(force="kN", length="m"),
+        seismic_criteria=criteria_arb,
+    )
+    assert len(gen.generate_combinations(p_cent, design_method="LRFD")) == 25
+    assert len(gen.generate_combinations(p_cent, design_method="LRFD", include_eccentric_seismic=True)) == 25
+    assert len(gen.generate_combinations(p_cent, design_method="LRFD", include_eccentric_seismic=False)) == 25
 
     combs = gen.generate_combinations(
-        m_arb, design_method="LRFD", orthogonal_seismic=True, sds=1.0, include_eccentric_seismic=True
+        p_arb, design_method="LRFD", orthogonal_seismic=True, include_eccentric_seismic=True
     )
     # 1.4D + 2 seismic rules * 32 sets = 65 LRFD combinations
     assert len(combs) == 65
@@ -577,14 +584,14 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
 
     # Verify ASD generates 3 x 32 = 96 orthogonal seismic combinations
     asd_combs = gen.generate_combinations(
-        m_arb, design_method="ASD", orthogonal_seismic=True, sds=1.0, include_eccentric_seismic=True
+        p_arb, design_method="ASD", orthogonal_seismic=True, include_eccentric_seismic=True
     )
     asd_seis = [c for c in asd_combs if c.id.startswith("ASD_") and len(c.factors) == 3]
     assert len(asd_seis) == 96
 
     # Non-orthogonal with BOTH X and Y eccentric cases retains all 4 eccentric cases (does not drop Y)
     non_orth = gen.generate_combinations(
-        m_arb, design_method="LRFD", orthogonal_seismic=False, sds=1.0, include_eccentric_seismic=True
+        p_arb, design_method="LRFD", orthogonal_seismic=False, include_eccentric_seismic=True
     )
     non_orth_cases = {f.load_case_id for c in non_orth for f in c.factors}
     assert ecc_set.issubset(non_orth_cases)
@@ -620,8 +627,9 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
 
     all_ids = [c.id for c in model.load_cases]
     solved = _solve_fem3d(model, all_ids)
+    proj_2 = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=criteria_arb)
     lrfd_combs = gen.generate_combinations(
-        model, design_method="LRFD", orthogonal_seismic=True, sds=1.0, include_eccentric_seismic=True
+        proj_2, design_method="LRFD", orthogonal_seismic=True, include_eccentric_seismic=True
     )
     # 0.9 - 0.2 * sds = 0.7 -> filter the 32 orthogonal uplift seismic combinations
     orth_uplift = [c for c in lrfd_combs if c.id.startswith("COMB_0.7D")]
@@ -920,6 +928,19 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
         proj, include_eccentric_seismic=True
     )
     assert any("1.4D" in c.id for c in combs_proj) and len(combs_proj) == 65
+
+    # Mixed rho (rho_x=1.3, rho_y=1.0) with TIR > 1.4 in both directions fails §12.3.4.2.1
+    crit_mixed = criteria.model_copy(update={
+        "systems": {
+            "x": criteria.systems["x"].model_copy(update={"redundancy_factor": 1.3}),
+            "y": criteria.systems["y"],
+        }
+    })
+    proj_mixed = proj.model_copy(update={"seismic_criteria": crit_mixed})
+    rep_mixed = evaluate_torsional_irregularity(proj_mixed, res_150_both, torsion_mode="auto")
+    f_mixed = next(f for f in rep_mixed.findings if "12.3.4.2.1" in f.clause)
+    assert f_mixed.status == "fail"
+    assert "rho_x = 1.3" in f_mixed.message and "rho_y = 1" in f_mixed.message
 
 
 def test_two_towers_on_common_podium_vertical_drift_reference() -> None:
@@ -1376,6 +1397,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
         orthogonal_combinations=True,
         design_method="LRFD",
         sds=0.8,
+        rho=1.0,
     )
     ids_ecc_x = [c.id for c in combs_ecc_x]
     assert len(combs_ecc_x) == 10
@@ -1406,6 +1428,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
         orthogonal_combinations=True,
         design_method="ASD",
         sds=0.8,
+        rho=1.0,
     )
     assert len(combs_ecc_asd) == 14
     assert len({c.id for c in combs_ecc_asd}) == 14
@@ -1437,6 +1460,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
         seismic_case_id="EQ_X",
         design_method="LRFD",
         sds=0.8,
+        rho=1.0,
     )
     single_ids = {c.id for c in combs_single}
     assert "COMB_1.2D+1.0L+1.0W" in single_ids
@@ -1479,6 +1503,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
             orthogonal_combinations=False,
             design_method=method,
             sds=0.8,
+            rho=1.0,
         )
         xy_ids = [c.id for c in combs_xy_non_orth]
         assert len(xy_ids) == len(set(xy_ids))
@@ -1494,6 +1519,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
         orthogonal_combinations=False,
         design_method="LRFD",
         sds=0.8,
+        rho=1.0,
     )
     assert len(combs_mixed_non_orth) == 10
     assert len({c.id for c in combs_mixed_non_orth}) == 10
@@ -1510,6 +1536,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
         orthogonal_combinations=False,
         design_method="LRFD",
         sds=0.8,
+        rho=1.0,
     )
     assert len(combs_full_ecc_non_orth) == 18
     assert len({c.id for c in combs_full_ecc_non_orth}) == 18
@@ -1522,6 +1549,8 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
             dead_case_id="Dead",
             live_case_id="Live",
             seismic_x_eccentric_ids=["EQ_X_ECC_POSY", "EQ_X_ECC_POSY"],
+            sds=0.8,
+            rho=1.0,
         )
     with pytest.raises(ValueError, match="Duplicate Load Combination ID generated"):
         generate_asce7_combinations(
@@ -1530,4 +1559,6 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
             seismic_case_id="EQ_X",
             seismic_y_case_id="EQ_X",
             orthogonal_combinations=False,
+            sds=0.8,
+            rho=1.0,
         )

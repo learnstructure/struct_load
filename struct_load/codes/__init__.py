@@ -8,7 +8,7 @@ from .asce7_tables import (
     get_occupancy_live_load,
     lookup_occupancy,
 )
-from .asce7_combinations import generate_asce7_combinations
+from .asce7_combinations import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE, generate_asce7_combinations
 from .asce7_seismic import (
     SeismicParameters,
     StoryForceResult,
@@ -40,6 +40,8 @@ __all__ = [
     "lookup_occupancy",
     "get_occupancy_live_load",
     "calculate_live_load_reduction",
+    "EV_OMITTED_MESSAGE",
+    "EV_SDC_B_MESSAGE",
     "generate_asce7_combinations",
     "SeismicParameters",
     "StoryForceResult",

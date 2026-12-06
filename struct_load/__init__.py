@@ -3,7 +3,7 @@ struct_load: Automated structural load determination, building code lookups,
 and combination generation for the Structural Engineering Ecosystem.
 """
 
-from .codes.asce7_combinations import generate_asce7_combinations
+from .codes.asce7_combinations import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE, generate_asce7_combinations
 from .codes.asce7_diaphragm import RigidDiaphragmEligibility, check_rigid_diaphragm_eligibility
 from .codes.asce7_torsion import (
     RsaAccidentalTorsionPrep,
@@ -116,6 +116,8 @@ __all__ = [
     "get_occupancy_live_load",
     "calculate_live_load_reduction",
     # Combinations
+    "EV_OMITTED_MESSAGE",
+    "EV_SDC_B_MESSAGE",
     "generate_asce7_combinations",
     # Diaphragm eligibility
     "RigidDiaphragmEligibility",

@@ -64,6 +64,8 @@ def test_asce7_combinations_lrfd():
         wind_case_id="W",
         seismic_case_id="E",
         design_method="LRFD",
+        rho=1.0,
+        vertical_seismic_effect="omit",
     )
     comb_ids = [c.id for c in combs]
     assert "COMB_1.4D" in comb_ids
@@ -310,6 +312,7 @@ def test_asce7_combinations_ev_and_overstrength():
         seismic_case_id="E",
         design_method="LRFD",
         sds=1.0,
+        rho=1.0,
     )
     factors_map = {c.id: {f.load_case_id: f.factor for f in c.factors} for c in combs}
 
@@ -333,6 +336,7 @@ def test_asce7_combinations_ev_and_overstrength():
         seismic_case_id="E",
         design_method="LRFD",
         sds=1.0,
+        rho=1.0,
         seismic_design_category="B",
     )
     comb_b = next(c for c in combs_sdc_b if "1.2D" in c.id and "E" in c.id)
@@ -360,6 +364,7 @@ def test_asce7_combinations_ev_and_overstrength():
         seismic_case_id="E",
         design_method="ASD",
         sds=1.0,
+        rho=1.0,
     )
     comb_asd_add = next(c for c in combs_asd if "1.14D" in c.id)
     factors_asd_add = {f.load_case_id: f.factor for f in comb_asd_add.factors}
@@ -690,7 +695,7 @@ def _factor_sets(combs):
 def test_asce7_22_seismic_combinations_include_both_senses_of_e():
     # Section 2.3.6 combination 6 must be checked for +E and -E (non-symmetric frames)
     combs = generate_asce7_combinations(
-        dead_case_id="D", live_case_id="L", seismic_case_id="E", design_method="LRFD", sds=1.0
+        dead_case_id="D", live_case_id="L", seismic_case_id="E", design_method="LRFD", sds=1.0, rho=1.0
     )
     sets = _factor_sets(combs)
     assert {"D": 1.4, "L": 1.0, "E": 1.0} in sets
@@ -702,7 +707,7 @@ def test_asce7_22_seismic_combinations_include_both_senses_of_e():
 def test_asce7_22_snow_load_factors():
     combs = generate_asce7_combinations(
         dead_case_id="D", live_case_id="L", snow_case_id="S", wind_case_id="W",
-        seismic_case_id="E", design_method="LRFD",
+        seismic_case_id="E", design_method="LRFD", rho=1.0, vertical_seismic_effect="omit",
     )
     sets = _factor_sets(combs)
     assert {"D": 1.2, "L": 1.6, "S": 0.3} in sets          # 2a: 0.3S
@@ -717,7 +722,7 @@ def test_asce7_22_snow_load_factors():
 def test_asce7_22_asd_seismic_and_snow_combinations():
     combs = generate_asce7_combinations(
         dead_case_id="D", live_case_id="L", snow_case_id="S", seismic_case_id="E",
-        design_method="ASD", sds=1.0,
+        design_method="ASD", sds=1.0, rho=1.0,
     )
     sets = _factor_sets(combs)
     assert {"D": 1.0, "S": 0.7} in sets                                  # 3a

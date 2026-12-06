@@ -7,6 +7,13 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **Combinations and torsion read `Project.seismic_criteria` per direction (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M2b, 5 December 2026):**
+  - `generate_asce7_combinations` (`codes/asce7_combinations.py`): removed the `rho = 1.0` default (`rho` and `omega_0` accept scalar or per-direction mappings and are required for seismic combinations), added `vertical_seismic_effect: Optional[Literal["asce7", "omit"]] = None`, refused missing `S_DS` unless SDC B (ASCE 7-22 §12.4.2.2 Exception 2(a), p. 122) or `vertical_seismic_effect='omit'` (engineer's statement outside §12.4.2.2), refused `'omit'` when `S_DS` is given, and fixed 100-30 citations to ASCE 7-22 §12.5.1.2(a) (p. 122).
+  - Exported `EV_OMITTED_MESSAGE` and `EV_SDC_B_MESSAGE` from `struct_load` and `struct_load.codes`.
+  - `LoadGenerator.generate_combinations` (`generator.py`): removed `sds`, `rho`, `omega_0`, and `seismic_design_category` parameters and the M2a `rho == 1.0` / `first_sys` bridge; seismic combinations now read `S_DS`, per-direction `rho`, per-direction `Omega_0`, SDC, and `vertical_seismic_effect` from `Project.seismic_criteria` and record E_v policy notes in `messages`.
+  - `evaluate_torsional_irregularity` (`codes/asce7_torsion.py`): replaced the `first_sys` pick with per-direction `rho` checking for §12.3.4.2.1 (both directions >= 1.3) and §12.3.4.2.
+  - `seismic_parameters` (`codes/asce7_seismic_criteria.py`) refuses criteria directions without a seismic force-resisting system; `allowable_story_drift` (`codes/asce7_seismic.py`) accepts `system_type: Optional[str]` (refusing `None` in SDC D–F when `rho > 1.0`).
+  - Updated `examples/06_factored_load_combinations.py`, `README.md`, and `tests/` (adding M2b hand-calculation combination and torsion tests in `tests/test_seismic_criteria.py`).
 - **ELF reads `Project.seismic_criteria` per direction (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M2a, 5 December 2026):**
   - `LoadGenerator.apply_lateral_seismic` no longer accepts a `params: SeismicParameters` argument or bare
     `StructuralModel` instances for seismic work: it reads `Project.seismic_criteria` per direction (refusing bare

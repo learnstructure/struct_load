@@ -233,3 +233,114 @@ def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missin
     assert cx.elf_record.base_shear == pytest.approx(125.0, rel=1e-4)
     assert cy.elf_record.base_shear == pytest.approx(200.0, rel=1e-4)
     assert cx.elf_record.source == "struct_load" and cy.elf_record.criteria_hash is not None
+
+
+def _m2a_3d_load_project(*, sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0, sys_x="rc_smf", sys_y="rc_imf", site=True, vse=None):
+    from struct_core import LoadCase, Project, StructuralModel
+
+    if site:
+        crit = _criteria(
+            sds=sds, sd1=sd1, s1=s1, risk_category="II", importance_factor=1.0,
+            systems={
+                "x": dict(system_type=sys_x, r_factor=seismic_system_coefficients(sys_x)[0],
+                          omega_0=seismic_system_coefficients(sys_x)[1], cd=seismic_system_coefficients(sys_x)[2],
+                          redundancy_factor=rho_x),
+                "y": dict(system_type=sys_y, r_factor=seismic_system_coefficients(sys_y)[0],
+                          omega_0=seismic_system_coefficients(sys_y)[1], cd=seismic_system_coefficients(sys_y)[2],
+                          redundancy_factor=rho_y),
+            },
+        )
+    else:
+        sx = dict(system_type=sys_x, r_factor=seismic_system_coefficients(sys_x)[0],
+                  omega_0=seismic_system_coefficients(sys_x)[1], cd=seismic_system_coefficients(sys_x)[2],
+                  redundancy_factor=rho_x) if sys_x else dict(redundancy_factor=rho_x)
+        sy = dict(system_type=sys_y, r_factor=seismic_system_coefficients(sys_y)[0],
+                  omega_0=seismic_system_coefficients(sys_y)[1], cd=seismic_system_coefficients(sys_y)[2],
+                  redundancy_factor=rho_y) if sys_y else dict(redundancy_factor=rho_y)
+        systems = {"x": sx, "y": sy}
+        sources = {
+            "site": {"kind": "user", "reference": "site values not given"},
+            "risk_category": {"kind": "user", "reference": "user"},
+            "importance_factor": {"kind": "user", "reference": "user"},
+            **{f"systems.{d}.{k}": {"kind": "user", "reference": "user"} for d, s in systems.items() for k, v in s.items() if v is not None},
+        }
+        if vse is not None:
+            sources["vertical_seismic_effect"] = {"kind": "user", "reference": "user"}
+        crit = SeismicCriteria(
+            site=None, risk_category="II", importance_factor=1.0,
+            systems=systems, vertical_seismic_effect=vse, sources=sources,
+        )
+    model = StructuralModel(
+        dimension="3D", vertical_axis="Z", units="kip, ft",
+        load_cases=[
+            LoadCase(id="Dead", load_type="dead"),
+            LoadCase(id="Live", load_type="live"),
+            LoadCase(id="EQ_X", load_type="seismic", direction="X"),
+            LoadCase(id="EQ_Y", load_type="seismic", direction="Y"),
+        ],
+    )
+    return Project(model=model, units="kip, ft", seismic_criteria=crit)
+
+
+def test_m2b_combinations_per_direction_rho_ev_and_sdc_b_hand_calcs():
+    """Hand calculations (ASCE 7-22 §§2.3.6, 12.4.2, 12.4.2.2, 12.5.1.2(a), p. 122):
+    - M2a frame (SDC D, S_DS=1.0, rho_x=1.3, rho_y=1.0):
+        1.4D + 1.3EQ_X + 0.3EQ_Y + 1.0L and 0.7D + 0.39EQ_X + 1.0EQ_Y
+    - Same model in SDC B (S_DS=0.30, S_D1=0.10, S_1=0.08): E_v = 0 (Exception 2(a)), reported
+    - Criteria without site and no vertical_seismic_effect='omit': refused naming S_DS
+    - Criteria without site and vertical_seismic_effect='omit': E_v = 0, reported outside §12.4.2.2
+    """
+    from struct_load import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE, LoadGenerator
+
+    # 1. M2a 3D frame in SDC D
+    proj_d = _m2a_3d_load_project(sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0)
+    gen_d = LoadGenerator(units="kip, ft")
+    combs_d = gen_d.generate_combinations(proj_d, design_method="LRFD", orthogonal_seismic=True)
+    sets_d = [{f.load_case_id: f.factor for f in c.factors} for c in combs_d]
+    assert {"Dead": 1.4, "Live": 1.0, "EQ_X": 1.3, "EQ_Y": 0.3} in sets_d
+    assert {"Dead": 0.7, "EQ_X": 0.39, "EQ_Y": 1.0} in sets_d
+
+    # 2. Same model in SDC B -> Ev = 0 (Exception 2(a))
+    proj_b = _m2a_3d_load_project(sds=0.30, sd1=0.10, s1=0.08, rho_x=1.0, rho_y=1.0)
+    gen_b = LoadGenerator(units="kip, ft")
+    combs_b = gen_b.generate_combinations(proj_b, design_method="LRFD", orthogonal_seismic=True)
+    sets_b = [{f.load_case_id: f.factor for f in c.factors} for c in combs_b]
+    assert {"Dead": 1.2, "Live": 1.0, "EQ_X": 1.0, "EQ_Y": 0.3} in sets_b
+    assert {"Dead": 0.9, "EQ_X": 0.3, "EQ_Y": 1.0} in sets_b
+    assert EV_SDC_B_MESSAGE in gen_b.messages
+
+    # 3. No site and no E_v statement -> refused naming S_DS
+    proj_no_ev = _m2a_3d_load_project(site=False, vse=None, rho_x=1.0, rho_y=1.0)
+    with pytest.raises(ValueError, match="S_DS"):
+        LoadGenerator(units="kip, ft").generate_combinations(proj_no_ev)
+
+    # 4. No site with vertical_seismic_effect='omit' -> E_v = 0, reported outside §12.4.2.2
+    proj_omit = _m2a_3d_load_project(site=False, vse="omit", rho_x=1.3, rho_y=1.0)
+    gen_omit = LoadGenerator(units="kip, ft")
+    combs_omit = gen_omit.generate_combinations(proj_omit, design_method="LRFD", orthogonal_seismic=True)
+    sets_omit = [{f.load_case_id: f.factor for f in c.factors} for c in combs_omit]
+    assert {"Dead": 1.2, "Live": 1.0, "EQ_X": 1.3, "EQ_Y": 0.3} in sets_omit
+    assert {"Dead": 0.9, "EQ_X": 0.39, "EQ_Y": 1.0} in sets_omit
+    assert EV_OMITTED_MESSAGE in gen_omit.messages
+    assert "outside ASCE 7-22 §12.4.2.2" in gen_omit.messages[-1]
+
+    # 5. Per-direction Omega_0 (steel_ebf 2.0 in X, rc_smf 3.0 in Y) and system-less overstrength refusal
+    proj_om = _m2a_3d_load_project(sys_x="steel_ebf", sys_y="rc_smf", rho_x=1.0, rho_y=1.0)
+    combs_om = LoadGenerator(units="kip, ft").generate_combinations(
+        proj_om, design_method="LRFD", orthogonal_seismic=True, include_overstrength=True,
+    )
+    sets_om = [{f.load_case_id: f.factor for f in c.factors} for c in combs_om]
+    assert {"Dead": 1.4, "Live": 1.0, "EQ_X": 2.0, "EQ_Y": 0.9} in sets_om
+    assert {"Dead": 0.7, "EQ_X": 0.6, "EQ_Y": 3.0} in sets_om
+
+    proj_sysless = _m2a_3d_load_project(site=False, vse="omit", sys_x=None, sys_y=None, rho_x=1.0, rho_y=1.0)
+    assert len(LoadGenerator(units="kip, ft").generate_combinations(proj_sysless)) > 0
+    with pytest.raises(ValueError, match="Omega_0"):
+        LoadGenerator(units="kip, ft").generate_combinations(proj_sysless, include_overstrength=True)
+
+    # 6. generate_asce7_combinations refuses explicit 'omit' with sds and checks rho without default
+    from struct_load import generate_asce7_combinations
+    with pytest.raises(ValueError, match="rho"):
+        generate_asce7_combinations(dead_case_id="D", seismic_case_id="E", sds=1.0)
+    with pytest.raises(ValueError, match="omit"):
+        generate_asce7_combinations(dead_case_id="D", seismic_case_id="E", sds=1.0, rho=1.0, vertical_seismic_effect="omit")

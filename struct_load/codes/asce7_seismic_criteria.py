@@ -179,6 +179,11 @@ def seismic_parameters(criteria: SeismicCriteria, direction: str, **run_options:
             f"{other} are not run options ({list(SEISMIC_RUN_OPTIONS)}); the seismic values come from the criteria."
         )
     system = criteria_system(criteria, direction)
+    if not system.has_system:
+        raise ValueError(
+            f"Direction '{direction}' on Project.seismic_criteria has no seismic force-resisting system "
+            "(R, Omega_0, C_d are unset; ASCE 7-22 §12.2.1, Table 12.2-1)."
+        )
     site = criteria.site
     if site is None:
         raise ValueError(

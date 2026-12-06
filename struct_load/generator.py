@@ -25,7 +25,7 @@ from struct_core import (
     parse_units,
 )
 
-from .codes.asce7_combinations import generate_asce7_combinations
+from .codes.asce7_combinations import _resolve_ev, generate_asce7_combinations
 from .codes.asce7_torsion import build_eccentric_seismic_cases
 from .codes.asce7_seismic import (
     SeismicParameters,
@@ -1168,16 +1168,48 @@ class LoadGenerator:
             model, seismic_targets(seismic_ids, include_accidental_torsion) + wind_targets(wind_ids), ignore_case=False
         )
 
+    @staticmethod
+    def _seismic_combination_inputs(
+        model_or_project: Union[StructuralModel, Project],
+        active_dirs: List[str],
+        include_overstrength: bool,
+    ) -> Tuple[Optional[float], Dict[str, float], Optional[Dict[str, float]], Optional[str], Optional[str], Optional[str]]:
+        """Read S_DS, per-direction rho and Omega_0, SDC, and E_v policy from Project.seismic_criteria."""
+        if not isinstance(model_or_project, Project) or model_or_project.seismic_criteria is None:
+            raise ValueError(
+                "Seismic load cases require Project.seismic_criteria (ASCE 7-22 §12.3.4, §12.4.2); "
+                "pass a Project after calling set_seismic_criteria."
+            )
+        sc = model_or_project.seismic_criteria
+        rho_by_dir: Dict[str, float] = {}
+        omega_by_dir: Optional[Dict[str, float]] = {} if include_overstrength else None
+        for d in active_dirs:
+            sys_d = criteria_system(sc, d)
+            if sys_d.redundancy_factor is None:
+                raise ValueError(
+                    f"redundancy_factor (rho) for direction '{d}' on Project.seismic_criteria is missing "
+                    "(ASCE 7-22 §12.3.4)."
+                )
+            rho_by_dir[d] = float(sys_d.redundancy_factor)
+            if omega_by_dir is not None:
+                if sys_d.omega_0 is None:
+                    raise ValueError(
+                        f"include_overstrength=True requires Omega_0 for direction '{d}' (ASCE 7-22 §12.4.3, "
+                        "Table 12.2-1); no seismic force-resisting system is stated on Project.seismic_criteria."
+                    )
+                omega_by_dir[d] = float(sys_d.omega_0)
+        sds_val = float(sc.site.sds) if sc.site is not None else None
+        sdc_val = criteria_seismic_design_category(sc) if (sc.site is not None and sc.site.s1 is not None) else None
+        vse = sc.vertical_seismic_effect
+        _, ev_msg = _resolve_ev(sds_val, sdc_val, vse)
+        return sds_val, rho_by_dir, omega_by_dir, sdc_val, vse, ev_msg
+
     def generate_combinations(
         self,
         model_or_project: Union[StructuralModel, Project],
         design_method: str = "LRFD",
         orthogonal_seismic: bool = True,
-        sds: Optional[float] = None,
-        rho: float = 1.0,
         include_overstrength: bool = False,
-        omega_0: Optional[float] = None,
-        seismic_design_category: Optional[str] = None,
         reduce_live_in_seismic: bool = False,
         include_eccentric_seismic: Optional[bool] = None,
     ) -> List[LoadCombination]:
@@ -1186,22 +1218,10 @@ class LoadGenerator:
         Identifies Dead, Live, Roof Live, Snow, and multi-directional Wind / Seismic cases by their load type
         (``struct_core.classify_load_case``), whatever their IDs, and the direction of a wind or seismic case
         by its ``direction`` field. All dead-type cases ('dead' and 'super_dead') receive the dead-load factor.
-        Supports vertical seismic effect Ev = 0.2*SDS*D and overstrength combinations per ASCE 7-22 Section 12.4.
+        Seismic parameters (S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect) are read
+        from ``Project.seismic_criteria`` per ASCE 7-22 Section 12.4.
         """
         model = self._unwrap_model(model_or_project)
-
-        # Default sds, rho, omega_0, and sdc from project.seismic_criteria if present (M2a bridge; M2b moves combinations)
-        if isinstance(model_or_project, Project) and model_or_project.seismic_criteria is not None:
-            sc = model_or_project.seismic_criteria
-            if sds is None and sc.site is not None:
-                sds = float(sc.site.sds)
-            first_sys = sc.systems["x"] if "x" in sc.systems else next(iter(sc.systems.values()))
-            if rho == 1.0:
-                rho = float(first_sys.redundancy_factor)
-            if omega_0 is None:
-                omega_0 = float(first_sys.omega_0)
-            if seismic_design_category is None and sc.site is not None and sc.site.s1 is not None:
-                seismic_design_category = criteria_seismic_design_category(sc)
 
         ordered_cases = list(model.load_cases)
         ordered_ids = [lc.id for lc in ordered_cases]
@@ -1367,6 +1387,23 @@ class LoadGenerator:
                 "Dead load case not found. ASCE 7 / ACI 318 combinations require at least one defined dead load case (e.g. 'Dead', 'Gravity', or load_type='dead')."
             )
 
+        use_ecc_x = eq_x_ecc_ids if include_eccentric_seismic else []
+        use_ecc_y = eq_y_ecc_ids if include_eccentric_seismic else []
+        active_dirs = ([("x")] if (eq_x_id is not None or use_ecc_x) else []) + (
+            [("y")] if (eq_y_id is not None or use_ecc_y) else []
+        )
+        sds_val: Optional[float] = None
+        rho_val: Optional[Dict[str, float]] = None
+        omega_val: Optional[Dict[str, float]] = None
+        sdc_val: Optional[str] = None
+        vse_val: Optional[str] = None
+        if active_dirs:
+            sds_val, rho_val, omega_val, sdc_val, vse_val, ev_msg = self._seismic_combination_inputs(
+                model_or_project, active_dirs, include_overstrength
+            )
+            if ev_msg is not None:
+                self.messages.append(ev_msg)
+
         combs = generate_asce7_combinations(
             dead_case_id=dead_ids,
             live_case_id=live_ids if live_ids else None,
@@ -1378,14 +1415,15 @@ class LoadGenerator:
             snow_case_id=snow_id,
             orthogonal_combinations=orthogonal_seismic,
             design_method=design_method,
-            sds=sds,
-            rho=rho,
+            sds=sds_val,
+            rho=rho_val,
             include_overstrength=include_overstrength,
-            omega_0=omega_0,
-            seismic_design_category=seismic_design_category,
+            omega_0=omega_val,
+            seismic_design_category=sdc_val,
             reduce_live_in_seismic=reduce_live_in_seismic,
-            seismic_x_eccentric_ids=eq_x_ecc_ids if include_eccentric_seismic else None,
-            seismic_y_eccentric_ids=eq_y_ecc_ids if include_eccentric_seismic else None,
+            seismic_x_eccentric_ids=use_ecc_x or None,
+            seismic_y_eccentric_ids=use_ecc_y or None,
+            vertical_seismic_effect=vse_val,
         )
 
         model.load_combinations = combs

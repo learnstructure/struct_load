@@ -6,8 +6,18 @@ Fully supports Dead, Live, Roof Live, Snow, and multi-directional Wind and Seism
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 from struct_core import LoadCaseFactor, LoadCombination
+
+EV_OMITTED_MESSAGE = (
+    "Vertical seismic load effect E_v was set to zero per the engineer's explicit vertical_seismic_effect='omit' "
+    "statement without site values. This omission is outside ASCE 7-22 §12.4.2.2 (p. 122), which permits E_v = 0 "
+    "only in Seismic Design Category B (Exception 2(a)) and in Eq. 12.4-2 alone at the soil-structure interface "
+    "of foundations (Exception 2(b), commentary C12.4.2.2 p. 657)."
+)
+EV_SDC_B_MESSAGE = (
+    "Vertical seismic load effect E_v = 0 per ASCE 7-22 §12.4.2.2 Exception 2(a) (p. 122, Seismic Design Category B)."
+)
 
 
 def _fmt(value: float) -> str:
@@ -20,7 +30,7 @@ def _direction_vectors(n_dirs: int, orthogonal: bool) -> List[Tuple[float, ...]]
     """Signed participation of each lateral direction case, both senses of every direction.
 
     One direction: (+1), (-1). Two directions: (+-1, 0), (0, +-1) and, with ``orthogonal``,
-    the 100-30 combinations of Section 12.5.3.1(a).
+    the 100-30 combinations of ASCE 7-22 Section 12.5.1.2(a) (p. 122).
     """
     if n_dirs == 1:
         return [(1.0,), (-1.0,)]
@@ -36,10 +46,10 @@ def _direction_vectors(n_dirs: int, orthogonal: bool) -> List[Tuple[float, ...]]
 def _lateral_tag(
     case_ids: Sequence[str],
     vector: Tuple[float, ...],
-    scale: float,
+    scales: Union[float, Sequence[float]],
     label: Optional[str],
 ) -> str:
-    """Signed lateral part of a combination name, e.g. '+1.0E' or '+1.0EQ_X-0.3EQ_Y'.
+    """Signed lateral part of a combination name, e.g. '+1.0E' or '+1.3EQ_X-0.3EQ_Y'.
 
     Uses ``label`` when provided (callers pass the generic label only when the
     combination set has exactly one case of that kind); otherwise uses each case ID.
@@ -48,11 +58,70 @@ def _lateral_tag(
         raise ValueError(
             f"Generic lateral label {label!r} requires a single-case term, got {len(case_ids)} cases."
         )
+    scale_seq = [float(scales)] * len(case_ids) if isinstance(scales, (int, float)) else list(scales)
     parts = []
-    for cid, f in zip(case_ids, vector):
+    for cid, f, sc in zip(case_ids, vector, scale_seq):
         if abs(f) > 1e-12:
-            parts.append(f"{'+' if f > 0 else '-'}{_fmt(abs(f) * scale)}{label if label is not None else cid}")
+            parts.append(f"{'+' if f > 0 else '-'}{_fmt(abs(f) * sc)}{label if label is not None else cid}")
     return "".join(parts)
+
+
+def _resolve_directional_factor(
+    name: str,
+    value: Optional[Union[float, Mapping[str, float]]],
+    active_dirs: Sequence[str],
+    clause: str,
+) -> Dict[str, float]:
+    """Resolve scalar or per-direction seismic factor (rho or Omega_0); raise ValueError if missing."""
+    if value is None:
+        raise ValueError(
+            f"{name} is required for seismic load combinations ({clause}); give {name} or set Project.seismic_criteria."
+        )
+    if isinstance(value, Mapping):
+        norm = {str(k).strip().lower(): v for k, v in value.items()}
+        resolved: Dict[str, float] = {}
+        for d in sorted(set(active_dirs)):
+            if d not in norm or norm[d] is None:
+                raise ValueError(f"{name} is missing for seismic direction '{d}' ({clause}).")
+            val = float(norm[d])
+            if val <= 0.0:
+                raise ValueError(f"{name} for direction '{d}' must be positive ({clause}), got {val:g}.")
+            resolved[d] = val
+        return resolved
+    val = float(value)
+    if val <= 0.0:
+        raise ValueError(f"{name} must be positive ({clause}), got {val:g}.")
+    return {d: val for d in active_dirs}
+
+
+def _resolve_ev(
+    sds: Optional[float],
+    seismic_design_category: Optional[str],
+    vertical_seismic_effect: Optional[str],
+) -> Tuple[float, Optional[str]]:
+    """Return (0.2 * S_DS or 0.0, reporting message or None) per ASCE 7-22 §12.4.2.2 (p. 122)."""
+    vse = None if vertical_seismic_effect is None else str(vertical_seismic_effect).strip().lower()
+    if vse is not None and vse not in ("asce7", "omit"):
+        raise ValueError(f"vertical_seismic_effect={vertical_seismic_effect!r} must be 'asce7', 'omit', or None.")
+    sdc = seismic_design_category.strip().upper() if seismic_design_category is not None else None
+    if vse == "omit":
+        if sds is not None:
+            raise ValueError(
+                "vertical_seismic_effect='omit' is allowed only when S_DS (site values) is not given: with S_DS "
+                "given, ASCE 7-22 §12.4.2.2 (p. 122) governs E_v (E_v = 0 in SDC B under Exception 2(a))."
+            )
+        return 0.0, EV_OMITTED_MESSAGE
+    if sdc == "B":
+        return 0.0, EV_SDC_B_MESSAGE
+    if sds is None:
+        raise ValueError(
+            "S_DS is required for the vertical seismic load effect E_v = 0.2 S_DS D (ASCE 7-22 §12.4.2.2, p. 122). "
+            "Provide sds (via Project.seismic_criteria) or state vertical_seismic_effect='omit' explicitly when no "
+            "site values apply."
+        )
+    if float(sds) < 0.0:
+        raise ValueError(f"S_DS = {sds:g} must be non-negative (ASCE 7-22 §11.4.4).")
+    return 0.2 * float(sds), None
 
 
 def _build_seismic_terms(
@@ -63,9 +132,10 @@ def _build_seismic_terms(
     orthogonal_combinations: bool,
     seismic_x_torsion_id: Optional[str] = None,
     seismic_y_torsion_id: Optional[str] = None,
-) -> List[Tuple[Tuple[str, ...], Tuple[float, ...]]]:
+) -> List[Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[float, ...]]]:
     """
-    Build signed seismic direction factor pairs for ASCE 7-22 combinations.
+    Build signed seismic direction factor tuples ``(case_ids, directions, base_factors)``
+    for ASCE 7-22 combinations.
 
     Supports:
     - Standard centered cases (or 100-30 orthogonal sets);
@@ -110,48 +180,44 @@ def _build_seismic_terms(
                     "When both seismic_case_id and seismic_y_case_id are provided with RSA static torsion, "
                     "both seismic_x_torsion_id and seismic_y_torsion_id are required."
                 )
-        terms: List[Tuple[Tuple[str, ...], Tuple[float, ...]]] = []
+        terms: List[Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[float, ...]]] = []
         if orthogonal_combinations and seismic_x_id is not None and seismic_y_id is not None:
-            # 16 combinations per gravity combo:
-            # 1) 100% X centered + 30% Y centered +- 100% X_TORS
             for sx, sy in ((1.0, 0.3), (-1.0, -0.3)):
                 for st in (1.0, -1.0):
-                    terms.append(((seismic_x_id, seismic_y_id, seismic_x_torsion_id), (sx, sy, st)))
-            # 2) 100% Y centered + 30% X centered +- 100% Y_TORS
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_x_torsion_id), ("x", "y", "x"), (sx, sy, st)))
             for sx, sy in ((0.3, 1.0), (-0.3, -1.0)):
                 for st in (1.0, -1.0):
-                    terms.append(((seismic_x_id, seismic_y_id, seismic_y_torsion_id), (sx, sy, st)))
-            # 3) 100% X centered + 30% Y centered +- 30% Y_TORS
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_y_torsion_id), ("x", "y", "y"), (sx, sy, st)))
             for sx, sy in ((1.0, 0.3), (-1.0, -0.3)):
                 for st in (0.3, -0.3):
-                    terms.append(((seismic_x_id, seismic_y_id, seismic_y_torsion_id), (sx, sy, st)))
-            # 4) 100% Y centered + 30% X centered +- 30% X_TORS
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_y_torsion_id), ("x", "y", "y"), (sx, sy, st)))
             for sx, sy in ((0.3, 1.0), (-0.3, -1.0)):
                 for st in (0.3, -0.3):
-                    terms.append(((seismic_x_id, seismic_y_id, seismic_x_torsion_id), (sx, sy, st)))
+                    terms.append(((seismic_x_id, seismic_y_id, seismic_x_torsion_id), ("x", "y", "x"), (sx, sy, st)))
             return terms
 
-        # Single-direction or non-orthogonal RSA + torsion: 4 combinations per direction with torsion
-        for d_id, t_id in ((seismic_x_id, seismic_x_torsion_id), (seismic_y_id, seismic_y_torsion_id)):
+        for d_name, d_id, t_id in (("x", seismic_x_id, seismic_x_torsion_id), ("y", seismic_y_id, seismic_y_torsion_id)):
             if d_id is None:
                 continue
             if t_id is not None:
                 for sd in (1.0, -1.0):
                     for st in (1.0, -1.0):
-                        terms.append(((d_id, t_id), (sd, st)))
+                        terms.append(((d_id, t_id), (d_name, d_name), (sd, st)))
             else:
-                terms.append(((d_id,), (1.0,)))
-                terms.append(((d_id,), (-1.0,)))
+                terms.append(((d_id,), (d_name,), (1.0,)))
+                terms.append(((d_id,), (d_name,), (-1.0,)))
         return terms
 
     has_ecc = bool(ex_ecc or ey_ecc)
 
     if not has_ecc:
-        eq_ids = tuple(e for e in (seismic_x_id, seismic_y_id) if e is not None)
-        if not eq_ids:
+        eq_pairs = [(e, d) for e, d in ((seismic_x_id, "x"), (seismic_y_id, "y")) if e is not None]
+        if not eq_pairs:
             return []
+        eq_ids = tuple(e for e, _ in eq_pairs)
+        eq_dirs = tuple(d for _, d in eq_pairs)
         vecs = _direction_vectors(len(eq_ids), orthogonal_combinations and len(eq_ids) == 2)
-        return [(eq_ids, v) for v in vecs]
+        return [(eq_ids, eq_dirs, v) for v in vecs]
 
     terms = []
     if orthogonal_combinations and (seismic_x_id or ex_ecc) and (seismic_y_id or ey_ecc):
@@ -160,45 +226,40 @@ def _build_seismic_terms(
                 "32-set orthogonal seismic combinations require the centered orthogonal load case "
                 "(seismic_case_id for X and seismic_y_case_id for Y) alongside eccentric cases."
             )
-        # 1) 100% X eccentric + 30% Y centered (8 sets when 2 eccentric X)
         if ex_ecc and seismic_y_id is not None:
             for ex_id in ex_ecc:
                 for sx in (1.0, -1.0):
                     for sy in (0.3, -0.3):
-                        terms.append(((ex_id, seismic_y_id), (sx, sy)))
-        # 2) 100% Y eccentric + 30% X centered (8 sets when 2 eccentric Y)
+                        terms.append(((ex_id, seismic_y_id), ("x", "y"), (sx, sy)))
         if ey_ecc and seismic_x_id is not None:
             for ey_id in ey_ecc:
                 for sy in (1.0, -1.0):
                     for sx in (0.3, -0.3):
-                        terms.append(((seismic_x_id, ey_id), (sx, sy)))
-        # 3) 100% X centered + 30% Y eccentric (8 sets when 2 eccentric Y)
+                        terms.append(((seismic_x_id, ey_id), ("x", "y"), (sx, sy)))
         if seismic_x_id is not None and ey_ecc:
             for ey_id in ey_ecc:
                 for sx in (1.0, -1.0):
                     for sy in (0.3, -0.3):
-                        terms.append(((seismic_x_id, ey_id), (sx, sy)))
-        # 4) 100% Y centered + 30% X eccentric (8 sets when 2 eccentric X)
+                        terms.append(((seismic_x_id, ey_id), ("x", "y"), (sx, sy)))
         if seismic_y_id is not None and ex_ecc:
             for ex_id in ex_ecc:
                 for sy in (1.0, -1.0):
                     for sx in (0.3, -0.3):
-                        terms.append(((ex_id, seismic_y_id), (sx, sy)))
+                        terms.append(((ex_id, seismic_y_id), ("x", "y"), (sx, sy)))
         return terms
 
-    # Single-direction or non-orthogonal eccentric cases
-    non_orth_ids: List[str] = []
+    non_orth: List[Tuple[str, str]] = []
     if ex_ecc:
-        non_orth_ids.extend(ex_ecc)
+        non_orth.extend((cid, "x") for cid in ex_ecc)
     elif seismic_x_id is not None:
-        non_orth_ids.append(seismic_x_id)
+        non_orth.append((seismic_x_id, "x"))
     if ey_ecc:
-        non_orth_ids.extend(ey_ecc)
+        non_orth.extend((cid, "y") for cid in ey_ecc)
     elif seismic_y_id is not None:
-        non_orth_ids.append(seismic_y_id)
-    for cid in non_orth_ids:
-        terms.append(((cid,), (1.0,)))
-        terms.append(((cid,), (-1.0,)))
+        non_orth.append((seismic_y_id, "y"))
+    for cid, d_name in non_orth:
+        terms.append(((cid,), (d_name,), (1.0,)))
+        terms.append(((cid,), (d_name,), (-1.0,)))
     return terms
 
 
@@ -214,15 +275,16 @@ def generate_asce7_combinations(
     orthogonal_combinations: bool = False,
     design_method: str = "LRFD",
     sds: Optional[float] = None,
-    rho: float = 1.0,
+    rho: Optional[Union[float, Mapping[str, float]]] = None,
     include_overstrength: bool = False,
-    omega_0: Optional[float] = None,
+    omega_0: Optional[Union[float, Mapping[str, float]]] = None,
     seismic_design_category: Optional[str] = None,
     reduce_live_in_seismic: bool = False,
     seismic_x_eccentric_ids: Optional[Sequence[str]] = None,
     seismic_y_eccentric_ids: Optional[Sequence[str]] = None,
     seismic_x_torsion_id: Optional[str] = None,
     seismic_y_torsion_id: Optional[str] = None,
+    vertical_seismic_effect: Optional[Literal["asce7", "omit"]] = None,
 ) -> List[LoadCombination]:
     """
     Generate code-compliant factored load combinations per ASCE 7-22 Sections 2.3 and 2.4
@@ -264,22 +326,28 @@ def generate_asce7_combinations(
         ID of Snow load case (S).
     orthogonal_combinations : bool
         If True and both seismic directions are given, adds the 100-30 combinations of
-        Section 12.5.3.1(a).
+        ASCE 7-22 Section 12.5.1.2(a) (p. 122).
     design_method : str
         'LRFD' (strength design) or 'ASD' (allowable stress design).
     sds : float, optional
-        Design spectral response acceleration at short periods SDS; enables Ev.
-    rho : float, default=1.0
-        Redundancy factor rho per Section 12.3.4.
+        Design spectral response acceleration at short periods S_DS (ASCE 7-22 §11.4.4); required for
+        seismic combinations (E_v = 0.2 S_DS D, §12.4.2.2) unless SDC B (Exception 2(a)) or
+        ``vertical_seismic_effect='omit'``.
+    rho : float or mapping of direction -> float, optional
+        Redundancy factor rho per ASCE 7-22 Section 12.3.4; required whenever seismic cases are present
+        unless ``include_overstrength=True``.
     include_overstrength : bool, default=False
         Generate the seismic combinations with overstrength Emh = Omega0 QE (Section 12.4.3).
-    omega_0 : float, optional
+    omega_0 : float or mapping of direction -> float, optional
         Overstrength factor Omega0 (Table 12.2-1); required with ``include_overstrength``.
     seismic_design_category : str, optional
-        Seismic Design Category. In SDC B, Ev = 0 (Section 12.4.2.2 Exception 2).
+        Seismic Design Category. In SDC B, E_v = 0 (ASCE 7-22 §12.4.2.2 Exception 2(a), p. 122).
     reduce_live_in_seismic : bool, default=False
         Use 0.5L in LRFD combination 6 (Section 2.3.6 Exception 1: Lo <= 100 psf,
         not a garage or place of public assembly).
+    vertical_seismic_effect : {'asce7', 'omit'}, optional
+        Pass ``'omit'`` only when ``sds`` is None to record the engineer's explicit statement outside
+        ASCE 7-22 §12.4.2.2 leaving out E_v.
 
     Returns
     -------
@@ -334,21 +402,32 @@ def generate_asce7_combinations(
     wind_label: Optional[str] = "W" if len(wind_ids) == 1 else None
     seismic_case_ids = {
         cid
-        for term_ids, vec in seismic_terms
+        for term_ids, _term_dirs, vec in seismic_terms
         for cid, f in zip(term_ids, vec)
         if abs(f) > 1e-12
     }
     single_seismic_case = len(seismic_case_ids) == 1 and all(
-        len(term_ids) == 1 for term_ids, _ in seismic_terms
+        len(term_ids) == 1 for term_ids, _term_dirs, _vec in seismic_terms
     )
 
-    has_ev = sds is not None and not (
-        seismic_design_category and seismic_design_category.strip().upper() == "B"
-    )
-    ev = 0.2 * sds if has_ev else 0.0
+    ev = 0.0
+    e_factors: Dict[str, float] = {}
+    if seismic_terms:
+        active_dirs = [d for _, term_dirs, _ in seismic_terms for d in term_dirs]
+        ev, _ = _resolve_ev(sds, seismic_design_category, vertical_seismic_effect)
+        e_factors = (
+            _resolve_directional_factor("omega_0", omega_0, active_dirs, "ASCE 7-22 §12.4.3 / Table 12.2-1")
+            if include_overstrength
+            else _resolve_directional_factor("rho", rho, active_dirs, "ASCE 7-22 §12.3.4 / §12.4.2.1")
+        )
 
-    def lateral(case_ids: Sequence[str], vector: Tuple[float, ...], scale: float) -> Dict[str, float]:
-        return {cid: f * scale for cid, f in zip(case_ids, vector) if abs(f) > 1e-12}
+    def lateral(
+        case_ids: Sequence[str],
+        vector: Tuple[float, ...],
+        scales: Union[float, Sequence[float]],
+    ) -> Dict[str, float]:
+        scale_seq = [float(scales)] * len(case_ids) if isinstance(scales, (int, float)) else list(scales)
+        return {cid: f * sc for cid, f, sc in zip(case_ids, vector, scale_seq) if abs(f) > 1e-12}
 
     # Companion roof loads: each of Lr and S is investigated as the governing roof load
     roof_options: List[Tuple[str, str]] = []  # (case_id, kind)
@@ -404,13 +483,13 @@ def generate_asce7_combinations(
 
         # 6. (1.2 + 0.2SDS)D + Eh + L + 0.15S;  7. (0.9 - 0.2SDS)D + Eh
         if seismic_terms:
-            f_e = omega_0 if include_overstrength else rho
             e_label: Optional[str] = ("Em" if include_overstrength else "E") if single_seismic_case else None
             f_live = 0.5 if reduce_live_in_seismic else 1.0
             d_add, d_sub = round(1.2 + ev, 4), round(0.9 - ev, 4)
-            for term_ids, vec in seismic_terms:
-                tag = _lateral_tag(term_ids, vec, f_e, e_label)
-                w = {D: d_add, **lateral(term_ids, vec, f_e)}
+            for term_ids, term_dirs, vec in seismic_terms:
+                scales = [e_factors[d] for d in term_dirs]
+                tag = _lateral_tag(term_ids, vec, scales, e_label)
+                w = {D: d_add, **lateral(term_ids, vec, scales)}
                 name = f"{_fmt(d_add)}D"
                 if L:
                     w[L] = f_live
@@ -419,7 +498,7 @@ def generate_asce7_combinations(
                     w[snow_case_id] = 0.15
                     name += f" + 0.15{snow_case_id}"
                 add("COMB_" + name.replace(" ", "") + tag, f"{name} {tag}", w)
-                add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {D: d_sub, **lateral(term_ids, vec, f_e)})
+                add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {D: d_sub, **lateral(term_ids, vec, scales)})
 
     else:  # ASD
         # 1a. D;  2a. D + L
@@ -461,14 +540,15 @@ def generate_asce7_combinations(
         # 8. (1.0 + 0.14SDS)D + 0.7Eh;  9. (1.0 + 0.105SDS)D + 0.525Eh + 0.75L + 0.1S;
         # 10. (0.6 - 0.14SDS)D + 0.7Eh
         if seismic_terms:
-            f_e = omega_0 if include_overstrength else rho
             e_label = ("Em" if include_overstrength else "E") if single_seismic_case else None
             d8, d9, d10 = round(1.0 + 0.7 * ev, 4), round(1.0 + 0.525 * ev, 4), round(0.6 - 0.7 * ev, 4)
-            for term_ids, vec in seismic_terms:
-                tag_70 = _lateral_tag(term_ids, vec, 0.7 * f_e, e_label)
-                add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {D: d8, **lateral(term_ids, vec, 0.7 * f_e)})
-                tag_525 = _lateral_tag(term_ids, vec, 0.525 * f_e, e_label)
-                w = {D: d9, **lateral(term_ids, vec, 0.525 * f_e)}
+            for term_ids, term_dirs, vec in seismic_terms:
+                scales_70 = [0.7 * e_factors[d] for d in term_dirs]
+                scales_525 = [0.525 * e_factors[d] for d in term_dirs]
+                tag_70 = _lateral_tag(term_ids, vec, scales_70, e_label)
+                add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {D: d8, **lateral(term_ids, vec, scales_70)})
+                tag_525 = _lateral_tag(term_ids, vec, scales_525, e_label)
+                w = {D: d9, **lateral(term_ids, vec, scales_525)}
                 name = f"{_fmt(d9)}D"
                 if L:
                     w[L] = 0.75
@@ -477,6 +557,6 @@ def generate_asce7_combinations(
                     w[snow_case_id] = 0.1
                     name += f" + 0.1{snow_case_id}"
                 add("ASD_" + name.replace(" ", "") + tag_525, f"{name} {tag_525}", w)
-                add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {D: d10, **lateral(term_ids, vec, 0.7 * f_e)})
+                add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {D: d10, **lateral(term_ids, vec, scales_70)})
 
     return combs

@@ -47,6 +47,8 @@ def demo_lrfd_combinations():
         roof_live_case_id="RoofLive",
         snow_case_id="Snow",
         design_method="LRFD",
+        sds=1.0,
+        rho=1.0,
     )
 
     print(f"Generated {len(lrfd_combs)} LRFD combinations:\n")
@@ -69,6 +71,8 @@ def demo_asd_combinations():
         seismic_case_id="EQ_X",
         snow_case_id="Snow",
         design_method="ASD",
+        sds=1.0,
+        rho=1.0,
     )
 
     print(f"Generated {len(asd_combs)} ASD combinations:\n")
@@ -95,6 +99,8 @@ def demo_orthogonal_3d_seismic():
         seismic_y_case_id="EQ_Y",
         orthogonal_combinations=True,
         design_method="LRFD",
+        sds=1.0,
+        rho=1.0,
     )
 
     seismic_ortho = [c for c in ortho_combs if "EQ_X" in str(c.id) and "EQ_Y" in str(c.id)]

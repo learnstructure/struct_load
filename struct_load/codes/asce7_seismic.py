@@ -1160,18 +1160,25 @@ def allowable_story_drift(
     story_height: float,
     risk_category: str,
     structure_type: str,
-    system_type: str,
+    system_type: Optional[str],
     seismic_design_category: Optional[str],
     redundancy_factor: float,
 ) -> float:
     """
     Allowable story drift Delta_a = (Delta_a / h_sx) h_sx of ASCE 7-22 Table 12.12-1 (row ``structure_type``, see
     :func:`allowable_story_drift_ratio`), divided by rho for systems solely comprising moment frames in SDC D, E,
-    or F (§12.12.1.1, p. 133). ``system_type`` (a key of ``SEISMIC_SYSTEM_COEFFICIENTS``), the SDC (None when not
-    known: no division), and rho are required.
+    or F (§12.12.1.1, p. 133). All arguments are required; ``system_type`` or ``seismic_design_category`` may be
+    None only where not needed (when ``rho == 1.0`` or outside SDC D-F).
     """
     delta_a = allowable_story_drift_ratio(structure_type, risk_category) * story_height
     sdc = (seismic_design_category or "").strip().upper()
+    if system_type is None:
+        if sdc in ("D", "E", "F") and redundancy_factor > 1.0:
+            raise ValueError(
+                "system_type is required to evaluate ASCE 7-22 §12.12.1.1 (Delta_a / rho for moment frames in "
+                "SDC D-F) when rho > 1.0."
+            )
+        return delta_a
     if system_type.strip().lower() in MOMENT_FRAME_SYSTEMS and sdc in ("D", "E", "F"):
         delta_a /= redundancy_factor
     return delta_a

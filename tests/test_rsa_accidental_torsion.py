@@ -409,6 +409,8 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
             seismic_case_id="RSA_X_CENTERED",
             seismic_x_eccentric_ids=["EQ_X_ECC_POSY"],
             seismic_x_torsion_id="RSA_X_TORS",
+            sds=1.0,
+            rho=1.0,
         )
 
     # Both seismic_case_id and seismic_y_case_id with either torsion ID requires both torsion IDs
@@ -419,6 +421,8 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
                 seismic_y_case_id="RSA_Y_CENTERED",
                 seismic_x_torsion_id="RSA_X_TORS",
                 orthogonal_combinations=orth_flag,
+                sds=1.0,
+                rho=1.0,
             )
         with pytest.raises(ValueError, match="both seismic_x_torsion_id and seismic_y_torsion_id"):
             generate_asce7_combinations(
@@ -426,6 +430,8 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
                 seismic_y_case_id="RSA_Y_CENTERED",
                 seismic_y_torsion_id="RSA_Y_TORS",
                 orthogonal_combinations=orth_flag,
+                sds=1.0,
+                rho=1.0,
             )
 
     case_results = {
