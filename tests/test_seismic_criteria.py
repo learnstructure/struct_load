@@ -344,3 +344,37 @@ def test_m2b_combinations_per_direction_rho_ev_and_sdc_b_hand_calcs():
         generate_asce7_combinations(dead_case_id="D", seismic_case_id="E", sds=1.0)
     with pytest.raises(ValueError, match="omit"):
         generate_asce7_combinations(dead_case_id="D", seismic_case_id="E", sds=1.0, rho=1.0, vertical_seismic_effect="omit")
+
+
+def test_m3_two_period_spectrum_hand_calcs_and_rsa_design_scale_factor():
+    """Hand calculations (ASCE 7-22 §11.4.5.2 p. 107 and §12.9.1.2 p. 127):
+    - S_DS = 1.0, S_D1 = 0.6, T_L = 8 s -> T_0 = 0.12 s, T_S = 0.6 s:
+      S_a(0.1 s) = 1.0 * (0.4 + 0.6 * 0.1 / 0.12) = 0.90;
+      S_a(2.0 s) = 0.6 / 2.0 = 0.30;
+      S_a(10.0 s) = 0.6 * 8 / 10^2 = 0.048.
+    - Design-level scale factor: g * I_e / R passes; g * I_e / (2R) is refused with 'implies R/I_e = 16'.
+    """
+    from struct_core import parse_units
+    from struct_load import check_rsa_design_scale_factor, evaluate_asce7_design_spectrum
+
+    assert evaluate_asce7_design_spectrum(0.1, sds=1.0, sd1=0.6, tl=8.0) == pytest.approx(0.90, rel=1e-12)
+    assert evaluate_asce7_design_spectrum(2.0, sds=1.0, sd1=0.6, tl=8.0) == pytest.approx(0.30, rel=1e-12)
+    assert evaluate_asce7_design_spectrum(10.0, sds=1.0, sd1=0.6, tl=8.0) == pytest.approx(0.048, rel=1e-12)
+
+    crit = _criteria(
+        sds=1.0, sd1=0.6, s1=0.5, risk_category="II", importance_factor=1.0,
+        systems={
+            "x": dict(system_type="rc_smf", r_factor=8.0, omega_0=3.0, cd=5.5, redundancy_factor=1.0),
+            "y": dict(system_type="rc_imf", r_factor=5.0, omega_0=3.0, cd=4.5, redundancy_factor=1.0),
+        },
+    )
+    g_si = parse_units("kN, m").gravity_acceleration
+    check_rsa_design_scale_factor(crit, "X", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_X")
+    check_rsa_design_scale_factor(crit, "Y", g_si * 1.0 / 5.0, "kN, m", case_id="RSA_Y")
+
+    with pytest.raises(ValueError, match="implies R/I_e = 16"):
+        check_rsa_design_scale_factor(crit, "X", g_si * 1.0 / (2.0 * 8.0), "kN, m", case_id="RSA_X")
+    with pytest.raises(ValueError, match="implies R/I_e = 1"):
+        check_rsa_design_scale_factor(crit, "X", g_si, "kN, m", case_id="RSA_X")
+    with pytest.raises(ValueError, match="implies R/I_e = 8"):
+        check_rsa_design_scale_factor(crit, "Y", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_Y")

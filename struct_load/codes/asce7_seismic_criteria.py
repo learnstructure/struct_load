@@ -15,7 +15,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Literal, Optional, Tuple, Union
 
-from struct_core import SeismicCriteria, SeismicSystem
+from struct_core import SeismicCriteria, SeismicSystem, parse_units
 from struct_core.seismic_criteria import SEISMIC_DIRECTIONS
 
 from .asce7_seismic import SeismicParameters, _sdc_from_tables
@@ -202,3 +202,47 @@ def seismic_parameters(criteria: SeismicCriteria, direction: str, **run_options:
         redundancy_factor=system.redundancy_factor,
         **run_options,
     )
+
+
+def check_rsa_design_scale_factor(
+    criteria: SeismicCriteria,
+    direction: str,
+    scale_factor: float,
+    units: Any,
+    *,
+    case_id: Optional[str] = None,
+) -> None:
+    """
+    Verify that a design-level RSA case's ``scale_factor`` equals ``g * I_e / R`` for ``direction``
+    (ASCE 7-22 §12.9.1.2, p. 127). Raises ``ValueError`` naming the implied ``R/I_e`` when it differs.
+    """
+    parsed_u = parse_units(units) if isinstance(units, (str, dict)) else units
+    if parsed_u is None:
+        raise ValueError("Units are required to check the RSA design scale factor g * I_e / R.")
+    g = float(parsed_u.gravity_acceleration)
+    dir_key = str(direction).strip().lower()
+    if dir_key not in SEISMIC_DIRECTIONS:
+        raise ValueError(
+            f"Design-level RSA requires a horizontal direction ('x' or 'y'), got {direction!r} "
+            "(ASCE 7-22 §12.2.2, §12.9.1.2)."
+        )
+    sys_d = criteria_system(criteria, dir_key)
+    if not sys_d.has_system or sys_d.r_factor is None:
+        raise ValueError(
+            f"Direction '{dir_key}' on Project.seismic_criteria has no seismic force-resisting system "
+            "(R is required for design-level RSA per ASCE 7-22 §12.2.1 and §12.9.1.2)."
+        )
+    sf = float(scale_factor)
+    if not math.isfinite(sf) or sf <= 0.0:
+        raise ValueError(f"RSA scale_factor must be finite and positive, got {scale_factor!r}.")
+    r = float(sys_d.r_factor)
+    ie = float(criteria.importance_factor)
+    expected_sf = g * ie / r
+    if not math.isclose(sf, expected_sf, rel_tol=1e-6, abs_tol=0.0):
+        implied = g / sf
+        label = f"ResponseSpectrumAnalysis {case_id!r}" if case_id is not None else "ResponseSpectrumAnalysis"
+        raise ValueError(
+            f"{label} (direction '{dir_key}') has scale_factor = {sf:g}, which implies R/I_e = {implied:g} "
+            f"(g / scale_factor = {g:g} / {sf:g}), but Project.seismic_criteria requires g * I_e / R = "
+            f"{g:g} * {ie:g} / {r:g} = {expected_sf:g} (R/I_e = {r / ie:g}, ASCE 7-22 §12.9.1.2)."
+        )

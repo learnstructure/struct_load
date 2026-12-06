@@ -6,6 +6,10 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Added
+- **Response spectrum scale factor check (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M3, 6 December 2026):**
+  - Added and exported `check_rsa_design_scale_factor(criteria, direction, scale_factor, units, *, case_id=None)` (`codes/asce7_seismic_criteria.py`): verifies `scale_factor == g * I_e / R` for that direction's `SeismicSystem` (ASCE 7-22 §12.9.1.2) and raises `ValueError` naming the implied `R/I_e` when a design-level RSA case uses a different scale factor. Updated `README.md`, `tests/fixtures/equal_mass_baseline.json`, `tests/test_rsa_accidental_torsion.py`, and `tests/test_seismic_criteria.py`.
+
 ### Changed
 - **Combinations and torsion read `Project.seismic_criteria` per direction (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M2b, 5 December 2026):**
   - `generate_asce7_combinations` (`codes/asce7_combinations.py`): removed the `rho = 1.0` default (`rho` and `omega_0` accept scalar or per-direction mappings and are required for seismic combinations), added `vertical_seismic_effect: Optional[Literal["asce7", "omit"]] = None`, refused missing `S_DS` unless SDC B (ASCE 7-22 §12.4.2.2 Exception 2(a), p. 122) or `vertical_seismic_effect='omit'` (engineer's statement outside §12.4.2.2), refused `'omit'` when `S_DS` is given, and fixed 100-30 citations to ASCE 7-22 §12.5.1.2(a) (p. 122).
