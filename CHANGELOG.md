@@ -7,6 +7,21 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Added
+- **Generators never delete loads they did not create (`ROADMAP.md` §2, 5 December 2026):** every point and
+  distributed load that `apply_gravity_loads`, `apply_roof_loads`, `apply_lateral_seismic` (with its eccentric
+  patterns), and `apply_lateral_wind` create carries the generator in `generated_by` (struct_core). A call whose
+  target pattern exists and holds any other load (an engineer's load, another generator's load, an element point,
+  area, or shell load, or the `include_self_weight` flag) is refused before anything is applied. The message names
+  the pattern, the number and kinds of its loads, and a free pattern ID to use instead. A rerun of the same
+  generator still replaces its own patterns. One shared check, `engine/target_patterns.py` (the target checks moved
+  there from `generator.py`).
+- **Self-weight in one pattern only (5 December 2026):** `engine.self_weight.check_self_weight_target` refuses
+  self-weight on a pattern when another pattern already carries it (the `include_self_weight` flag or
+  `is_self_weight` loads), naming that pattern. `LoadGenerator.apply_gravity_loads(include_self_weight=True)` and
+  `apply_self_weight` (both branches: flagged patterns and `target_case_id`) use it.
+- Tests: `tests/test_target_patterns.py` (refusal and rerun per generator, manual load added to a generated pattern,
+  self-weight refused and allowed), `tests/test_examples_run.py`.
+
 - **Checked target patterns (`ROADMAP.md` §2, 5 December 2026):** `apply_gravity_loads`, `apply_roof_loads`,
   `apply_lateral_seismic`, and `apply_lateral_wind` check their target pattern IDs before any load is applied. Two
   targets with the same ID (case-insensitive) are refused, and so is an ID that names an existing pattern of another
@@ -21,6 +36,10 @@ All notable changes to `struct_load` are recorded in this file. The format follo
   `Wind_X` and `Wind_Y`. Without an ID the patterns are `Wind_X` and `Wind_Y` as before.
 
 ### Fixed
+- `examples/05_wind_mwfrs_procedure.py` called `calculate_wind_forces` without the required `base_elevation` (and
+  with plain elevations instead of `Story` objects) and applied wind to a model without supports;
+  `examples/07_end_to_end_building_loading.py` read `total_weight` from the per-direction result of
+  `apply_lateral_seismic(direction="both")`. Both run again.
 - `apply_roof_loads` typed the roof live pattern `live` (guessed from the ID `RoofLive`), so `generate_combinations`
   combined it as floor live load (1.6 in combination 2a, no 1.6Lr in 3a of ASCE 7-22 §2.3.1); the snow pattern had
   no type. The generators now pass the load type of every floor-load pattern (`live`, `partition`, `snow`,

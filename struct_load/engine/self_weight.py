@@ -285,6 +285,32 @@ def _new_shell_self_weight(case: LoadCase, sw_case: LoadCase) -> List[ShellLoad]
     return out
 
 
+def carries_self_weight(case: LoadCase) -> bool:
+    """Whether a load pattern carries member self-weight: the ``include_self_weight`` flag, or materialized
+    ``is_self_weight`` frame or shell loads."""
+    return (
+        bool(case.include_self_weight)
+        or any(dl.is_self_weight for dl in case.element_loads)
+        or any(sl.is_self_weight for sl in case.shell_loads)
+    )
+
+
+def check_self_weight_target(model: StructuralModel, target_case_id: str) -> None:
+    """Refuse self-weight on ``target_case_id`` when another pattern of the model already carries it.
+
+    Self-weight in two patterns is counted twice in every combination that factors both. IDs are matched
+    case-insensitively, as the gravity generator and ``apply_self_weight`` match their target.
+    """
+    target = str(target_case_id).lower()
+    others = [lc.id for lc in model.load_cases if str(lc.id).lower() != target and carries_self_weight(lc)]
+    if others:
+        raise ValueError(
+            f"Member self-weight for load pattern {target_case_id!r} is refused: load pattern(s) {others} already "
+            f"carry it, so it would be counted twice. Leave the self-weight in {others[0]!r} "
+            "(include_self_weight=False here), or remove it there first."
+        )
+
+
 def apply_self_weight(
     source: Union[StructuralModel, Project],
     target_case_id: Optional[str] = None,
@@ -437,6 +463,8 @@ def apply_self_weight(
 
     # Identify load cases requesting self-weight
     cases_with_sw = [lc for lc in model.load_cases if getattr(lc, "include_self_weight", False)]
+    for target in [lc.id for lc in cases_with_sw] or [target_case_id or "DEAD"]:
+        check_self_weight_target(model, target)
 
     if cases_with_sw:
         for lc in cases_with_sw:

@@ -23,6 +23,7 @@ from struct_core import (
     Node,
     RectangularSection,
     StructuralModel,
+    Support,
 )
 from struct_load.codes.asce7_wind import (
     WindParameters,
@@ -121,7 +122,8 @@ def demo_exposure_comparison():
     print("3. Sensitivity Comparison: Exposure B vs Exposure C vs Exposure D")
     print("=" * 70)
 
-    story_elevs = [3.5, 7.0, 10.5, 14.0, 17.5]
+    from struct_core import Story
+    stories = [Story(name=f"Story{i}", elevation=z) for i, z in enumerate([3.5, 7.0, 10.5, 14.0, 17.5], start=1)]
     story_heights = [3.5] * 5
     trib_widths = [12.0] * 5
     v_wind = 42.0  # m/s
@@ -130,19 +132,22 @@ def demo_exposure_comparison():
     print("-" * 60)
 
     res_b = calculate_wind_forces(
-        story_elevs, trib_widths, story_heights,
+        stories, trib_widths, story_heights,
         WindParameters(basic_wind_speed=v_wind, exposure_category="B"),
-        units="kN, m"
+        base_elevation=0.0,
+        units="kN, m",
     )
     res_c = calculate_wind_forces(
-        story_elevs, trib_widths, story_heights,
+        stories, trib_widths, story_heights,
         WindParameters(basic_wind_speed=v_wind, exposure_category="C"),
-        units="kN, m"
+        base_elevation=0.0,
+        units="kN, m",
     )
     res_d = calculate_wind_forces(
-        story_elevs, trib_widths, story_heights,
+        stories, trib_widths, story_heights,
         WindParameters(basic_wind_speed=v_wind, exposure_category="D"),
-        units="kN, m"
+        base_elevation=0.0,
+        units="kN, m",
     )
 
     base_b = res_b.total_base_shear
@@ -178,6 +183,7 @@ def demo_apply_wind_to_model():
         BeamElement(id=5, type="beam", start_node=4, end_node=6, section_id=sec.id),
         BeamElement(id=6, type="beam", start_node=5, end_node=6, section_id=sec.id),
     ])
+    model.supports.extend([Support.fixed_3d(node_id=1), Support.fixed_3d(node_id=2)])  # base at Z = 0
 
     generator = LoadGenerator(units="kN, m")
     wind_case, wind_res = generator.apply_lateral_wind(

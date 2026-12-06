@@ -229,3 +229,160 @@ def test_seismic_and_wind_targets_of_one_request_are_checked_together():
                                   include_accidental_torsion=True)
     gen.check_lateral_targets(project, direction="both", seismic_case_id=None, wind_case_id=None,
                               include_accidental_torsion=True)
+
+
+# ── Existing patterns: only a rerun of the same generator may replace them ─────
+
+def _manual_loads(case_id: str, load_type: str, direction=None) -> LoadCase:
+    """A pattern with loads the engineer assigned: one point load and one distributed load."""
+    from struct_core import DistributedLoad
+
+    return LoadCase(id=case_id, load_type=load_type, direction=direction,
+                    point_loads=[PointLoad(node_id=5, fx=1.0)], element_loads=[DistributedLoad(element_id="B1", wz=-1.0)])
+
+
+def _with_diaphragms(project: Project) -> Project:
+    from struct_core import Diaphragm
+
+    project.model.diaphragms = [
+        Diaphragm(id="D1", node_ids=[5, 6, 7, 8], axis="Z", rigidity="rigid"),
+        Diaphragm(id="D2", node_ids=[9, 10, 11, 12], axis="Z", rigidity="rigid"),
+    ]
+    return project
+
+
+def test_every_generated_load_is_marked_with_its_generator():
+    project = _with_diaphragms(_project_3d())
+    gen = LoadGenerator(units="kN, m")
+    gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+    gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x")
+    gen.apply_lateral_seismic(project, _params(), direction="both", include_accidental_torsion=True)
+    gen.apply_lateral_wind(project, basic_wind_speed=40.0, tributary_width=5.0, direction="both")
+    expected = {"Dead": "gravity", "Live": "gravity", "PartitionWeight": "gravity", "Snow": "roof",
+                "RoofLive": "roof", "EQ_X": "seismic", "EQ_Y": "seismic", "EQ_X_ECC_POSY": "seismic",
+                "EQ_X_ECC_NEGY": "seismic", "EQ_Y_ECC_POSX": "seismic", "EQ_Y_ECC_NEGX": "seismic",
+                "Wind_X": "wind", "Wind_Y": "wind"}
+    for lc in project.model.load_cases:
+        loads = lc.point_loads + lc.element_loads
+        assert loads, lc.id
+        assert {ld.generated_by for ld in loads} == {expected[lc.id]}, lc.id
+
+
+@pytest.mark.parametrize("generator", ["gravity", "roof", "seismic", "wind"])
+def test_a_pattern_with_manual_loads_is_refused_for_every_generator(generator):
+    project = _project_3d()
+    gen = LoadGenerator(units="kN, m")
+    target = {"gravity": ("Live", "live", None), "roof": ("RoofLive", "roof_live", None),
+              "seismic": ("EQ_X", "seismic", "X"), "wind": ("Wind_X", "wind", "X")}[generator]
+    project.model.load_cases.append(_manual_loads(*target))
+    before = project.model.model_copy(deep=True)
+    call = {
+        "gravity": lambda: gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0),
+        "roof": lambda: gen.apply_roof_loads(project, one_way_span="x"),
+        "seismic": lambda: gen.apply_lateral_seismic(project, _params(), direction="X"),
+        "wind": lambda: gen.apply_lateral_wind(project, basic_wind_speed=40.0, tributary_width=5.0, direction="X"),
+    }[generator]
+    with pytest.raises(ValueError) as err:
+        call()
+    message = str(err.value)
+    assert f"existing load pattern {target[0]!r}" in message
+    assert f"the {generator} generator did not create (1 point loads, 1 distributed loads)" in message
+    assert f"for example '{target[0]}_{generator}'" in message
+    assert project.model == before  # nothing applied
+
+
+@pytest.mark.parametrize("generator", ["gravity", "roof", "seismic", "wind"])
+def test_a_rerun_replaces_the_generators_own_patterns(generator):
+    project = _with_diaphragms(_project_3d())
+    gen = LoadGenerator(units="kN, m")
+    if generator != "gravity":
+        gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+    call = {
+        "gravity": lambda: gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0),
+        "roof": lambda: gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x"),
+        "seismic": lambda: gen.apply_lateral_seismic(project, _params(), direction="both",
+                                                     include_accidental_torsion=True),
+        "wind": lambda: gen.apply_lateral_wind(project, basic_wind_speed=40.0, tributary_width=5.0, direction="both"),
+    }[generator]
+    call()
+    first = project.model.model_copy(deep=True)
+    call()
+    assert project.model == first  # replaced with the same loads, not added to them
+
+
+def test_a_manual_load_added_to_a_generated_pattern_blocks_the_rerun():
+    project = _project_3d()
+    gen = LoadGenerator(units="kN, m")
+    gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+    live = next(lc for lc in project.model.load_cases if lc.id == "Live")
+    live.point_loads.append(PointLoad(node_id=9, fz=-5.0))
+    with pytest.raises(ValueError, match=r"'Live', which holds loads that the gravity generator did not create "
+                                         r"\(1 point loads\)"):
+        gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+
+
+def test_a_pattern_with_the_self_weight_flag_is_refused():
+    """An imported SAP2000 DEAD pattern (self-weight multiplier 1) is not the generator's to replace."""
+    project = _project_3d()
+    project.model.load_cases.append(LoadCase(id="DEAD", load_type="dead", include_self_weight=True))
+    gen = LoadGenerator(units="kN, m")
+    with pytest.raises(ValueError, match=r"'DEAD'.*self-weight flag \(include_self_weight\).*for example 'Dead_gravity'"):
+        gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+
+
+def test_an_empty_existing_pattern_is_filled():
+    project = _project_3d()
+    project.model.load_cases.append(LoadCase(id="Wind_X", load_type="wind", direction="X"))
+    gen = LoadGenerator(units="kN, m")
+    case, _ = gen.apply_lateral_wind(project, basic_wind_speed=40.0, tributary_width=5.0, direction="X")
+    assert case.point_loads and [lc.id for lc in project.model.load_cases] == ["Wind_X"]
+
+
+# ── Self-weight in one pattern only ────────────────────────────────────────────
+
+def test_gravity_self_weight_is_refused_when_another_pattern_carries_it():
+    from struct_load import apply_self_weight
+
+    project = _project_3d()
+    apply_self_weight(project, target_case_id="SW")
+    assert any(dl.is_self_weight for dl in project.model.load_cases[0].element_loads)
+    gen = LoadGenerator(units="kN, m")
+    with pytest.raises(ValueError, match=r"self-weight for load pattern 'Dead' is refused: load pattern\(s\) \['SW'\]"):
+        gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+    assert [lc.id for lc in project.model.load_cases] == ["SW"]
+    # Without self-weight the call is allowed: SW keeps it
+    dead, _ = gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0, include_self_weight=False)
+    assert not any(dl.is_self_weight for dl in dead.element_loads)
+
+
+def test_gravity_self_weight_is_refused_when_another_pattern_has_the_flag():
+    project = _project_3d()
+    project.model.load_cases.append(LoadCase(id="G", load_type="dead", include_self_weight=True))
+    gen = LoadGenerator(units="kN, m")
+    with pytest.raises(ValueError, match=r"load pattern\(s\) \['G'\] already carry it"):
+        gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+
+
+def test_apply_self_weight_is_refused_when_another_pattern_carries_it_and_allowed_otherwise():
+    from struct_load import apply_self_weight
+
+    project = _project_3d()
+    LoadGenerator(units="kN, m").apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
+    with pytest.raises(ValueError, match=r"self-weight for load pattern 'SW' is refused: load pattern\(s\) \['Dead'\]"):
+        apply_self_weight(project, target_case_id="SW")
+    assert "SW" not in _types(project)
+
+    fresh = _project_3d()
+    apply_self_weight(fresh, target_case_id="SW")
+    assert [lc.id for lc in fresh.model.load_cases] == ["SW"]
+
+
+def test_apply_self_weight_is_refused_for_two_flagged_patterns():
+    from struct_load import apply_self_weight
+
+    project = _project_3d()
+    project.model.load_cases += [LoadCase(id="D1", load_type="dead", include_self_weight=True),
+                                 LoadCase(id="D2", load_type="dead", include_self_weight=True)]
+    with pytest.raises(ValueError, match=r"'D1' is refused: load pattern\(s\) \['D2'\]"):
+        apply_self_weight(project)
+    assert all(not lc.element_loads for lc in project.model.load_cases)

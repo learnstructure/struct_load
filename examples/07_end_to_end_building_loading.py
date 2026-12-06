@@ -187,15 +187,18 @@ def run_pipeline():
     # Derives exact building seismic weight directly from member self-weights and dead load cases!
     print("\n4. Applying Lateral Seismic Loads (ASCE 7 Section 12.8 ELF):")
     params = SeismicParameters(sds=0.90, sd1=0.45, site_class="D", risk_category="II", r_factor=8.0)
-    seismic_cases, elf_res = generator.apply_lateral_seismic(
+    seismic_cases, elf_by_dir = generator.apply_lateral_seismic(
         model_or_project=project,
         params=params,
         direction="both",
     )
-    print(f"   - Effective Seismic Weight W:  {elf_res.total_weight:.2f} kN")
-    print(f"   - Approximate Period Ta:       {elf_res.ta:.3f} s")
-    print(f"   - Response Coefficient Cs:     {elf_res.cs:.4f}")
-    print(f"   - Total Base Shear V_seismic:  {elf_res.base_shear:.2f} kN")
+    # direction="both" in 3D gives one result per direction, each with its own weight W_X or W_Y (§12.7.2)
+    for axis, elf_res in elf_by_dir.items():
+        print(f"   - Direction {axis}:")
+        print(f"       Effective Seismic Weight W:  {elf_res.total_weight:.2f} kN")
+        print(f"       Approximate Period Ta:       {elf_res.ta:.3f} s")
+        print(f"       Response Coefficient Cs:     {elf_res.cs:.4f}")
+        print(f"       Total Base Shear V_seismic:  {elf_res.base_shear:.2f} kN")
     for sc in (seismic_cases if isinstance(seismic_cases, list) else [seismic_cases]):
         print(f"   - Seismic Case '{sc.id}': {len(sc.point_loads)} nodal lateral loads applied")
 

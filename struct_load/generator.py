@@ -24,7 +24,7 @@ from struct_core import (
 )
 
 from .codes.asce7_combinations import generate_asce7_combinations
-from .codes.asce7_torsion import _canonical_eccentric_id, build_eccentric_seismic_cases
+from .codes.asce7_torsion import build_eccentric_seismic_cases
 from .codes.asce7_seismic import (
     SeismicParameters,
     StoryForceResult,
@@ -61,102 +61,23 @@ from .engine.mass_source import (
 from .engine.self_weight import (
     calculate_section_area,
     calculate_self_weight,
+    check_self_weight_target,
     element_mass_per_length,
     shell_self_weights,
     shell_tributary,
+)
+from .engine.target_patterns import (
+    Target,
+    check_target_patterns,
+    directional_case_ids,
+    mark_generated,
+    seismic_targets,
+    wind_targets,
 )
 from .engine.tributary import (
     apply_floor_load_to_frame,
     distribute_area_loads_to_beams,
 )
-
-
-# Existing pattern types that accept a generator's loads: dead loads may go into a superimposed dead pattern
-_ACCEPTED_TYPES: Dict[str, Tuple[str, ...]] = {"dead": ("dead", "super_dead")}
-
-
-def _check_target_patterns(
-    model: StructuralModel,
-    targets: List[Tuple[str, str, str, Optional[str]]],
-    *,
-    ignore_case: bool,
-) -> Dict[str, str]:
-    """Check the target pattern IDs of one generator call before any load is applied.
-
-    ``targets`` holds ``(argument name, pattern ID, load type, lateral direction or None)``. Refused:
-    two targets with the same ID (case-insensitive), an ID that names an existing pattern of another
-    load type, and a lateral target that names an existing pattern of the other direction (it would
-    replace those loads). ``ignore_case`` matches existing patterns as the caller replaces them.
-    Returns the load type of each target pattern: the generator's type for a new pattern, the
-    existing type otherwise.
-    """
-    from struct_core import classify_load_case
-
-    seen: Dict[str, Tuple[str, str]] = {}
-    for arg, cid, _, _ in targets:
-        key = str(cid).lower()
-        if key in seen:
-            raise ValueError(
-                f"{seen[key][0]}={seen[key][1]!r} and {arg}={cid!r} name the same load pattern; "
-                "each generated load needs its own pattern."
-            )
-        seen[key] = (arg, cid)
-
-    def match(lc_id: Any) -> str:
-        return str(lc_id).lower() if ignore_case else str(lc_id)
-
-    existing = {match(lc.id): lc for lc in model.load_cases}
-    types: Dict[str, str] = {}
-    for arg, cid, load_type, direction in targets:
-        lc = existing.get(match(cid))
-        if lc is None:
-            types[cid] = load_type
-            continue
-        found = classify_load_case(lc, allow_unknown=True)
-        accepted = _ACCEPTED_TYPES.get(load_type, (load_type,))
-        if found not in accepted:
-            shown = "no load type" if found == "unknown" else f"load type {found!r}"
-            raise ValueError(
-                f"{arg}={cid!r} names the existing load pattern {lc.id!r} with {shown}; it takes only "
-                f"{' or '.join(repr(t) for t in accepted)} loads. Give a pattern of that type or a new ID."
-            )
-        held = str(lc.direction or "").strip().lstrip("+-").upper()
-        if direction is not None and held in ("X", "Y") and held != direction:
-            raise ValueError(
-                f"{arg}={cid!r} names the existing load pattern {lc.id!r}, which holds the {held}-direction "
-                f"{found} loads; give the {direction}-direction loads another ID."
-            )
-        types[cid] = found
-    return types
-
-
-def _directional_case_ids(case_id: Optional[str], default_base: str, directions: List[str]) -> Dict[str, str]:
-    """Pattern ID per lateral direction. One direction: ``case_id``, else ``<default_base>_<dir>``.
-    Two directions: ``case_id`` (without a trailing ``_X`` or ``_Y``) or ``default_base``, suffixed
-    with ``_X`` and ``_Y``."""
-    if len(directions) == 1:
-        return {directions[0]: case_id or f"{default_base}_{directions[0]}"}
-    base = case_id or default_base
-    if base[-2:].upper() in ("_X", "_Y"):
-        base = base[:-2]
-    return {d: f"{base}_{d}" for d in directions}
-
-
-def _seismic_targets(
-    case_ids: Dict[str, str], include_accidental_torsion: bool
-) -> List[Tuple[str, str, str, Optional[str]]]:
-    """Target patterns of an ELF call: the centered cases and, with torsion, their eccentric cases."""
-    targets: List[Tuple[str, str, str, Optional[str]]] = [
-        ("seismic_case_id", cid, "seismic", d) for d, cid in case_ids.items()
-    ]
-    if include_accidental_torsion:
-        for d, cid in case_ids.items():
-            shift_axis = "y" if d == "X" else "x"
-            targets += [
-                ("seismic_case_id", _canonical_eccentric_id(cid, shift_axis, sign), "seismic", d)  # type: ignore[arg-type]
-                for sign in (1, -1)
-            ]
-    return targets
 
 
 class LoadGenerator:
@@ -246,18 +167,22 @@ class LoadGenerator:
         ``custom_live_load`` the partition weight must be given explicitly to be included.
 
         ``dead_case_id``, ``live_case_id``, and ``partition_case_id`` name the target patterns. A new ID
-        creates a pattern of the right load type; an existing pattern (matched case-insensitively) is
-        replaced as a whole and must have that type (dead loads may also go into a 'super_dead'
-        pattern, which keeps its type). Two targets with the same ID are refused. The partition case
-        created, if any, is ``self.partition_case``.
+        creates a pattern of the right load type. An existing pattern (matched case-insensitively) must
+        have that type (dead loads may also go into a 'super_dead' pattern, which keeps its type), and it
+        is replaced only when it holds no loads or only loads of an earlier gravity run. Two targets with
+        the same ID are refused, and so is self-weight when another pattern already carries it. The
+        partition case created, if any, is ``self.partition_case``.
         """
         model = self._unwrap_model(model_or_project)
-        target_types = _check_target_patterns(
+        target_types = check_target_patterns(
             model,
-            [("dead_case_id", dead_case_id, "dead", None), ("live_case_id", live_case_id, "live", None),
-             ("partition_case_id", partition_case_id, "partition", None)],
+            [Target("dead_case_id", dead_case_id, "dead", None, "gravity"),
+             Target("live_case_id", live_case_id, "live", None, "gravity"),
+             Target("partition_case_id", partition_case_id, "partition", None, "gravity")],
             ignore_case=True,
         )
+        if include_self_weight:
+            check_self_weight_target(model, dead_case_id)
         active_units = self.get_units(model_or_project)
         from struct_core import vertical_axis as get_vertical_axis
         v_axis = get_vertical_axis(model)
@@ -358,7 +283,8 @@ class LoadGenerator:
         model.load_cases = [
             lc for lc in model.load_cases if str(lc.id).lower() not in target_ids
         ]
-        model.load_cases.extend([final_dead_case, live_case] + ([partition_case] if partition_case else []))
+        generated = [final_dead_case, live_case] + ([partition_case] if partition_case else [])
+        model.load_cases.extend(mark_generated(case, "gravity") for case in generated)
 
         self.partition_case = partition_case
         self.loaded_floor_area = getattr(live_case, "loaded_floor_area", {})
@@ -394,14 +320,15 @@ class LoadGenerator:
         else unreduced (R1 = 1).
 
         ``snow_case_id`` and ``roof_live_case_id`` name the target patterns: a new ID creates a 'snow' or
-        'roof_live' pattern; an existing pattern with the same ID is replaced and must have that type.
+        'roof_live' pattern; an existing pattern with the same ID must have that type and is replaced only
+        when it holds no loads or only loads of an earlier roof run.
         """
         model = self._unwrap_model(model_or_project)
         has_snow = ground_snow_load is not None and ground_snow_load > 0.0
-        _check_target_patterns(
+        check_target_patterns(
             model,
-            ([("snow_case_id", snow_case_id, "snow", None)] if has_snow else [])
-            + [("roof_live_case_id", roof_live_case_id, "roof_live", None)],
+            ([Target("snow_case_id", snow_case_id, "snow", None, "roof")] if has_snow else [])
+            + [Target("roof_live_case_id", roof_live_case_id, "roof_live", None, "roof")],
             ignore_case=False,
         )
         active_units = self.get_units(model_or_project)
@@ -455,7 +382,7 @@ class LoadGenerator:
                 load_type="snow",
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != snow_case_id]
-            model.load_cases.append(snow_case)
+            model.load_cases.append(mark_generated(snow_case, "roof"))
             created_cases["snow"] = snow_case
 
         # 2. Roof Live Load
@@ -482,7 +409,7 @@ class LoadGenerator:
             load_type="roof_live",
         )
         model.load_cases = [lc for lc in model.load_cases if lc.id != roof_live_case_id]
-        model.load_cases.append(roof_live_case)
+        model.load_cases.append(mark_generated(roof_live_case, "roof"))
         created_cases["roof_live"] = roof_live_case
 
         return created_cases
@@ -634,7 +561,8 @@ class LoadGenerator:
             Target pattern ID. If ``direction='both'``, suffixes ``'_X'`` and ``'_Y'`` are appended
             (e.g. ``'EQ'`` -> ``'EQ_X'``, ``'EQ_Y'``; a trailing ``'_X'`` or ``'_Y'`` is dropped first).
             Defaults to ``'EQ_X'`` and ``'EQ_Y'``. Eccentric cases add ``'_ECC_POSY'`` and so on. An
-            existing pattern with a target ID is replaced and must have load type 'seismic'.
+            existing pattern with a target ID must be a seismic pattern of the same direction, and it is
+            replaced only when it holds no loads or only loads of an earlier ELF run.
         stories : List[Story], optional
             Named stories above base. Inferred automatically from geometry if None.
         base_elevation : float, optional
@@ -927,10 +855,8 @@ class LoadGenerator:
                 f"to nodal seismic mass so the resultant acts at the center of mass (ASCE 7-22 §12.8.4.1)."
             )
 
-        case_id_by_dir = _directional_case_ids(seismic_case_id, "EQ", active_dirs)
-        _check_target_patterns(
-            model, _seismic_targets(case_id_by_dir, include_accidental_torsion), ignore_case=False
-        )
+        case_id_by_dir = directional_case_ids(seismic_case_id, "EQ", active_dirs)
+        check_target_patterns(model, seismic_targets(case_id_by_dir, include_accidental_torsion), ignore_case=False)
 
         cases_created: List[LoadCase] = []
         for axis_dir in active_dirs:
@@ -964,7 +890,7 @@ class LoadGenerator:
                 },
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != cid]
-            model.load_cases.append(case_obj)
+            model.load_cases.append(mark_generated(case_obj, "seismic"))
             cases_created.append(case_obj)
 
         if ax_by_shift is not None and not include_accidental_torsion:
@@ -983,6 +909,7 @@ class LoadGenerator:
                 eccentricity_ratio=eccentricity_ratio,
                 ax_by_case_and_diaphragm=norm_ax_by_shift,  # type: ignore[arg-type]
             )
+            ecc_cases = [mark_generated(ec, "seismic") for ec in ecc_cases]
             ecc_ids = {ec.id for ec in ecc_cases}
             model.load_cases = [lc for lc in model.load_cases if lc.id not in ecc_ids]
             model.load_cases.extend(ecc_cases)
@@ -1011,8 +938,8 @@ class LoadGenerator:
         ``tributary_width`` (the loaded width of the frame, model length unit) are required.
         ``wind_case_id`` names the target pattern (default ``'Wind_X'`` or ``'Wind_Y'``); with
         ``direction='both'`` it gets the suffixes ``'_X'`` and ``'_Y'``, as ``seismic_case_id`` does in
-        ``apply_lateral_seismic``. An existing pattern with a target ID is replaced and must have load
-        type 'wind'.
+        ``apply_lateral_seismic``. An existing pattern with a target ID must be a wind pattern of the same
+        direction, and it is replaced only when it holds no loads or only loads of an earlier wind run.
         """
         model = self._unwrap_model(model_or_project)
         active_units = self.get_units(model_or_project)
@@ -1055,12 +982,10 @@ class LoadGenerator:
         dir_choice = direction.upper().strip()
         do_x = dir_choice in ("X", "BOTH")
         do_y = dir_choice in ("Y", "BOTH") and is_3d
-        case_id_by_dir = _directional_case_ids(
+        case_id_by_dir = directional_case_ids(
             wind_case_id, "Wind", (["X"] if do_x else []) + (["Y"] if do_y else [])
         )
-        _check_target_patterns(
-            model, [("wind_case_id", cid, "wind", d) for d, cid in case_id_by_dir.items()], ignore_case=False
-        )
+        check_target_patterns(model, wind_targets(case_id_by_dir), ignore_case=False)
 
         cases_created: List[LoadCase] = []
 
@@ -1086,7 +1011,7 @@ class LoadGenerator:
                 point_loads=point_loads_x,
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != case_id]
-            model.load_cases.append(case_x)
+            model.load_cases.append(mark_generated(case_x, "wind"))
             cases_created.append(case_x)
 
         if do_y:
@@ -1111,7 +1036,7 @@ class LoadGenerator:
                 point_loads=point_loads_y,
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != case_id]
-            model.load_cases.append(case_y)
+            model.load_cases.append(mark_generated(case_y, "wind"))
             cases_created.append(case_y)
 
         ret_case = cases_created[0] if len(cases_created) == 1 else cases_created
@@ -1140,13 +1065,10 @@ class LoadGenerator:
         )
         if not dirs:
             return
-        seismic_ids = _directional_case_ids(seismic_case_id, "EQ", dirs)
-        wind_ids = _directional_case_ids(wind_case_id, "Wind", dirs)
-        _check_target_patterns(
-            model,
-            _seismic_targets(seismic_ids, include_accidental_torsion)
-            + [("wind_case_id", cid, "wind", d) for d, cid in wind_ids.items()],
-            ignore_case=False,
+        seismic_ids = directional_case_ids(seismic_case_id, "EQ", dirs)
+        wind_ids = directional_case_ids(wind_case_id, "Wind", dirs)
+        check_target_patterns(
+            model, seismic_targets(seismic_ids, include_accidental_torsion) + wind_targets(wind_ids), ignore_case=False
         )
 
     def generate_combinations(
