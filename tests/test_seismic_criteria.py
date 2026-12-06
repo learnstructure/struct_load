@@ -9,7 +9,6 @@ from struct_load import (
     SEISMIC_SYSTEM_COEFFICIENTS,
     SYSTEM_HEIGHT_LIMITS,
     check_sds_cap_eligibility,
-    determine_seismic_design_category,
     seismic_design_category,
     seismic_importance_factor,
     seismic_parameters,
@@ -61,11 +60,26 @@ def test_sdc_needs_s1():
         seismic_design_category(_criteria(s1=None))
 
 
-def test_determine_sdc_needs_a_known_risk_category():
-    with pytest.raises(ValueError, match="Unknown Risk Category"):
-        determine_seismic_design_category(0.5, 0.2, risk_category="V")
-    with pytest.raises(TypeError):
-        determine_seismic_design_category(0.5, 0.2)  # no default Risk Category
+def test_determine_sdc_was_removed_and_site_none_refused():
+    import struct_load
+
+    assert not hasattr(struct_load, "determine_seismic_design_category")
+    no_site = SeismicCriteria(
+        site=None,
+        risk_category="II",
+        importance_factor=1.0,
+        systems={"x": SMF},
+        sources={
+            "site": {"kind": "user", "reference": "site values not given"},
+            "risk_category": {"kind": "user", "reference": "user"},
+            "importance_factor": {"kind": "user", "reference": "user"},
+            **{f"systems.x.{k}": {"kind": "user", "reference": "user"} for k in SMF},
+        },
+    )
+    with pytest.raises(ValueError, match="criteria.site"):
+        seismic_design_category(no_site)
+    with pytest.raises(ValueError, match="criteria.site"):
+        seismic_parameters(no_site, "x")
 
 
 # --- Table 1.5-2 (p. 5) and Table 12.2-1 (pp. 112-113) ---
@@ -168,3 +182,54 @@ def test_site_class_is_needed_only_by_the_sds_cap():
     capped = seismic_parameters(_criteria(site_class="d"), "y", num_stories=3)
     assert capped.site_class == "D"
     assert check_sds_cap_eligibility(capped, period=0.4)[0] is True  # rho = 1.0, R = 5, Risk Category II
+
+
+def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missing_criteria():
+    """Hand calculation (ASCE 7-22 §12.8.1.1, p. 124; Table 12.2-1, p. 113):
+    3D frame, W = 1000 kip each direction, S_DS = 1.0, S_D1 = 0.6, S_1 = 0.5, I_e = 1.0, T_a = 0.5 s:
+      - X (rc_smf, R=8, C_d=5.5): C_s = 1.0/8 = 0.125 <= 0.6/(0.5*8) = 0.15 -> V_x = 125 kip
+      - Y (rc_imf, R=5, C_d=4.5): C_s = 1.0/5 = 0.20  <= 0.6/(0.5*5) = 0.24 -> V_y = 200 kip
+    """
+    from struct_core import BeamElement, ElasticMaterial, NodalMass, Node, Project, RectangularSection, Story, StructuralModel, Support, parse_units
+    from struct_load import LoadGenerator
+
+    hn_ft = (0.5 / 0.016) ** (1.0 / 0.9)  # Ta = 0.016 * hn^0.9 = 0.5 s
+    u = parse_units("kip, ft")
+    m_node = (1000.0 / 4.0) / (u.consistent_mass_factor * u.gravity_acceleration)
+    nodes = [
+        Node(id=1, x=0.0, y=0.0, z=0.0), Node(id=2, x=20.0, y=0.0, z=0.0),
+        Node(id=3, x=20.0, y=20.0, z=0.0), Node(id=4, x=0.0, y=20.0, z=0.0),
+        Node(id=5, x=0.0, y=0.0, z=hn_ft, added_mass=NodalMass(ux=m_node, uy=m_node)),
+        Node(id=6, x=20.0, y=0.0, z=hn_ft, added_mass=NodalMass(ux=m_node, uy=m_node)),
+        Node(id=7, x=20.0, y=20.0, z=hn_ft, added_mass=NodalMass(ux=m_node, uy=m_node)),
+        Node(id=8, x=0.0, y=20.0, z=hn_ft, added_mass=NodalMass(ux=m_node, uy=m_node)),
+    ]
+    mat = ElasticMaterial(id="M", E=500000.0, nu=0.2, unit_weight=0.0, rho=0.0)
+    sec = RectangularSection(id="S", material_id="M", b=1.0, h=1.0)
+    elems = [BeamElement(id=f"C{i}", start_node=i, end_node=i + 4, section_id="S") for i in (1, 2, 3, 4)]
+    model = StructuralModel(
+        dimension="3D", vertical_axis="Z", units="kip, ft",
+        nodes=nodes, elements=elems, materials=[mat], sections=[sec],
+        supports=[Support.fixed_3d(i) for i in (1, 2, 3, 4)],
+        base_elevation=0.0, stories=[Story(name="Roof", elevation=hn_ft)],
+    )
+    gen = LoadGenerator(units="kip, ft")
+    with pytest.raises(ValueError, match="set_seismic_criteria"):
+        gen.apply_lateral_seismic(model, direction="both")
+    proj = Project(model=model, units="kip, ft")
+    with pytest.raises(ValueError, match="set_seismic_criteria"):
+        gen.apply_lateral_seismic(proj, direction="both")
+
+    proj.seismic_criteria = _criteria(sds=1.0, sd1=0.6, s1=0.5, risk_category="II", importance_factor=1.0)
+    cases, elf_by_dir = gen.apply_lateral_seismic(proj, direction="both", distribution="uniform")
+    assert elf_by_dir["X"].cs == pytest.approx(0.125, rel=1e-6)
+    assert elf_by_dir["X"].base_shear == pytest.approx(125.0, rel=1e-4)
+    assert elf_by_dir["Y"].cs == pytest.approx(0.20, rel=1e-6)
+    assert elf_by_dir["Y"].base_shear == pytest.approx(200.0, rel=1e-4)
+
+    cx, cy = cases
+    assert cx.elf_record.direction == "x" and cx.elf_record.r_factor == 8.0 and cx.elf_record.cd == 5.5
+    assert cy.elf_record.direction == "y" and cy.elf_record.r_factor == 5.0 and cy.elf_record.cd == 4.5
+    assert cx.elf_record.base_shear == pytest.approx(125.0, rel=1e-4)
+    assert cy.elf_record.base_shear == pytest.approx(200.0, rel=1e-4)
+    assert cx.elf_record.source == "struct_load" and cy.elf_record.criteria_hash is not None

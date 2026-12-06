@@ -238,9 +238,10 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
     if explicit_ms:
         proj.model.mass_source = ms
 
+    from helpers import make_seismic_criteria
     gen = LoadGenerator(units="kN, m")
-    params = SeismicParameters(sds=0.80, sd1=0.45, site_class="D", risk_category="II", system_type="rc_smf")
-    eq_cases, elf_res = gen.apply_lateral_seismic(proj, params=params, direction="both")
+    proj.seismic_criteria = make_seismic_criteria(sds=0.80, sd1=0.45, s1=0.35, system_type="rc_smf")
+    eq_cases, elf_res = gen.apply_lateral_seismic(proj, direction="both")
     case_x, case_y = eq_cases
     assert any("12.8.4.1" in msg for msg in gen.messages)
 
@@ -337,13 +338,15 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
 
 @pytest.mark.parametrize("dist", ["face", "uniform"])
 def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
+    from helpers import make_seismic_criteria
     # Pure no-diaphragm model retains exact legacy behavior
     proj_a = _asymmetric_2story_project(with_diaphragms=False)
     proj_b = _asymmetric_2story_project(with_diaphragms=False)
-    params = SeismicParameters(sds=0.80, sd1=0.45, site_class="D", risk_category="II", system_type="rc_smf")
+    criteria = make_seismic_criteria(sds=0.80, sd1=0.45, s1=0.35, system_type="rc_smf")
+    proj_a.seismic_criteria = criteria
 
     gen_a = LoadGenerator(units="kN, m")
-    cases_a, elf_a = gen_a.apply_lateral_seismic(proj_a, params=params, direction="both", distribution=dist)
+    cases_a, elf_a = gen_a.apply_lateral_seismic(proj_a, direction="both", distribution=dist)
     assert not any("12.8.4.1" in m for m in gen_a.messages)
 
     # Check face/uniform equal-share rounded values on Roof (elevation 7.0)
@@ -354,9 +357,10 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
 
     # Mixed-floor model: diaphragm on Floor_1 only, NO diaphragm on Roof
     proj_mixed = _asymmetric_2story_project(with_diaphragms=True)
+    proj_mixed.seismic_criteria = criteria
     proj_mixed.model.diaphragms = [proj_mixed.model.diaphragms[0]]  # keep D1 only
     gen_m = LoadGenerator(units="kN, m")
-    cases_m, elf_m = gen_m.apply_lateral_seismic(proj_mixed, params=params, direction="both", distribution=dist)
+    cases_m, elf_m = gen_m.apply_lateral_seismic(proj_mixed, direction="both", distribution=dist)
     assert elf_m["X"].story_forces == elf_a["X"].story_forces
     assert elf_m["Y"].story_forces == elf_a["Y"].story_forces
 
@@ -401,8 +405,10 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         assert w_elf["X"][k] == pytest.approx(round(ms_res.story_weights["X"][elev], 2), abs=1e-9)
         assert w_elf["Y"][k] == pytest.approx(round(ms_res.story_weights["Y"][elev], 2), abs=1e-9)
 
-    params = SeismicParameters(sds=0.80, sd1=0.45, site_class="D", risk_category="II", system_type="rc_smf")
-    (case_x, case_y), elf_res = gen.apply_lateral_seismic(proj, params=params, direction="both")
+    from helpers import make_seismic_criteria
+    criteria = make_seismic_criteria(sds=0.80, sd1=0.45, s1=0.35, system_type="rc_smf")
+    proj.seismic_criteria = criteria
+    (case_x, case_y), elf_res = gen.apply_lateral_seismic(proj, direction="both")
     assert elf_res["X"].total_weight == pytest.approx(sum(round(ms_res.story_weights["X"][e], 2) for e in elevations), abs=1e-9)
     assert elf_res["Y"].total_weight == pytest.approx(sum(round(ms_res.story_weights["Y"][e], 2) for e in elevations), abs=1e-9)
 
@@ -425,8 +431,9 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     for mat in proj_added_only.model.materials:
         mat.unit_weight = 0.0
     proj_added_only.model.load_cases = []
+    proj_added_only.seismic_criteria = criteria
     (cx_only, _), elf_only = LoadGenerator(units="kN, m").apply_lateral_seismic(
-        proj_added_only, params=params, direction="both"
+        proj_added_only, direction="both"
     )
     ms_only = calculate_mass_source(
         proj_added_only, mass_source=create_asce7_mass_source(proj_added_only.model, units="kN, m"),

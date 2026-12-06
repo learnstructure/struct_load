@@ -133,6 +133,11 @@ def seismic_design_category(criteria: SeismicCriteria) -> str:
     required (``ValueError`` otherwise).
     """
     site = criteria.site
+    if site is None:
+        raise ValueError(
+            "The Seismic Design Category (ASCE 7-22 §11.6, p. 108) needs site accelerations (S_DS, S_D1, S_1); "
+            "criteria.site is not set."
+        )
     if site.s1 is None:
         raise ValueError(
             "The Seismic Design Category (ASCE 7-22 §11.6, p. 108) needs S_1: where S_1 >= 0.75 it is E (Risk "
@@ -175,6 +180,10 @@ def seismic_parameters(criteria: SeismicCriteria, direction: str, **run_options:
         )
     system = criteria_system(criteria, direction)
     site = criteria.site
+    if site is None:
+        raise ValueError(
+            "Site accelerations (S_DS, S_D1, ASCE 7-22 §11.4.4) are required; criteria.site is not set."
+        )
     return SeismicParameters(
         sds=site.sds,
         sd1=site.sd1,

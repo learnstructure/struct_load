@@ -7,9 +7,53 @@ from struct_core import (
     ElasticMaterial,
     Node,
     RectangularSection,
+    SeismicCriteria,
+    SeismicSite,
+    SeismicSystem,
+    SeismicValueSource,
     StructuralModel,
     Support,
 )
+
+
+def make_seismic_criteria(
+    *,
+    sds: float = 1.0,
+    sd1: float = 0.6,
+    s1: float | None = 0.5,
+    tl: float | None = None,
+    site_class: str | None = "D",
+    risk_category: str = "II",
+    importance_factor: float = 1.0,
+    system_type: str = "rc_smf",
+    r_factor: float = 8.0,
+    omega_0: float = 3.0,
+    cd: float = 5.5,
+    redundancy_factor: float = 1.0,
+    directions: tuple[str, ...] = ("x", "y"),
+    systems: dict[str, SeismicSystem] | None = None,
+) -> SeismicCriteria:
+    """Build a valid SeismicCriteria for tests."""
+    site = SeismicSite(sds=sds, sd1=sd1, s1=s1, tl=tl, site_class=site_class)
+    if systems is None:
+        sys_obj = SeismicSystem(
+            system_type=system_type,
+            r_factor=r_factor,
+            omega_0=omega_0,
+            cd=cd,
+            redundancy_factor=redundancy_factor,
+        )
+        systems = {d: sys_obj.model_copy(deep=True) for d in directions}
+    tmp = SeismicCriteria.model_construct(
+        site=site, risk_category=risk_category, importance_factor=importance_factor, systems=systems, sources={}
+    )
+    return SeismicCriteria(
+        site=site,
+        risk_category=risk_category,
+        importance_factor=importance_factor,
+        systems=systems,
+        sources={p: SeismicValueSource(kind="user", reference="user") for p in tmp.value_paths()},
+    )
 
 
 def build_3d_frame_model() -> StructuralModel:

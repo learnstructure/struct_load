@@ -523,15 +523,18 @@ def test_base_mass_excluded_consistently_with_or_without_explicit_base_elevation
     assert res_inf.story_weights["X"][0.0] == pytest.approx(15.36, rel=1e-6)
     assert any("lowest support" in msg for msg in res_inf.messages)
 
-    params = SeismicParameters(sds=1.0, sd1=0.4, site_class="D", risk_category="II", r_factor=8.0)
+    from struct_core import Project
+    from helpers import make_seismic_criteria
+
+    criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=0.3, system_type=None, r_factor=8.0, directions=("x",))
     gen_exp_ms = LoadGenerator(units="kN, m")
-    _, elf_exp_ms = gen_exp_ms.apply_lateral_seismic(m_explicit, params=params, mass_source=ms)
+    _, elf_exp_ms = gen_exp_ms.apply_lateral_seismic(Project(model=m_explicit, units="kN, m", seismic_criteria=criteria), mass_source=ms)
     gen_inf_ms = LoadGenerator(units="kN, m")
-    _, elf_inf_ms = gen_inf_ms.apply_lateral_seismic(m_inferred, params=params, mass_source=ms)
+    _, elf_inf_ms = gen_inf_ms.apply_lateral_seismic(Project(model=m_inferred, units="kN, m", seismic_criteria=criteria), mass_source=ms)
     gen_exp_w = LoadGenerator(units="kN, m")
-    _, elf_exp_w = gen_exp_w.apply_lateral_seismic(_make_portal(0.0), params=params)
+    _, elf_exp_w = gen_exp_w.apply_lateral_seismic(Project(model=_make_portal(0.0), units="kN, m", seismic_criteria=criteria))
     gen_inf_w = LoadGenerator(units="kN, m")
-    _, elf_inf_w = gen_inf_w.apply_lateral_seismic(_make_portal(None), params=params)
+    _, elf_inf_w = gen_inf_w.apply_lateral_seismic(Project(model=_make_portal(None), units="kN, m", seismic_criteria=criteria))
 
     for elf in (elf_exp_ms, elf_inf_ms, elf_exp_w, elf_inf_w):
         assert elf.base_shear == pytest.approx(0.125 * expected_story1_w, rel=1e-4)

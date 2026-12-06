@@ -78,10 +78,11 @@ def load_results(p: Project) -> dict:
     gen = LoadGenerator()
     elevs = [float(s.elevation) for s in p.model.stories]
     out["calculate_model_seismic_weight"] = gen.calculate_model_seismic_weight(copy.deepcopy(p.model), elevs)
+    from helpers import make_seismic_criteria
     q = copy.deepcopy(p)
-    params = SeismicParameters(sds=1.0, sd1=0.4, site_class="D", risk_category="II", r_factor=8.0, tl=8.0,
-                               system_type=None)
-    cases, sres = gen.apply_lateral_seismic(q, params=params, direction="both" if p.model.dimension == "3D" else "X")
+    dirs = ("x", "y") if p.model.dimension == "3D" else ("x",)
+    q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
+    cases, sres = gen.apply_lateral_seismic(q, direction="both" if p.model.dimension == "3D" else "X")
     cases = cases if isinstance(cases, list) else [cases]
     if isinstance(sres, dict):
         res_payload = {
@@ -191,13 +192,14 @@ def test_total_seismic_weight_equals_sum_of_elf_story_weights(name):
     exp_dims = ("X",) if is_2d else ("X", "Y")
     n_terms = len(model_dict["nodes"]) + len(model_dict.get("elements", []))
 
+    from helpers import make_seismic_criteria
     p = rebuild(BASELINE["projects"][name], new_schema_rules=True)
     r = calculate_mass_source(p, mass_source=p.model.mass_source)
     gen = LoadGenerator()
-    params = SeismicParameters(
-        sds=1.0, sd1=0.4, site_class="D", risk_category="II", r_factor=8.0, tl=8.0, system_type=None
-    )
-    _, sres = gen.apply_lateral_seismic(copy.deepcopy(p), params=params, direction="both" if not is_2d else "X")
+    q = copy.deepcopy(p)
+    dirs = ("x", "y") if not is_2d else ("x",)
+    q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
+    _, sres = gen.apply_lateral_seismic(q, direction="both" if not is_2d else "X")
     n_stories = len(p.model.stories)
 
     for d in exp_dims:

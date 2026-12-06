@@ -13,6 +13,7 @@ from typing import AbstractSet, Dict, List, Literal, Mapping, Optional, Sequence
 from struct_core import (
     AnalysisResult,
     Diaphragm,
+    ElfRecord,
     LoadCase,
     Node,
     PointLoad,
@@ -33,6 +34,7 @@ from .asce7_seismic import (
     evaluate_tir_from_edges,
     evaluate_torsional_amplification_from_edges,
 )
+from .asce7_seismic_criteria import seismic_design_category as criteria_seismic_design_category
 from ..engine.geometry import (
     detect_model_dimensionality,
     get_beam_elevation,
@@ -240,17 +242,17 @@ def build_eccentric_seismic_case(
         f"Seismic Load (ASCE 7 ELF - {force_axis.upper()}, COM shift {sign_txt} {eccentricity_ratio * 100.0:.2g}%)"
     )
 
-    params = dict(base_case.seismic_params) if base_case.seismic_params else {}
-    params.update(
-        {
-            "eccentricity_axis": shift_axis,
-            "eccentricity_sign": int(shift_sign),
-            "eccentricity_ratio": float(eccentricity_ratio),
-            "ax_by_diaphragm": applied_ax,
-            "ax_amplified": any(abs(v - 1.0) > 1e-9 for v in applied_ax.values()),
-            "base_case_id": base_case.id,
-        }
-    )
+    if base_case.elf_record is not None:
+        elf_rec: Optional[ElfRecord] = base_case.elf_record.model_copy(
+            update={"base_case_id": str(base_case.id), "ax_by_diaphragm": dict(applied_ax)}
+        )
+    else:
+        elf_rec = ElfRecord(
+            direction=force_axis,
+            source="struct_load",
+            base_case_id=str(base_case.id),
+            ax_by_diaphragm=dict(applied_ax),
+        )
 
     return LoadCase(
         id=target_id,
@@ -265,7 +267,7 @@ def build_eccentric_seismic_case(
         element_point_loads=[epl.model_copy(deep=True) for epl in (base_case.element_point_loads or [])],
         include_self_weight=base_case.include_self_weight,
         auto_load=base_case.auto_load or "ASCE 7-22",
-        seismic_params=params,
+        elf_record=elf_rec,
     )
 
 
@@ -771,9 +773,10 @@ def evaluate_torsional_irregularity(
             f"Invalid one_sided_strength_criterion {one_sided_strength_criterion!r}."
         )
 
+    sc = project.seismic_criteria if project is not None else None
     sdc_raw = seismic_design_category
-    if sdc_raw is None and project is not None and project.seismic_basis is not None:
-        sdc_raw = project.seismic_basis.seismic_design_category
+    if sdc_raw is None and sc is not None and sc.site is not None and sc.site.s1 is not None:
+        sdc_raw = criteria_seismic_design_category(sc)
     sdc: Optional[str] = None
     if sdc_raw is not None:
         sdc = str(sdc_raw).strip().upper()
@@ -781,8 +784,9 @@ def evaluate_torsional_irregularity(
             raise ValueError(f"Invalid seismic_design_category {sdc_raw!r}; expected 'A'..'F'.")
 
     rho = redundancy_factor
-    if rho is None and project is not None and project.seismic_basis is not None:
-        rho = project.seismic_basis.redundancy_factor
+    if rho is None and sc is not None:
+        first_sys = sc.systems["x"] if "x" in sc.systems else next(iter(sc.systems.values()))
+        rho = first_sys.redundancy_factor
 
     # D8: Explicit user statement of ASCE 7-22 §12.3.1.1 flexible diaphragm condition -> not_applicable
     if flexible_diaphragm_condition is not None:
@@ -837,7 +841,7 @@ def evaluate_torsional_irregularity(
     if torsion_mode == "auto" and sdc is None:
         raise ValueError(
             "seismic_design_category is required when torsion_mode='auto' "
-            "(ASCE 7-22 §12.8.4.2.1 screening depends on SDC; pass sdc or set project.seismic_basis.seismic_design_category)."
+            "(ASCE 7-22 §12.8.4.2.1 screening depends on SDC; pass sdc or set project.seismic_criteria with S_1)."
         )
 
     # SDC A (unless overridden by torsion_mode='always'): ASCE 7-22 Chapter 12 does not apply (§11.7)
@@ -872,7 +876,7 @@ def evaluate_torsional_irregularity(
     for lc in ecc_cases:
         f_axis, _ = _parse_horizontal_direction(lc.direction)
         key = (f_axis, lc.eccentricity_sign)
-        is_amplified = bool((lc.seismic_params or {}).get("ax_amplified", False))
+        is_amplified = bool(lc.elf_record is not None and lc.elf_record.ax_amplified)
         if key not in screen_cases or not is_amplified:
             screen_cases[key] = lc
 
@@ -935,7 +939,7 @@ def evaluate_torsional_irregularity(
         edges_by_sign: Dict[Literal[1, -1], Dict[str, Tuple[float, float, float, float, List[Node], List[Node]]]] = {}
         for s_sign in (1, -1):
             lc = screen_cases[(d_axis, s_sign)]
-            if bool((lc.seismic_params or {}).get("ax_amplified", False)):
+            if bool(lc.elf_record is not None and lc.elf_record.ax_amplified):
                 raise ValueError(
                     f"Load case {lc.id!r} includes amplified Ax != 1.0; ASCE 7-22 §12.3.2.1.1 and §12.8.4.3 "
                     "require computing TIR and Ax once from results with Ax = 1.0."

@@ -12,7 +12,7 @@ from struct_core import (
     StructuralModel,
     Support,
 )
-from struct_load.codes.asce7_seismic import SeismicParameters
+from helpers import make_seismic_criteria
 from struct_load.generator import LoadGenerator
 
 
@@ -65,11 +65,8 @@ def test_load_generator_gravity_and_combinations():
     assert b2_live.wy == pytest.approx(-15.6, rel=0.05)
 
     # 2. Apply lateral seismic load
-    params = SeismicParameters(sds=0.75, sd1=0.40, site_class="D", risk_category="II", r_factor=8.0)
-    eq_case, elf_res = gen.apply_lateral_seismic(
-        project,
-        params=params,
-    )
+    project.seismic_criteria = make_seismic_criteria(sds=0.75, sd1=0.40, s1=0.30, system_type=None, r_factor=8.0, directions=("x",))
+    eq_case, elf_res = gen.apply_lateral_seismic(project)
     assert eq_case.id == "EQ_X"
     assert len(eq_case.point_loads) == 1
     assert eq_case.point_loads[0].fx > 0.0
@@ -80,7 +77,8 @@ def test_load_generator_gravity_and_combinations():
     comb_ids = [c.id for c in combs]
     assert "COMB_1.4D" in comb_ids
     assert "COMB_1.2D+1.6L" in comb_ids
-    assert "COMB_1.2D+1.0L+1.0E" in comb_ids
+    # Criteria sds=0.75 adds Ev = 0.2*0.75*D = 0.15D -> 1.2 + 0.15 = 1.35D (ASCE 7-22 §2.3.6)
+    assert "COMB_1.35D+1.0L+1.0E" in comb_ids
     assert len(project.model.load_combinations) == len(combs)
 
 

@@ -29,11 +29,14 @@ from struct_core import (
     Node,
     Project,
     RectangularSection,
+    SeismicCriteria,
+    SeismicSite,
+    SeismicSystem,
+    SeismicValueSource,
     StructuralModel,
     Support,
     Units,
 )
-from struct_load.codes.asce7_seismic import SeismicParameters
 from struct_load.generator import LoadGenerator
 
 
@@ -186,10 +189,17 @@ def run_pipeline():
     # SDS = 0.90 g, SD1 = 0.45 g, R = 8.0 (Special RC Moment Frame)
     # Derives exact building seismic weight directly from member self-weights and dead load cases!
     print("\n4. Applying Lateral Seismic Loads (ASCE 7 Section 12.8 ELF):")
-    params = SeismicParameters(sds=0.90, sd1=0.45, site_class="D", risk_category="II", r_factor=8.0)
+    site = SeismicSite(sds=0.90, sd1=0.45, s1=0.35, site_class="D")
+    sys_smf = SeismicSystem(system_type="rc_smf", r_factor=8.0, omega_0=3.0, cd=5.5, redundancy_factor=1.0)
+    tmp_sc = SeismicCriteria.model_construct(
+        site=site, risk_category="II", importance_factor=1.0, systems={"x": sys_smf, "y": sys_smf}, sources={}
+    )
+    project.seismic_criteria = SeismicCriteria(
+        site=site, risk_category="II", importance_factor=1.0, systems={"x": sys_smf, "y": sys_smf},
+        sources={p: SeismicValueSource(kind="user", reference="user") for p in tmp_sc.value_paths()},
+    )
     seismic_cases, elf_by_dir = generator.apply_lateral_seismic(
         model_or_project=project,
-        params=params,
         direction="both",
     )
     # direction="both" in 3D gives one result per direction, each with its own weight W_X or W_Y (§12.7.2)

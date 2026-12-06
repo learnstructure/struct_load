@@ -876,49 +876,15 @@ _SDC_BY_SD1 = ((0.20, ("D", "D")), (0.133, ("C", "D")), (0.067, ("B", "C")), (0.
 _SDC_ORDER = "ABCDEF"
 
 
-def _sdc_from_tables(sds: float, sd1: float, s1: Optional[float], risk_category_iv: bool) -> str:
+def _sdc_from_tables(sds: float, sd1: float, s1: float, risk_category_iv: bool) -> str:
     """ASCE 7-22 §11.6 (p. 108): SDC E (Risk Category I to III) or F (IV) where S1 >= 0.75, else the more severe of
-    Tables 11.6-1 and 11.6-2. ``s1=None`` skips the S1 rule (the caller decides whether S1 is required)."""
+    Tables 11.6-1 and 11.6-2."""
     column = 1 if risk_category_iv else 0
-    if s1 is not None and s1 >= 0.75:
+    if s1 >= 0.75:
         return "F" if risk_category_iv else "E"
     by_sds = next(row[column] for bound, row in _SDC_BY_SDS if sds >= bound)
     by_sd1 = next(row[column] for bound, row in _SDC_BY_SD1 if sd1 >= bound)
     return max(by_sds, by_sd1, key=_SDC_ORDER.index)
-
-
-def determine_seismic_design_category(
-    sds: float,
-    sd1: float,
-    risk_category: str,
-    s1: Optional[float] = None,
-) -> str:
-    """
-    Determine Seismic Design Category (SDC A through F) per ASCE 7-22 Section 11.6 (p. 108).
-
-    Parameters
-    ----------
-    sds : float
-        Design spectral response acceleration parameter at short periods.
-    sd1 : float
-        Design spectral response acceleration parameter at 1-s period.
-    risk_category : str
-        Risk Category ('I', 'II', 'III', or 'IV') per Table 1.5-1; any other value raises ``ValueError``.
-    s1 : float, optional
-        Mapped maximum considered earthquake spectral response acceleration at 1-s period. Without it the S1 >= 0.75
-        rule (SDC E or F) is not evaluated; ``seismic_design_category(criteria)`` requires it.
-
-    Returns
-    -------
-    str
-        Seismic Design Category ('A', 'B', 'C', 'D', 'E', or 'F').
-    """
-    rc = str(risk_category).strip().upper()
-    if rc not in ("I", "II", "III", "IV"):
-        raise ValueError(
-            f"Unknown Risk Category {risk_category!r}; use one of 'I', 'II', 'III', 'IV' (ASCE 7-22 Table 1.5-1)."
-        )
-    return _sdc_from_tables(sds, sd1, s1, risk_category_iv=rc == "IV")
 
 
 @dataclass(frozen=True)

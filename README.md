@@ -54,7 +54,7 @@ A building code load determination and management package for the [Structural En
   - `create_asce7_mass_source(model, ...)` factory automatically configures code-compliant mass source from model load cases.
   - Directly consumed by `fem2d` and `fem3d` adapters for modal and response spectrum dynamic analysis.
 - **Seismic Design Category & Lateral Procedures (ASCE 7-22 Chapters 11 & 12)**:
-  - **SDC Determination (Section 11.6)**: Evaluates Risk Category (I–IV), $S_{DS}$, $S_{D1}$, and $S_1 \ge 0.75$ criteria per Tables 11.6-1 and 11.6-2 (Categories A through F). `determine_seismic_design_category(sds, sd1, risk_category, s1=None)` takes a required Risk Category and refuses an unknown one. `seismic_design_category(criteria)` gives the SDC of a `struct_core.SeismicCriteria`; it needs $S_1$, and without a Risk Category $I_e$ selects the column ($I_e = 1.50$ only for Risk Category IV, Table 1.5-2). The printed Table 11.6-2 leaves the Risk Category IV cell of the row $0.20 \le S_{D1}$ blank; D is used.
+  - **SDC Determination (Section 11.6)**: Evaluates Risk Category (I–IV), $S_{DS}$, $S_{D1}$, and $S_1 \ge 0.75$ criteria per Tables 11.6-1 and 11.6-2 (Categories A through F). `seismic_design_category(criteria)` gives the SDC of a `struct_core.SeismicCriteria`; it requires `criteria.site` and $S_1$, and without a Risk Category $I_e$ selects the column ($I_e = 1.50$ only for Risk Category IV, Table 1.5-2). The printed Table 11.6-2 leaves the Risk Category IV cell of the row $0.20 \le S_{D1}$ blank; D is used.
   - **Design Response Spectrum (Section 11.4.5)**: `evaluate_asce7_design_spectrum(period, *, sds, sd1, tl)`, `evaluate_design_spectral_acceleration`, and `calculate_design_response_spectrum` give the two-period spectrum $S_a(T)$ of §11.4.5.2 (Eqs. 11.4-3 to 11.4-5), which §11.4.5 Exception 2 permits where the multi-period values of §11.4.5.1 are not available from the USGS. The spectrum is 5%-damped and is never adjusted for damping. `SeismicParameters.damping_ratio` is the modal damping of the CQC combination in response spectrum analysis (Section 12.9.1.3) and nothing else. The damping coefficient $B$ of Table 18.7-1 applies only to structures with damping systems (Chapter 18), which are not modeled.
   - **Accidental Torsion & Amplification (Section 12.8.4 & 12.9.1.5)**: Applies accidental torsional moment $M_{ta} = A_x (e \, B_{\perp}) F_x$ on 3D rigid Z-diaphragm stories using the §12.8.4.2 default eccentricity ratio $e = 0.05$ or caller-supplied `eccentricity_ratio` and torsional amplification factor $A_x = (\delta_{\max} / 1.2 \delta_{\text{avg}})^2$ bounded by $[1.0, 3.0]$ (§12.8.4.3). Supports signed ELF eccentric cases, orthogonal 3D load combinations, and RSA accidental torsion preparation (`prepare_rsa_accidental_torsion`).
   - **Design Story Drift (Section 12.8.6 & 12.12)**: `calculate_design_story_drift` gives $\Delta = C_d (\delta_{\text{top}} - \delta_{\text{bot}}) / I_e$ (§12.8.6.5, Eq. 12.8-16 with the diaphragm deformation neglected; $I_e$ required). `allowable_story_drift_ratio(structure_type, risk_category)` gives $\Delta_a / h_{sx}$ of Table 12.12-1 for its four rows (`DRIFT_LIMIT_STRUCTURE_TYPES`: `four_stories_or_less`, `masonry_cantilever_shear_wall`, `other_masonry_shear_wall`, `all_other`); an unknown row or Risk Category raises `ValueError`.
@@ -117,13 +117,11 @@ roof_cases = generator.apply_roof_loads(
     tributary_width=5.0,
 )
 
-# Apply ASCE 7 seismic ELF lateral loads (using exact Section 12.7.2 seismic weight).
-# R comes from the system (Table 12.2-1) and Ie from the Risk Category (Table 1.5-2) unless given; TL (the site's
-# mapped value) is needed only for periods above 4 s, the smallest mapped TL.
-params = SeismicParameters(sds=0.75, sd1=0.40, system_type="rc_smf", risk_category="II")
+# Apply ASCE 7 seismic ELF lateral loads from Project.seismic_criteria (Section 12.7.2 seismic weight).
+# R, Omega_0, Cd, Ie, and site accelerations come from project.seismic_criteria per direction, and each
+# generated LoadCase stores a typed LoadCase.elf_record (with criteria_hash). TL is needed only above 4 s.
 seismic_cases, elf_res = generator.apply_lateral_seismic(
     project,
-    params=params,
     direction="both",
     storage_live_cases=["LIVE_STORAGE"],  # 25% per Section 12.7.2 Item 1
 )
@@ -183,15 +181,15 @@ apply_self_weight(project)  # supports in-place and return: project = apply_self
 from struct_load import (
     calculate_mass_source,
     create_asce7_mass_source,
-    determine_seismic_design_category,
+    seismic_design_category,
     calculate_accidental_torsion,
     calculate_torsional_amplification,
     calculate_design_story_drift,
     allowable_story_drift,
 )
 
-# Determine Seismic Design Category (Section 11.6)
-sdc = determine_seismic_design_category(risk_category="II", sds=0.75, sd1=0.40)  # returns "D"
+# Determine Seismic Design Category (Section 11.6) from Project.seismic_criteria
+sdc = seismic_design_category(project.seismic_criteria)  # e.g. "D"
 
 # Create ASCE 7-22 Section 12.7.2 mass source automatically
 ms = create_asce7_mass_source(

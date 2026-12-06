@@ -23,7 +23,13 @@ from struct_core import (
     ElasticMaterial,
     LoadCase,
     Node,
+    Project,
     RectangularSection,
+    SeismicCriteria,
+    SeismicSite,
+    SeismicSystem,
+    SeismicValueSource,
+    Story,
     StructuralModel,
 )
 from struct_load.codes.asce7_seismic import (
@@ -219,12 +225,21 @@ def demo_model_derived_seismic_weight():
     print(f"  Roof    (Z = 7.0 m): W_2 = {weights['X'][1]:.2f} kN")
     print(f"  Total Seismic Weight W_X = {sum(weights['X']):.2f} kN")
 
-    # Apply lateral seismic using the generator
-    params = SeismicParameters(sds=1.0, sd1=0.5, site_class="D", risk_category="II", r_factor=8.0)
+    # Apply lateral seismic using the generator on a Project with SeismicCriteria
+    site = SeismicSite(sds=1.0, sd1=0.5, s1=0.4, site_class="D")
+    sys_x = SeismicSystem(system_type="rc_smf", r_factor=8.0, omega_0=3.0, cd=5.5, redundancy_factor=1.0)
+    tmp_sc = SeismicCriteria.model_construct(
+        site=site, risk_category="II", importance_factor=1.0, systems={"x": sys_x, "y": sys_x}, sources={}
+    )
+    criteria = SeismicCriteria(
+        site=site, risk_category="II", importance_factor=1.0, systems={"x": sys_x, "y": sys_x},
+        sources={p: SeismicValueSource(kind="user", reference="user") for p in tmp_sc.value_paths()},
+    )
+    project = Project(model=model, units="kN, m", seismic_criteria=criteria)
     seismic_cases, elf_res = generator.apply_lateral_seismic(
-        model_or_project=model,
-        params=params,
+        model_or_project=project,
         direction="X",
+        base_elevation=0.0,
     )
     print(f"\nGenerated Seismic Load Case: {seismic_cases.id} ({seismic_cases.name})")
     print(f"Point loads applied to floor diaphragm nodes: {len(seismic_cases.point_loads)} nodal loads")

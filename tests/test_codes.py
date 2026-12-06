@@ -269,32 +269,34 @@ def test_asce7_wind():
     assert elf_10.story_forces == elf_0.story_forces
 
 
+from helpers import make_seismic_criteria
+
 def test_asce7_seismic_design_category():
-    from struct_load import determine_seismic_design_category
+    from struct_load import seismic_design_category
 
     # 1. S1 >= 0.75 rule
-    assert determine_seismic_design_category(sds=0.5, sd1=0.2, risk_category="II", s1=0.80) == "E"
-    assert determine_seismic_design_category(sds=0.5, sd1=0.2, risk_category="IV", s1=0.80) == "F"
+    assert seismic_design_category(make_seismic_criteria(sds=0.5, sd1=0.2, risk_category="II", importance_factor=1.0, s1=0.80)) == "E"
+    assert seismic_design_category(make_seismic_criteria(sds=0.5, sd1=0.2, risk_category="IV", importance_factor=1.5, s1=0.80)) == "F"
 
     # 2. Category A
-    assert determine_seismic_design_category(sds=0.10, sd1=0.04, risk_category="II") == "A"
-    assert determine_seismic_design_category(sds=0.10, sd1=0.04, risk_category="IV") == "A"
+    assert seismic_design_category(make_seismic_criteria(sds=0.10, sd1=0.04, risk_category="II", importance_factor=1.0, s1=0.04)) == "A"
+    assert seismic_design_category(make_seismic_criteria(sds=0.10, sd1=0.04, risk_category="IV", importance_factor=1.5, s1=0.04)) == "A"
 
     # 3. Category B / C
-    assert determine_seismic_design_category(sds=0.25, sd1=0.10, risk_category="II") == "B"
-    assert determine_seismic_design_category(sds=0.25, sd1=0.10, risk_category="IV") == "C"
+    assert seismic_design_category(make_seismic_criteria(sds=0.25, sd1=0.10, risk_category="II", importance_factor=1.0, s1=0.10)) == "B"
+    assert seismic_design_category(make_seismic_criteria(sds=0.25, sd1=0.10, risk_category="IV", importance_factor=1.5, s1=0.10)) == "C"
 
     # 4. Category C / D
-    assert determine_seismic_design_category(sds=0.40, sd1=0.15, risk_category="II") == "C"
-    assert determine_seismic_design_category(sds=0.40, sd1=0.15, risk_category="IV") == "D"
+    assert seismic_design_category(make_seismic_criteria(sds=0.40, sd1=0.15, risk_category="II", importance_factor=1.0, s1=0.15)) == "C"
+    assert seismic_design_category(make_seismic_criteria(sds=0.40, sd1=0.15, risk_category="IV", importance_factor=1.5, s1=0.15)) == "D"
 
     # 5. Category D (high SDS / SD1)
-    assert determine_seismic_design_category(sds=0.75, sd1=0.40, risk_category="II") == "D"
-    assert determine_seismic_design_category(sds=0.75, sd1=0.40, risk_category="IV") == "D"
+    assert seismic_design_category(make_seismic_criteria(sds=0.75, sd1=0.40, risk_category="II", importance_factor=1.0, s1=0.40)) == "D"
+    assert seismic_design_category(make_seismic_criteria(sds=0.75, sd1=0.40, risk_category="IV", importance_factor=1.5, s1=0.40)) == "D"
 
     # 6. Governed by SD1 when SDS is lower
     # SDS = 0.25 (B), SD1 = 0.25 (D) -> governing is D
-    assert determine_seismic_design_category(sds=0.25, sd1=0.25, risk_category="II") == "D"
+    assert seismic_design_category(make_seismic_criteria(sds=0.25, sd1=0.25, risk_category="II", importance_factor=1.0, s1=0.25)) == "D"
 
 
 def test_asce7_combinations_ev_and_overstrength():

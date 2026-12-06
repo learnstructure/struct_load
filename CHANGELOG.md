@@ -6,6 +6,26 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- **ELF reads `Project.seismic_criteria` per direction (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M2a, 5 December 2026):**
+  - `LoadGenerator.apply_lateral_seismic` no longer accepts a `params: SeismicParameters` argument or bare
+    `StructuralModel` instances for seismic work: it reads `Project.seismic_criteria` per direction (refusing bare
+    models or unset criteria/site naming `set_seismic_criteria`), removed the literal fallbacks (`r_factor or 8.0`,
+    `importance_factor or 1.0`, `site_class or "D"`, `system_type or "rc_smf"`, `method or 2`), and writes typed
+    `LoadCase.elf_record` (`ElfRecord` with `criteria_hash`).
+  - Removed `determine_seismic_design_category` (`codes/asce7_seismic.py` and package export) and moved every
+    caller to `seismic_design_category(criteria)`; `_sdc_from_tables` now requires `s1`.
+  - `seismic_design_category` and `seismic_parameters` (`codes/asce7_seismic_criteria.py`) refuse `criteria.site is None`
+    naming `site.sds`, `site.sd1`, and `set_seismic_criteria`.
+  - `LoadGenerator.generate_combinations` reads `project.seismic_criteria` instead of `project.seismic_basis`, and
+    `codes/asce7_torsion.py` (`build_eccentric_seismic_cases`, `evaluate_torsional_irregularity`) reads/writes
+    `elf_record` and `project.seismic_criteria`.
+  - Exported `apply_elf_seismic_loads` from `struct_load` as the single ELF load-generation code path used by both
+    `LoadGenerator.apply_lateral_seismic` and `struct_link/backends/csi/auto_seismic_import.py` (no duplicate ELF
+    loop or private method calls).
+  - Updated `examples/04_seismic_elf_procedure.py`, `examples/07_end_to_end_building_loading.py`, `tests/helpers.py`,
+    `tests/fixtures/equal_mass_baseline.json`, and tests (including a 3D SMF-X / IMF-Y ELF hand-calculation test).
+
 ### Added
 - **Values from the project seismic criteria (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M1, 5 December 2026):** new
   module `codes/asce7_seismic_criteria.py`, exported:

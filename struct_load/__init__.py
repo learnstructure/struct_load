@@ -28,7 +28,6 @@ from .codes.asce7_seismic import (
     calculate_seismic_response_coefficient,
     calculate_torsional_amplification,
     check_sds_cap_eligibility,
-    determine_seismic_design_category,
     asce7_design_spectrum_points,
     evaluate_asce7_design_spectrum,
     evaluate_design_spectral_acceleration,
@@ -103,13 +102,14 @@ from .engine.tributary import (
     distribute_tributary_load,
     distribute_two_way_slab,
 )
-from .generator import LoadGenerator
+from .generator import LoadGenerator, apply_elf_seismic_loads
 
 __version__ = "0.2.0"
 
 __all__ = [
     # Top-level Orchestrator
     "LoadGenerator",
+    "apply_elf_seismic_loads",
     # ASCE 7 Tables & Occupancy
     "OccupancyLiveLoad",
     "lookup_occupancy",
@@ -143,7 +143,6 @@ __all__ = [
     "check_sds_cap_eligibility",
     "get_cu_coefficient",
     "calculate_cw",
-    "determine_seismic_design_category",
     "calculate_accidental_torsion",
     "calculate_torsional_amplification",
     "evaluate_tir_from_edges",

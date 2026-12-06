@@ -29,7 +29,10 @@ from struct_core import (
     PointLoad,
     Project,
     RectangularSection,
-    SeismicDesignBasis,
+    SeismicCriteria,
+    SeismicSite,
+    SeismicSystem,
+    SeismicValueSource,
     Story,
     StructuralModel,
     Support,
@@ -210,13 +213,11 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
         bx=bx, by=by, h=h, e_material=e_mod, nu=nu, col_dims_by_corner=col_dims, nodal_masses=masses
     )
     # Apply seismic ELF using mass source directly (without area loads)
+    from helpers import make_seismic_criteria
     gen = LoadGenerator(units=Units(force="kN", length="m"))
-    params = SeismicParameters(
-        sds=1.0, sd1=0.6, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0
-    )
+    proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
-        model,
-        params=params,
+        proj,
         direction="both",
         include_accidental_torsion=True,
     )
@@ -457,12 +458,11 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
         base_elevation=0.0,
     )
 
+    from helpers import make_seismic_criteria
     gen = LoadGenerator(units=Units(force="kN", length="m"))
+    proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
-        model,
-        params=SeismicParameters(
-            sds=1.0, sd1=0.6, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0
-        ),
+        proj,
         direction="X",
         include_accidental_torsion=True,
     )
@@ -505,7 +505,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
     # Regenerating with Ax > 1.0 refuses second-pass Ax evaluation (Ax is never iterated)
     ax_map = extract_ax_by_shift(rep)
     amp_cases = build_eccentric_seismic_cases(model, [base_x], ax_by_case_and_diaphragm=ax_map)
-    assert any(bool((c.seismic_params or {}).get("ax_amplified")) for c in amp_cases)
+    assert any(bool(c.elf_record is not None and c.elf_record.ax_amplified) for c in amp_cases)
     model_amp = model.model_copy(update={"load_cases": amp_cases})
     res_amp = _solve_fem3d(model_amp, [c.id for c in amp_cases])
     with pytest.raises(ValueError, match="never iterated|Ax = 1.0|Ax=1.0"):
@@ -842,11 +842,12 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
         build_eccentric_seismic_case(model, base_x, 1, ax_by_diaphragm={})
     with pytest.raises(ValueError, match="missing"):
         build_eccentric_seismic_cases(model, [base_x], ax_by_case_and_diaphragm={("x", 1): {"D1": 1.2}})
+    from helpers import make_seismic_criteria
     gen_strict = LoadGenerator(units=Units(force="kN", length="m"))
+    proj_strict = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     with pytest.raises(ValueError, match="missing"):
         gen_strict.apply_lateral_seismic(
-            model,
-            params=SeismicParameters(sds=1.0, sd1=0.6, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0),
+            proj_strict,
             direction="X",
             include_accidental_torsion=True,
             ax_by_shift={("x", 1): {"D1": 1.2}},
@@ -906,20 +907,12 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     )
     assert any(f.status == "pass" and "12.3.4.2.1" in f.clause for f in rep_rho_ok.findings)
 
-    # Project + SeismicDesignBasis supplies SDC and rho automatically to generate_combinations and evaluate_torsional_irregularity
-    basis = SeismicDesignBasis(
-        system="rc_smf",
-        r_factor=8.0,
-        omega_0=3.0,
-        cd=5.5,
-        sds=1.0,
-        seismic_design_category="D",
-        redundancy_factor=1.0,
-        procedure="elf",
-    )
+    # Project + SeismicCriteria supplies SDC and rho automatically to generate_combinations and evaluate_torsional_irregularity
+    from helpers import make_seismic_criteria
+    criteria = make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0)
     dead_xy = LoadCase(id="Dead", load_type="dead")
     m_proj = model_xy.model_copy(update={"load_cases": [dead_xy, base_x, base_y, *ecc_cases, *ecc_y]})
-    proj = Project(model=m_proj, units=Units(force="kN", length="m"), seismic_basis=basis)
+    proj = Project(model=m_proj, units=Units(force="kN", length="m"), seismic_criteria=criteria)
     rep_proj = evaluate_torsional_irregularity(proj, res_150_both, torsion_mode="auto")
     assert rep_proj.seismic_design_category == "D"
     assert any(f.status == "fail" and "12.3.4.2.1" in f.clause for f in rep_proj.findings)
