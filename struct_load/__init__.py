@@ -47,6 +47,16 @@ from .codes.asce7_seismic import (
     seismic_system_coefficients,
     stability_coefficient,
 )
+from .codes.asce7_seismic_criteria import (
+    SEISMIC_RUN_OPTIONS,
+    SYSTEM_HEIGHT_LIMITS,
+    TABLE_12_2_1_FOOTNOTE_CLAUSES,
+    SystemLimitation,
+    criteria_system,
+    seismic_design_category,
+    seismic_parameters,
+    system_limitations,
+)
 from .codes.asce7_snow import (
     SnowParameters,
     calculate_flat_roof_snow_load,
@@ -150,6 +160,15 @@ __all__ = [
     "allowable_story_drift_ratio",
     "stability_coefficient",
     "max_stability_coefficient",
+    # Seismic criteria (struct_core.SeismicCriteria): SDC, system limitations, per-direction parameters
+    "SEISMIC_RUN_OPTIONS",
+    "SYSTEM_HEIGHT_LIMITS",
+    "TABLE_12_2_1_FOOTNOTE_CLAUSES",
+    "SystemLimitation",
+    "criteria_system",
+    "seismic_design_category",
+    "seismic_parameters",
+    "system_limitations",
     # Wind MWFRS
     "WindParameters",
     "StoryWindResult",

@@ -17,6 +17,9 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
+# Seismic importance factor I_e by Risk Category (ASCE 7-22 Table 1.5-2), defined once in struct_core
+from struct_core.seismic_criteria import IMPORTANCE_FACTORS
+
 
 @dataclass
 class SeismicParameters:
@@ -26,32 +29,34 @@ class SeismicParameters:
     Parameters
     ----------
     sds : float
-        Design spectral response acceleration at short periods, SDS (g), per Sec 11.4.5.
+        Design spectral response acceleration at short periods, SDS (g), per Sec 11.4.4.
     sd1 : float
-        Design spectral response acceleration at 1-sec period, SD1 (g), per Sec 11.4.5.
+        Design spectral response acceleration at 1-sec period, SD1 (g), per Sec 11.4.4.
     r_factor : float, optional
         Response modification coefficient R; by default that of ``system_type`` in Table 12.2-1 (8.0 for RC SMF).
     importance_factor : float, optional
         Seismic importance factor I_e; by default that of ``risk_category`` in Table 1.5-2 (I/II: 1.0, III: 1.25,
         IV: 1.5).
     tl : float, optional
-        Long-period transition period TL (s) per Sec 11.4.6 (a mapped site value). It only matters for periods above
-        4 s, the smallest mapped TL; a period beyond that without TL raises ValueError.
+        Long-period transition period TL (s) of ASCE 7-22 Figures 22-14 to 22-17, §11.4.5.2 (a mapped site value).
+        It only matters for periods above 4 s, the smallest mapped TL; a period beyond that without TL raises
+        ValueError.
     damping_ratio : float, default=0.05
         Modal damping ratio of the structure. It is used only in the CQC modal combination of a response
         spectrum analysis (Sec 12.9.1.3). The Sec 11.4.5 design spectrum is 5%-damped and does not depend on it.
     s1 : float, optional
         Mapped MCE_R spectral response acceleration parameter at 1-sec period S1 (g)
-        per Sec 11.4.2 or 11.4.4. Used for Eq. (12.8-7) when S1 >= 0.6.
-    system_type : str, default='rc_smf'
+        per Sec 11.4.3. Used for Eq. (12.8-7) when S1 >= 0.6.
+    system_type : str, optional
         Structural system type from Table 12.8-2:
         - 'steel_smf': Steel moment-resisting frame (Ct=0.028 / 0.0724, x=0.8)
         - 'rc_smf' / 'rc_imf' / 'rc_omf': Concrete moment-resisting frame (Ct=0.016 / 0.0466, x=0.9)
         - 'steel_ebf': Steel eccentrically braced frame (Ct=0.030 / 0.0731, x=0.75)
         - 'steel_brbf': Steel buckling-restrained braced frame (Ct=0.030 / 0.0731, x=0.75)
         - 'all_other' / 'rc_shear_wall': All other systems (Ct=0.020 / 0.0488, x=0.75)
-    site_class : str
-        Site soil classification per Sec 11.4.3: 'A', 'B', 'BC', 'C', 'CD', 'D', 'DE', 'E', or 'F'.
+    site_class : str, optional
+        Site class per Sec 11.4.2 (needed only for the Sec 12.8.1.3 SDS cap, Item 5): 'A', 'B', 'BC', 'C', 'CD',
+        'D', 'DE', 'E', or 'F'.
     risk_category : str, optional
         Risk Category per Table 1.5-1: 'I', 'II', 'III', or 'IV'. Needed for the importance factor when
         ``importance_factor`` is not given (Table 1.5-2), and for the Sec 12.8.1.3 SDS cap check (Item 6); an error
@@ -75,7 +80,7 @@ class SeismicParameters:
     """
     sds: float
     sd1: float
-    site_class: str
+    site_class: Optional[str] = None
     risk_category: Optional[str] = None
     system_type: Optional[str] = None
     tl: Optional[float] = None
@@ -104,7 +109,7 @@ class SeismicParameters:
 
     def long_period_transition(self, period: float) -> float:
         """TL for a response at ``period`` (s). Without a given TL, periods up to the smallest mapped TL (4 s,
-        ASCE 7-22 Sec 11.4.6 maps) lie below every possible TL; a longer period needs the site's TL."""
+        ASCE 7-22 maps of Figures 22-14 to 22-17) lie below every possible TL; a longer period needs the site's TL."""
         return _resolve_long_period_transition(self.tl, period)
 
 
@@ -113,18 +118,15 @@ MIN_MAPPED_TL = 4.0
 
 
 def _resolve_long_period_transition(tl: Optional[float], period: float) -> float:
-    """Resolve ASCE 7-22 Sec 11.4.6 long-period transition TL for ``period`` (s)."""
+    """Resolve the ASCE 7-22 long-period transition TL (Figures 22-14 to 22-17, §11.4.5.2) for ``period`` (s)."""
     if tl is not None:
         return float(tl)
     if period > MIN_MAPPED_TL:
         raise ValueError(
-            f"The long-period transition period TL (Sec 11.4.6) is needed for T = {period:.2f} s > "
-            f"{MIN_MAPPED_TL:g} s; give the site's mapped TL."
+            f"The long-period transition period TL (Figures 22-14 to 22-17, §11.4.5.2) is needed for "
+            f"T = {period:.2f} s > {MIN_MAPPED_TL:g} s; give the site's mapped TL."
         )
     return MIN_MAPPED_TL
-
-# Seismic importance factor Ie by Risk Category (ASCE 7-22 Table 1.5-2)
-IMPORTANCE_FACTORS: Dict[str, float] = {"I": 1.0, "II": 1.0, "III": 1.25, "IV": 1.5}
 
 
 def seismic_importance_factor(risk_category: str) -> float:
@@ -246,6 +248,8 @@ def check_sds_cap_eligibility(
         return False, f"Redundancy factor rho={params.redundancy_factor} > 1.0 (Sec 12.8.1.3 Item 4)."
 
     # Criterion 5: Site Class is not E or F (Sec 12.8.1.3 Item 5)
+    if params.site_class is None:
+        raise ValueError("The Sec 12.8.1.3 SDS cap check needs the site class (Item 5); site_class is not given.")
     site_cls = params.site_class.strip().upper()
     if site_cls in ("E", "F"):
         return False, f"Site Class '{site_cls}' is E or F (Sec 12.8.1.3 Item 5)."
@@ -415,7 +419,7 @@ def evaluate_asce7_design_spectrum(
     sd1 : float
         Design 1-second spectral acceleration SD1 (g).
     tl : float or None
-        Long-period transition period TL (s) per Sec 11.4.6. ``None`` is permitted only
+        Long-period transition period TL (s), Figures 22-14 to 22-17, §11.4.5.2. ``None`` is permitted only
         while ``period <= 4.0`` s; longer periods raise ``ValueError``.
     """
     if sds <= 0.0:
@@ -514,7 +518,7 @@ def _design_spectrum_period_grid(
     """
     Periods (s) at which the ASCE 7-22 design spectrum is tabulated: 0, 0.01 s, T0, Ts, TL, and ``num_points`` + 1
     log-spaced periods from 0.01 s to the last period. The last period is ``max_period``, or max(TL + 2, 10) s, or
-    the smallest mapped TL (4 s, Sec 11.4.6) when TL is not given.
+    the smallest mapped TL (4 s, Figures 22-14 to 22-17) when TL is not given.
     """
     t_max = max_period if max_period is not None else (max(tl + 2.0, 10.0) if tl is not None else MIN_MAPPED_TL)
     crit_pts = {0.0, 0.01, t0, ts, t_max} | ({tl} if tl is not None else set())
@@ -864,14 +868,33 @@ def calculate_seismic_elf(
     )
 
 
+# ASCE 7-22 Tables 11.6-1 and 11.6-2 (p. 108): lower bound of each row -> (SDC for Risk Category I, II, or III; IV).
+_SDC_BY_SDS = ((0.50, ("D", "D")), (0.33, ("C", "D")), (0.167, ("B", "C")), (0.0, ("A", "A")))
+# The printed Table 11.6-2 leaves the Risk Category IV cell of the row 0.20 <= S_D1 blank. D is used: the category of
+# the row 0.133 <= S_D1 < 0.20 for Risk Category IV, and the highest category either table assigns.
+_SDC_BY_SD1 = ((0.20, ("D", "D")), (0.133, ("C", "D")), (0.067, ("B", "C")), (0.0, ("A", "A")))
+_SDC_ORDER = "ABCDEF"
+
+
+def _sdc_from_tables(sds: float, sd1: float, s1: Optional[float], risk_category_iv: bool) -> str:
+    """ASCE 7-22 §11.6 (p. 108): SDC E (Risk Category I to III) or F (IV) where S1 >= 0.75, else the more severe of
+    Tables 11.6-1 and 11.6-2. ``s1=None`` skips the S1 rule (the caller decides whether S1 is required)."""
+    column = 1 if risk_category_iv else 0
+    if s1 is not None and s1 >= 0.75:
+        return "F" if risk_category_iv else "E"
+    by_sds = next(row[column] for bound, row in _SDC_BY_SDS if sds >= bound)
+    by_sd1 = next(row[column] for bound, row in _SDC_BY_SD1 if sd1 >= bound)
+    return max(by_sds, by_sd1, key=_SDC_ORDER.index)
+
+
 def determine_seismic_design_category(
     sds: float,
     sd1: float,
-    risk_category: str = "II",
+    risk_category: str,
     s1: Optional[float] = None,
 ) -> str:
     """
-    Determine Seismic Design Category (SDC A through F) per ASCE 7-22 Section 11.6.
+    Determine Seismic Design Category (SDC A through F) per ASCE 7-22 Section 11.6 (p. 108).
 
     Parameters
     ----------
@@ -879,70 +902,23 @@ def determine_seismic_design_category(
         Design spectral response acceleration parameter at short periods.
     sd1 : float
         Design spectral response acceleration parameter at 1-s period.
-    risk_category : str, default="II"
-        Risk Category ('I', 'II', 'III', or 'IV') per Table 1.5-1.
+    risk_category : str
+        Risk Category ('I', 'II', 'III', or 'IV') per Table 1.5-1; any other value raises ``ValueError``.
     s1 : float, optional
-        Mapped maximum considered earthquake spectral response acceleration at 1-s period.
+        Mapped maximum considered earthquake spectral response acceleration at 1-s period. Without it the S1 >= 0.75
+        rule (SDC E or F) is not evaluated; ``seismic_design_category(criteria)`` requires it.
 
     Returns
     -------
     str
         Seismic Design Category ('A', 'B', 'C', 'D', 'E', or 'F').
     """
-    rc = risk_category.strip().upper()
+    rc = str(risk_category).strip().upper()
     if rc not in ("I", "II", "III", "IV"):
-        rc = "II"
-
-    # ASCE 7-22 Section 11.6: S1 >= 0.75 check
-    if s1 is not None and s1 >= 0.75:
-        if rc == "IV":
-            return "F"
-        return "E"
-
-    # Table 11.6-1: SDC Based on Short-Period Response Acceleration SDS
-    if rc == "IV":
-        if sds < 0.167:
-            sdc_sds = "A"
-        elif sds < 0.33:
-            sdc_sds = "C"
-        elif sds < 0.50:
-            sdc_sds = "D"
-        else:
-            sdc_sds = "D"
-    else:  # Risk Categories I, II, III
-        if sds < 0.167:
-            sdc_sds = "A"
-        elif sds < 0.33:
-            sdc_sds = "B"
-        elif sds < 0.50:
-            sdc_sds = "C"
-        else:
-            sdc_sds = "D"
-
-    # Table 11.6-2: SDC Based on 1-s Period Response Acceleration SD1
-    if rc == "IV":
-        if sd1 < 0.067:
-            sdc_sd1 = "A"
-        elif sd1 < 0.133:
-            sdc_sd1 = "C"
-        elif sd1 < 0.20:
-            sdc_sd1 = "D"
-        else:
-            sdc_sd1 = "D"
-    else:  # Risk Categories I, II, III
-        if sd1 < 0.067:
-            sdc_sd1 = "A"
-        elif sd1 < 0.133:
-            sdc_sd1 = "B"
-        elif sd1 < 0.20:
-            sdc_sd1 = "C"
-        else:
-            sdc_sd1 = "D"
-
-    # Governed by the more severe category
-    severity_order = {"A": 1, "B": 2, "C": 3, "D": 4, "E": 5, "F": 6}
-    governing = max(sdc_sds, sdc_sd1, key=lambda c: severity_order.get(c, 0))
-    return governing
+        raise ValueError(
+            f"Unknown Risk Category {risk_category!r}; use one of 'I', 'II', 'III', 'IV' (ASCE 7-22 Table 1.5-1)."
+        )
+    return _sdc_from_tables(sds, sd1, s1, risk_category_iv=rc == "IV")
 
 
 @dataclass(frozen=True)

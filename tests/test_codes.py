@@ -858,9 +858,8 @@ def test_m2_required_units_and_seismic_parameters():
     with pytest.raises(TypeError):
         calculate_live_load_reduction(lo=50.0, ai=500.0)
 
-    # Missing site_class or risk_category raises TypeError
-    with pytest.raises(TypeError):
-        SeismicParameters(sds=1.0, sd1=0.6)
+    # The site class is optional: only the Sec 12.8.1.3 SDS cap needs it (tests/test_seismic_criteria.py)
+    assert SeismicParameters(sds=1.0, sd1=0.6, risk_category='II', r_factor=8.0).site_class is None
 
     # Missing system and R raises ValueError
     with pytest.raises(ValueError, match='system_type is required'):

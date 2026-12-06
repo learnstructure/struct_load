@@ -1,0 +1,170 @@
+"""SDC, Table 12.2-1 limitations, and the per-direction builder from struct_core.SeismicCriteria
+(struct_core/SEISMIC_PARAMETERS_PLAN.md M1). Expected values come from the ASCE 7-22 pages, rendered and read:
+Tables 11.6-1 and 11.6-2 and §11.6 (p. 108), Table 1.5-2 (p. 5), Table 12.2-1 (pp. 112-114)."""
+
+import pytest
+from struct_core import SeismicCriteria
+
+from struct_load import (
+    SEISMIC_SYSTEM_COEFFICIENTS,
+    SYSTEM_HEIGHT_LIMITS,
+    check_sds_cap_eligibility,
+    determine_seismic_design_category,
+    seismic_design_category,
+    seismic_importance_factor,
+    seismic_parameters,
+    seismic_system_coefficients,
+    system_limitations,
+)
+
+SMF = dict(system_type="rc_smf", r_factor=8.0, omega_0=3.0, cd=5.5, redundancy_factor=1.3)
+IMF = dict(system_type="rc_imf", r_factor=5.0, omega_0=3.0, cd=4.5, redundancy_factor=1.0)
+
+
+def _criteria(sds=1.0, sd1=0.6, s1=0.5, risk_category="II", importance_factor=1.0, systems=None, site_class=None):
+    site = {"sds": sds, "sd1": sd1, "s1": s1, "site_class": site_class}
+    systems = systems if systems is not None else {"x": SMF, "y": IMF}
+    paths = [f"site.{k}" for k, v in site.items() if v is not None]
+    paths += [k for k, v in (("risk_category", risk_category), ("importance_factor", importance_factor)) if v]
+    paths += [f"systems.{d}.{k}" for d, s in systems.items() for k, v in s.items() if v is not None]
+    return SeismicCriteria(
+        site=site, risk_category=risk_category, importance_factor=importance_factor, systems=systems,
+        sources={p: {"kind": "user", "reference": "user"} for p in paths},
+    )
+
+
+# --- Seismic Design Category, ASCE 7-22 §11.6, Tables 11.6-1 and 11.6-2 (p. 108) ---
+
+@pytest.mark.parametrize("sds, sd1, s1, rc, ie, expected", [
+    (0.50, 0.05, 0.10, "II", 1.0, "D"),    # Table 11.6-1: 0.50 <= S_DS -> D
+    (0.49, 0.13, 0.10, "II", 1.0, "C"),    # 11.6-1: 0.33 <= 0.49 < 0.50 -> C; 11.6-2: 0.067 <= 0.13 < 0.133 -> B
+    (0.10, 0.067, 0.05, "IV", 1.5, "C"),   # 11.6-2 IV: 0.067 <= S_D1 < 0.133 -> C; 11.6-1: S_DS < 0.167 -> A
+    (0.10, 0.066, 0.05, "IV", 1.5, "A"),   # both tables below their first bound -> A
+    (0.50, 0.30, 0.75, "II", 1.0, "E"),    # §11.6: S_1 >= 0.75, Risk Category I to III -> E
+    (0.50, 0.30, 0.75, "IV", 1.5, "F"),    # §11.6: S_1 >= 0.75, Risk Category IV -> F
+    (0.50, 0.30, 0.74, "II", 1.0, "D"),    # S_1 < 0.75: the tables govern
+    (0.10, 0.25, 0.20, "IV", 1.5, "D"),    # 11.6-2 IV, 0.20 <= S_D1: printed cell blank, D (see the module note)
+    (0.25, 0.05, 0.10, "III", 1.25, "B"),  # 11.6-1, I/II/III column: 0.167 <= 0.25 < 0.33 -> B
+])
+def test_sdc_at_table_boundaries(sds, sd1, s1, rc, ie, expected):
+    assert seismic_design_category(_criteria(sds, sd1, s1, rc, ie)) == expected
+
+
+def test_sdc_column_from_importance_factor_without_risk_category():
+    # Table 1.5-2: I_e = 1.50 only for Risk Category IV. S_DS = 0.25: column IV -> C, column I to III -> B.
+    assert seismic_design_category(_criteria(0.25, 0.05, 0.10, None, 1.5)) == "C"
+    assert seismic_design_category(_criteria(0.25, 0.05, 0.10, None, 1.0)) == "B"
+
+
+def test_sdc_needs_s1():
+    with pytest.raises(ValueError, match="needs S_1"):
+        seismic_design_category(_criteria(s1=None))
+
+
+def test_determine_sdc_needs_a_known_risk_category():
+    with pytest.raises(ValueError, match="Unknown Risk Category"):
+        determine_seismic_design_category(0.5, 0.2, risk_category="V")
+    with pytest.raises(TypeError):
+        determine_seismic_design_category(0.5, 0.2)  # no default Risk Category
+
+
+# --- Table 1.5-2 (p. 5) and Table 12.2-1 (pp. 112-113) ---
+
+@pytest.mark.parametrize("rc, ie", [("I", 1.00), ("II", 1.00), ("III", 1.25), ("IV", 1.50)])
+def test_importance_factor_table_1_5_2(rc, ie):
+    assert seismic_importance_factor(rc) == ie
+
+
+@pytest.mark.parametrize("system, coefficients", [
+    ("rc_smf", (8.0, 3.0, 5.5)),      # C.5
+    ("rc_imf", (5.0, 3.0, 4.5)),      # C.6
+    ("rc_omf", (3.0, 3.0, 2.5)),      # C.7
+    ("steel_smf", (8.0, 3.0, 5.5)),   # C.1
+    ("steel_imf", (4.5, 3.0, 4.0)),   # C.3
+    ("steel_omf", (3.5, 3.0, 3.0)),   # C.4
+    ("steel_ebf", (8.0, 2.0, 4.0)),   # B.1
+    ("steel_brbf", (8.0, 2.5, 5.0)),  # B.26
+])
+def test_r_omega_cd_of_table_12_2_1(system, coefficients):
+    assert seismic_system_coefficients(system) == coefficients
+
+
+@pytest.mark.parametrize("system, row, statuses", [
+    ("rc_smf", "C.5", ("not_limited", "not_limited", "not_limited", "not_limited", "not_limited")),
+    ("rc_imf", "C.6", ("not_limited", "not_limited", "not_permitted", "not_permitted", "not_permitted")),
+    ("rc_omf", "C.7", ("not_limited", "not_permitted", "not_permitted", "not_permitted", "not_permitted")),
+])
+def test_concrete_moment_frame_limitations(system, row, statuses):
+    for sdc, status in zip("BCDEF", statuses):
+        limitation = system_limitations(system, sdc)
+        assert (limitation.table_row, limitation.status, limitation.footnote) == (row, status, None)
+    assert limitation.reference == f"ASCE 7-22 Table 12.2-1 row {row} (p. 113)"
+
+
+def test_sdc_a_is_outside_table_12_2_1():
+    # §11.7 (p. 108): SDC A structures need only comply with §1.4; the table has no SDC A column.
+    assert system_limitations("rc_omf", "A").status == "not_applicable"
+
+
+def test_steel_imf_height_limit_with_footnote_k():
+    # C.3, SDC D: 35 ft with footnote k (§12.2.5.7); E: NP with footnote k.
+    within = system_limitations("steel_imf", "D", 30.0, units="kip, ft")
+    assert (within.status, within.height_limit_ft, within.within_height_limit) == ("height_limit", 35.0, True)
+    assert (within.footnote, within.footnote_clause) == ("k", "§12.2.5.7")
+    over = system_limitations("steel_imf", "d", 12.0, units="kN, m")  # 12 m = 39.37 ft > 35 ft
+    assert over.hn_ft == pytest.approx(12.0 / 0.3048)
+    assert over.within_height_limit is False
+    assert (system_limitations("steel_imf", "E").status, system_limitations("steel_imf", "E").footnote) == (
+        "not_permitted", "k")
+
+
+def test_braced_frame_height_limits_and_column_footnotes():
+    # B.26: SDC D and E 160 ft (column footnote e), SDC F 100 ft (footnote f), both §12.2.5.4; B.1 the same.
+    for system in ("steel_brbf", "steel_ebf"):
+        d, f = system_limitations(system, "D"), system_limitations(system, "F")
+        assert (d.height_limit_ft, d.footnote, d.footnote_clause) == (160.0, "e", "§12.2.5.4")
+        assert (f.height_limit_ft, f.footnote, f.within_height_limit) == (100.0, "f", None)
+    assert system_limitations("steel_omf", "D").footnote_clause == "§12.2.5.6"  # C.4, footnote l
+
+
+def test_limitation_inputs_are_checked():
+    with pytest.raises(ValueError, match="units"):
+        system_limitations("rc_smf", "D", 100.0)
+    with pytest.raises(ValueError, match="no Table 12.2-1 limitations"):
+        system_limitations("all_other", "D")
+    with pytest.raises(ValueError, match="A to F"):
+        system_limitations("rc_smf", "G")
+
+
+def test_height_limit_table_covers_every_tabulated_system():
+    assert set(SYSTEM_HEIGHT_LIMITS) == set(SEISMIC_SYSTEM_COEFFICIENTS)
+
+
+# --- Per-direction SeismicParameters (plan D1, D2) ---
+
+def test_builder_gives_each_direction_its_system():
+    criteria = _criteria()
+    px, py = seismic_parameters(criteria, "x"), seismic_parameters(criteria, "Y", method=2)
+    assert (px.r_factor, px.redundancy_factor, px.system_type) == (8.0, 1.3, "rc_smf")
+    assert (py.r_factor, py.redundancy_factor, py.system_type) == (5.0, 1.0, "rc_imf")
+    assert (px.sds, px.sd1, px.s1, px.importance_factor, px.risk_category) == (1.0, 0.6, 0.5, 1.0, "II")
+
+
+def test_builder_refuses_seismic_values_and_missing_directions():
+    criteria = _criteria(systems={"x": SMF})
+    with pytest.raises(ValueError, match="not run options"):
+        seismic_parameters(criteria, "x", r_factor=5.0)
+    with pytest.raises(ValueError, match=r"systems\['y'\]"):
+        seismic_parameters(criteria, "y")
+    with pytest.raises(ValueError, match="'x' or 'y'"):
+        seismic_parameters(criteria, "z")
+
+
+def test_site_class_is_needed_only_by_the_sds_cap():
+    params = seismic_parameters(_criteria(), "y", apply_sds_cap=True, num_stories=3)  # rho = 1.0 passes Item 4
+    assert params.site_class is None
+    with pytest.raises(ValueError, match="Item 5"):
+        check_sds_cap_eligibility(params, period=0.4)
+    capped = seismic_parameters(_criteria(site_class="d"), "y", num_stories=3)
+    assert capped.site_class == "D"
+    assert check_sds_cap_eligibility(capped, period=0.4)[0] is True  # rho = 1.0, R = 5, Risk Category II

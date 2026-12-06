@@ -7,6 +7,41 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Added
+- **Values from the project seismic criteria (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M1, 5 December 2026):** new
+  module `codes/asce7_seismic_criteria.py`, exported:
+  - `seismic_design_category(criteria)`: ASCE 7-22 §11.6 (p. 108) from a `struct_core.SeismicCriteria`. S_1 is
+    required. Without a Risk Category, I_e selects the table column (Table 1.5-2 gives 1.50 to Risk Category IV
+    only).
+  - `system_limitations(system_type, sdc, hn=None, units=...)` and `SystemLimitation`: the Table 12.2-1 limitation
+    and structural height limit (§12.2.1, pp. 111-113) of the eight systems of `SEISMIC_SYSTEM_COEFFICIENTS`
+    (`SYSTEM_HEIGHT_LIMITS`, with row and page, checked against the rendered table). Status `not_applicable` in
+    SDC A (§11.7), `not_limited`, `height_limit` (ft, compared with h_n in the model's units), or `not_permitted`.
+    A footnoted entry carries its footnote and clause (`TABLE_12_2_1_FOOTNOTE_CLAUSES`: e and f §12.2.5.4,
+    k §12.2.5.7, l §12.2.5.6), reported and not decided.
+  - `criteria_system(criteria, direction)` and `seismic_parameters(criteria, direction, **run_options)`: the system
+    of one direction and its `SeismicParameters`, with every seismic value from the criteria. Only the run options
+    of `SEISMIC_RUN_OPTIONS` may be added; a missing direction is a `ValueError` naming `systems['y']`.
+  - Test: `tests/test_seismic_criteria.py` (SDC at the table boundaries, I_e of Table 1.5-2, R, Omega_0, C_d and
+    limitations of Table 12.2-1, the per-direction builder).
+
+### Changed
+- `SeismicParameters.site_class` is optional (None by default, the true meaning "not given"): only the §12.8.1.3
+  S_DS cap needs it, and `check_sds_cap_eligibility` raises `ValueError` (item 5) when it reaches the site class
+  check without one. `tests/test_codes.py` updated for the new rule.
+- `IMPORTANCE_FACTORS` (Table 1.5-2) is imported from `struct_core.seismic_criteria`, its one definition.
+- The SDC tables are one data table (`_SDC_BY_SDS`, `_SDC_BY_SD1`) shared by `determine_seismic_design_category` and
+  `seismic_design_category`. The printed Table 11.6-2 (p. 108) leaves the Risk Category IV cell of the row
+  0.20 <= S_D1 blank; D is used, as before.
+
+### Fixed
+- `determine_seismic_design_category` had the parameter default `risk_category="II"` and mapped an unknown Risk
+  Category silently to "II" (hard rule 1). The Risk Category is now required and an unknown one raises `ValueError`.
+  All callers already passed it.
+- ASCE 7-16 clause numbers in `codes/asce7_seismic.py`: T_L is cited as Figures 22-14 to 22-17 through §11.4.5.2
+  (not §11.4.6, the MCE_R spectrum), S_DS and S_D1 as §11.4.4, S_1 as §11.4.3, and the site class as §11.4.2
+  (docstrings and the missing-T_L message).
+
+### Added
 - **Generators never delete loads they did not create (`ROADMAP.md` §2, 5 December 2026):** every point and
   distributed load that `apply_gravity_loads`, `apply_roof_loads`, `apply_lateral_seismic` (with its eccentric
   patterns), and `apply_lateral_wind` create carries the generator in `generated_by` (struct_core). A call whose
