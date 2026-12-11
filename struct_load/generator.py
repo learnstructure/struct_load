@@ -22,6 +22,7 @@ from struct_core import (
     Units,
     conversion_factor,
     criteria_hash,
+    get_unit_labels,
     parse_units,
 )
 
@@ -42,7 +43,12 @@ from .codes.asce7_snow import (
     calculate_flat_roof_snow_load,
     calculate_roof_live_load,
 )
-from .codes.asce7_tables import get_occupancy_live_load, lookup_occupancy
+from .codes.asce7_tables import (
+    get_occupancy_live_load,
+    lookup_occupancy,
+    minimum_seismic_partition_weight,
+    partition_exception_live_load,
+)
 from .codes.asce7_wind import (
     StoryWindResult,
     WindParameters,
@@ -458,6 +464,50 @@ def apply_elf_seismic_loads(
     return cases_created, elf_by_dir
 
 
+def _seismic_partition_pressure(
+    occupancy: str,
+    partition_weight: Optional[float],
+    specified_live_load: float,
+    specified_live_load_source: str,
+    units: Units,
+    messages: List[str],
+) -> Optional[float]:
+    """Partition pressure for the effective seismic weight (ASCE 7-22 §12.7.2 item 2), model pressure unit.
+
+    Item 2 applies where provision for partitions is made or is required by §4.3.2. A given
+    ``partition_weight`` > 0 is a provision made. §4.3.2 requires one for an occupancy with the table's
+    partition allowance whose ``specified_live_load`` (Table 4.3-1, without the partition allowance, or the
+    given ``custom_live_load``; model pressure unit) is below 80 psf (3.83 kPa, the §4.3.2 Exception);
+    ``specified_live_load_source`` names that source in the message. Where item 2 applies, the pressure is
+    the greater of ``partition_weight`` and the 10 psf (0.48 kPa) minimum, and ``messages`` reports when the
+    minimum is used. Otherwise it is None: no partition case.
+    """
+    if partition_weight is not None and partition_weight < 0.0:
+        raise ValueError(f"partition_weight = {partition_weight:g} is negative; give the partition weight "
+                         "(ASCE 7-22 §12.7.2 item 2) as a downward pressure magnitude in the model pressure unit.")
+    unit = get_unit_labels(units).pressure
+    if partition_weight is not None and partition_weight > 0.0:
+        reason = "a partition weight is given, so provision for partitions is made"
+    else:
+        exception = partition_exception_live_load(units)
+        if lookup_occupancy(occupancy).partition_psf <= 0.0 or (
+                specified_live_load > exception or math.isclose(specified_live_load, exception, rel_tol=1e-9)):
+            return None
+        reason = (f"§4.3.2 requires provision for partitions: {occupancy!r} occupancy, specified live load "
+                  f"({specified_live_load_source}) {specified_live_load:g} {unit} below "
+                  f"{exception:g} {unit}")
+    minimum = minimum_seismic_partition_weight(units)
+    clause = f"the ASCE 7-22 §12.7.2 item 2 minimum of {minimum:g} {unit} of floor area ({reason})"
+    if partition_weight is None:
+        messages.append(f"partition_weight was not given: {clause} is used for the effective seismic weight.")
+        return minimum
+    if partition_weight < minimum and not math.isclose(partition_weight, minimum, rel_tol=1e-9):
+        messages.append(f"partition_weight = {partition_weight:g} {unit} is below {clause}; {minimum:g} {unit} "
+                        "is used for the effective seismic weight.")
+        return minimum
+    return partition_weight
+
+
 class LoadGenerator:
     """
     Automated building load determination engine.
@@ -536,12 +586,14 @@ class LoadGenerator:
         ``occupancy`` selects the live load (ASCE 7-22 Table 4.3-1) unless ``custom_live_load`` is given;
         ``superimposed_dead`` is the floor dead load in the model pressure unit (0 for none). Neither is assumed.
 
-        Where the floor live load includes a partition allowance (ASCE 7-22 §4.3.2, e.g. offices), a
-        separate ``partition_case_id`` case carries the partition weight for the effective seismic
-        weight (§12.7.2 item 2): ``partition_weight`` (model pressure unit), or the 10 psf (0.48 kPa)
-        minimum when it is not given. The case is a seismic-weight case only; load combinations do
-        not include it (the partition allowance is already part of the live load). With
-        ``custom_live_load`` the partition weight must be given explicitly to be included.
+        A separate ``partition_case_id`` case carries the partition weight of the effective seismic
+        weight (ASCE 7-22 §12.7.2 item 2), which applies where provision for partitions is made (a given
+        ``partition_weight`` > 0, model pressure unit) or required by §4.3.2 (an occupancy with the table's
+        partition allowance, e.g. offices, whose specified live load (Table 4.3-1, without the partition
+        allowance, or ``custom_live_load``) is below 80 psf / 3.83 kPa). There the case carries the greater
+        of ``partition_weight`` and the 10 psf (0.48 kPa) minimum, and ``self.messages`` reports when the
+        minimum is used; elsewhere no case is made. The case is a seismic-weight case only; load
+        combinations do not include it.
 
         ``dead_case_id``, ``live_case_id``, and ``partition_case_id`` name the target patterns. A new ID
         creates a pattern of the right load type. An existing pattern (matched case-insensitively) must
@@ -550,6 +602,7 @@ class LoadGenerator:
         the same ID are refused, and so is self-weight when another pattern already carries it. The
         partition case created, if any, is ``self.partition_case``.
         """
+        self.messages = []
         model = self._unwrap_model(model_or_project)
         target_types = check_target_patterns(
             model,
@@ -587,6 +640,16 @@ class LoadGenerator:
             ll_pressure = get_occupancy_live_load(
                 occupancy, include_partitions=True, units=active_units
             )
+        # Partition pressure (ASCE 7-22 §12.7.2 item 2), checked before any load is applied. The §4.3.2
+        # Exception compares the specified live load: the table value without the partition allowance
+        if custom_live_load is not None:
+            specified_live_load, specified_source = custom_live_load, "custom_live_load"
+        else:
+            specified_live_load = get_occupancy_live_load(occupancy, include_partitions=False, units=active_units)
+            specified_source = "Table 4.3-1, without the partition allowance"
+        partition_weight = _seismic_partition_pressure(
+            occupancy, partition_weight, specified_live_load, specified_source, active_units, self.messages
+        )
 
         live_case = apply_floor_load_to_frame(
             model=model,
@@ -635,11 +698,6 @@ class LoadGenerator:
         )
 
         # 3. Partition weight for the effective seismic weight (ASCE 7-22 §12.7.2 item 2)
-        if partition_weight is None and custom_live_load is None and lookup_occupancy(occupancy).partition_psf > 0.0:
-            if active_units.length in ("in", "ft") or active_units.force in ("kip", "lbf"):
-                partition_weight = 10.0 * conversion_factor("lbf, ft", active_units, "pressure")
-            else:
-                partition_weight = 0.48 * conversion_factor("kN, m", active_units, "pressure")
         partition_case = None
         if partition_weight is not None and partition_weight > 0.0:
             partition_case = apply_floor_load_to_frame(

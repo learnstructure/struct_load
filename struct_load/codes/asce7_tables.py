@@ -238,15 +238,45 @@ def get_occupancy_live_load(
         Design uniform live load pressure in the active pressure unit
         (kPa for 'kN, m', ksf for 'kip, ft', psf for 'lbf, ft', ksi for 'kip, in').
     """
+    occ = lookup_occupancy(occupancy)
+    return _tabulated_pressure(
+        occ.uniform_psf + (occ.partition_psf if include_partitions else 0.0),
+        occ.uniform_kpa + (occ.partition_kpa if include_partitions else 0.0),
+        units,
+    )
+
+
+# ASCE 7-22 §12.7.2 item 2: where provision for partitions is made or required by §4.3.2, the effective seismic
+# weight includes the actual partition weight, but not less than 10 lb/ft² (0.48 kN/m²) of floor area.
+SEISMIC_PARTITION_MIN_PSF = 10.0
+SEISMIC_PARTITION_MIN_KPA = 0.48
+
+
+def minimum_seismic_partition_weight(units: Union[str, Any, dict]) -> float:
+    """The ASCE 7-22 §12.7.2 item 2 minimum partition weight, in the pressure unit of ``units``."""
+    return _tabulated_pressure(SEISMIC_PARTITION_MIN_PSF, SEISMIC_PARTITION_MIN_KPA, units)
+
+
+# ASCE 7-22 §4.3.2 Exception: a partition live load is not required where the minimum specified live load is
+# 80 lb/ft² (3.83 kN/m²) or greater.
+PARTITION_EXCEPTION_LIVE_PSF = 80.0
+PARTITION_EXCEPTION_LIVE_KPA = 3.83
+
+
+def partition_exception_live_load(units: Union[str, Any, dict]) -> float:
+    """The ASCE 7-22 §4.3.2 Exception live load (no partition provision at or above it), in the pressure unit of
+    ``units``."""
+    return _tabulated_pressure(PARTITION_EXCEPTION_LIVE_PSF, PARTITION_EXCEPTION_LIVE_KPA, units)
+
+
+def _tabulated_pressure(psf: float, kpa: float, units: Union[str, Any, dict]) -> float:
+    """A code pressure given in both unit families, converted from the value of the family of ``units`` (psf for
+    US customary units, kPa for SI), so each family gets the exact tabulated value."""
     from struct_core import conversion_factor, parse_units
     active_units = parse_units(units)
-    occ = lookup_occupancy(occupancy)
-    # Convert from the exact tabulated value of the matching unit family (psf for US, kPa for SI)
     if active_units.length in ("in", "ft") or active_units.force in ("kip", "lbf"):
-        load = occ.uniform_psf + (occ.partition_psf if include_partitions else 0.0)
-        return load * conversion_factor("lbf, ft", active_units, "pressure")
-    load = occ.uniform_kpa + (occ.partition_kpa if include_partitions else 0.0)
-    return load * conversion_factor("kN, m", active_units, "pressure")
+        return psf * conversion_factor("lbf, ft", active_units, "pressure")
+    return kpa * conversion_factor("kN, m", active_units, "pressure")
 
 
 def calculate_live_load_reduction(

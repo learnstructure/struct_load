@@ -65,8 +65,14 @@ from .codes.asce7_snow import (
 from .codes.asce7_tables import (
     OccupancyLiveLoad,
     calculate_live_load_reduction,
+    PARTITION_EXCEPTION_LIVE_KPA,
+    PARTITION_EXCEPTION_LIVE_PSF,
+    SEISMIC_PARTITION_MIN_KPA,
+    SEISMIC_PARTITION_MIN_PSF,
     get_occupancy_live_load,
     lookup_occupancy,
+    minimum_seismic_partition_weight,
+    partition_exception_live_load,
 )
 from .codes.asce7_wind import (
     StoryWindResult,
@@ -115,6 +121,12 @@ __all__ = [
     "OccupancyLiveLoad",
     "lookup_occupancy",
     "get_occupancy_live_load",
+    "minimum_seismic_partition_weight",
+    "SEISMIC_PARTITION_MIN_PSF",
+    "SEISMIC_PARTITION_MIN_KPA",
+    "partition_exception_live_load",
+    "PARTITION_EXCEPTION_LIVE_PSF",
+    "PARTITION_EXCEPTION_LIVE_KPA",
     "calculate_live_load_reduction",
     # Combinations
     "EV_OMITTED_MESSAGE",

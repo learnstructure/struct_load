@@ -5,8 +5,14 @@ Building code modules for struct_load (ASCE 7, IBC, ACI 318).
 from .asce7_tables import (
     OccupancyLiveLoad,
     calculate_live_load_reduction,
+    PARTITION_EXCEPTION_LIVE_KPA,
+    PARTITION_EXCEPTION_LIVE_PSF,
+    SEISMIC_PARTITION_MIN_KPA,
+    SEISMIC_PARTITION_MIN_PSF,
     get_occupancy_live_load,
     lookup_occupancy,
+    minimum_seismic_partition_weight,
+    partition_exception_live_load,
 )
 from .asce7_combinations import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE, generate_asce7_combinations
 from .asce7_seismic import (
@@ -40,6 +46,12 @@ __all__ = [
     "OccupancyLiveLoad",
     "lookup_occupancy",
     "get_occupancy_live_load",
+    "minimum_seismic_partition_weight",
+    "SEISMIC_PARTITION_MIN_PSF",
+    "SEISMIC_PARTITION_MIN_KPA",
+    "partition_exception_live_load",
+    "PARTITION_EXCEPTION_LIVE_PSF",
+    "PARTITION_EXCEPTION_LIVE_KPA",
     "calculate_live_load_reduction",
     "EV_OMITTED_MESSAGE",
     "EV_SDC_B_MESSAGE",

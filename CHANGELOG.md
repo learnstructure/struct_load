@@ -6,6 +6,28 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Fixed
+- **Partition weight below the ASCE 7-22 minimum (ROADMAP §1c, 10 December 2026).** `LoadGenerator.apply_gravity_loads`
+  used a given `partition_weight` as given, so a value below 10 psf lowered the effective seismic weight W below the
+  minimum of ASCE 7-22 §12.7.2 item 2 (p. 123). Item 2 applies where provision for partitions is made or is
+  required by §4.3.2 (p. 13). A given `partition_weight` > 0 is a provision made, for every occupancy and also with
+  `custom_live_load`. §4.3.2 requires one for an occupancy with the table's partition allowance (`office`) whose
+  specified live load (Table 4.3-1, without the partition allowance, or `custom_live_load`) is below 80 psf
+  (3.83 kPa, the §4.3.2 Exception). Where item 2
+  applies, the partition case carries the greater of `partition_weight` and the minimum, and the minimum when
+  `partition_weight` is omitted or 0. `messages` (reset at the start of the call) reports when the minimum is used,
+  with the clause, the reason, and both values. Elsewhere no partition case is made. Before, an office with a
+  `custom_live_load` got no partition case unless `partition_weight` was given. A negative `partition_weight` is
+  refused with `ValueError`. The floor live load is unchanged.
+  - Added `SEISMIC_PARTITION_MIN_PSF` (10.0), `SEISMIC_PARTITION_MIN_KPA` (0.48),
+    `minimum_seismic_partition_weight(units)`, `PARTITION_EXCEPTION_LIVE_PSF` (80.0),
+    `PARTITION_EXCEPTION_LIVE_KPA` (3.83), and `partition_exception_live_load(units)` to `codes/asce7_tables.py`,
+    exported from `struct_load` and `struct_load.codes`. They replace the literals in `generator.py`. The unit-family conversion of tabulated
+    pressures (psf for US customary units, kPa for SI) is one helper, `_tabulated_pressure`, which
+    `get_occupancy_live_load` also uses.
+  - The rule is in `_seismic_partition_pressure` (`generator.py`). Tests in `tests/test_partition_minimum.py`;
+    `README.md` updated.
+
 ### Added
 - **Response spectrum scale factor check (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M3, 6 December 2026):**
   - Added and exported `check_rsa_design_scale_factor(criteria, direction, scale_factor, units, *, case_id=None)` (`codes/asce7_seismic_criteria.py`): verifies `scale_factor == g * I_e / R` for that direction's `SeismicSystem` (ASCE 7-22 §12.9.1.2) and raises `ValueError` naming the implied `R/I_e` when a design-level RSA case uses a different scale factor. Updated `README.md`, `tests/fixtures/equal_mass_baseline.json`, `tests/test_rsa_accidental_torsion.py`, and `tests/test_seismic_criteria.py`.
