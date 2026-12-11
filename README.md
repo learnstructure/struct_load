@@ -22,6 +22,7 @@ A building code load determination and management package for the [Structural En
   - Maps floor surface pressures directly from `struct_core.AreaLoad` onto perimeter supporting beams.
   - **One-way slabs**: tributary strips ($w = q \cdot S/2$) applied to beams perpendicular to span axis; parallel beams receive 0 load.
   - **Two-way slabs**: 45° yield-line distribution. Computes triangular equivalent uniform loads on short beams and trapezoidal equivalent uniform loads on long beams.
+  - Line loads and loaded floor areas keep full precision in any unit system. Beam lines and panel grid lines are found by grouping plan coordinates that lie within the `tolerance` argument (model length unit) of each other.
 - **ASCE 7 & IBC Occupancy Live Loads**:
   - Full database of standard occupancies (Offices, Residential, Classrooms, Corridors, Retail, Storage, Assembly, Parking, Roof).
   - Built-in partition load allowances (15 psf / 0.72 kPa for offices).

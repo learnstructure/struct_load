@@ -7,7 +7,7 @@ Supports both 2D plane frames (gravity along -Y) and 3D space frames (gravity al
 from __future__ import annotations
 
 import math
-from typing import Any, Literal, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Literal, Dict, List, Optional, Sequence, Set, Tuple, Union
 from struct_core import (
     AreaLoad,
     DistributedLoad,
@@ -16,6 +16,8 @@ from struct_core import (
 )
 
 from .geometry import (
+    cluster_coordinates,
+    coordinate_index,
     detect_model_dimensionality,
     detect_stories,
     get_beam_elevation,
@@ -144,7 +146,7 @@ def distribute_two_way_slab(
         w_eq_short = pressure * (s / 3.0)
         w_eq_long = w_peak * (1.0 - (1.0 / (3.0 * (m ** 2))))
 
-    return round(w_peak, 4), round(w_eq_short, 4), round(w_eq_long, 4)
+    return w_peak, w_eq_short, w_eq_long
 
 
 def _distribute_3d_floor_panels(
@@ -183,34 +185,28 @@ def _distribute_3d_floor_panels(
         if not elev_beams:
             continue
 
-        x_beams: Dict[Tuple[float, float, float], Any] = {}
-        y_beams: Dict[Tuple[float, float, float], Any] = {}
-        all_x = set()
-        all_y = set()
-
+        # Plan grid lines: beam end coordinates grouped within ``tolerance`` (model length unit).
+        # Beams are keyed by grid-line indices, so the grouping does not depend on the unit.
+        end_nodes = []
         for b in elev_beams:
             n1 = nodes_map.get(b.start_node)
             n2 = nodes_map.get(b.end_node)
-            if not n1 or not n2:
-                continue
-            x1, y1 = round(float(n1.x), 2), round(float(n1.y), 2)
-            x2, y2 = round(float(n2.x), 2), round(float(n2.y), 2)
-            all_x.update([x1, x2])
-            all_y.update([y1, y2])
+            if n1 and n2:
+                end_nodes.append((b, n1, n2))
+        sorted_x = cluster_coordinates([float(n.x) for _, n1, n2 in end_nodes for n in (n1, n2)], tolerance)
+        sorted_y = cluster_coordinates([float(n.y) for _, n1, n2 in end_nodes for n in (n1, n2)], tolerance)
 
-            if abs(y1 - y2) <= tolerance and abs(x1 - x2) > tolerance:
-                y_pos = round((y1 + y2) / 2.0, 2)
-                min_x = min(x1, x2)
-                max_x = max(x1, x2)
-                x_beams[(y_pos, min_x, max_x)] = b
-            elif abs(x1 - x2) <= tolerance and abs(y1 - y2) > tolerance:
-                x_pos = round((x1 + x2) / 2.0, 2)
-                min_y = min(y1, y2)
-                max_y = max(y1, y2)
-                y_beams[(x_pos, min_y, max_y)] = b
-
-        sorted_x = sorted(list(all_x))
-        sorted_y = sorted(list(all_y))
+        x_beams: Dict[Tuple[int, int, int], Any] = {}
+        y_beams: Dict[Tuple[int, int, int], Any] = {}
+        for b, n1, n2 in end_nodes:
+            ix1 = coordinate_index(float(n1.x), sorted_x, tolerance)
+            ix2 = coordinate_index(float(n2.x), sorted_x, tolerance)
+            iy1 = coordinate_index(float(n1.y), sorted_y, tolerance)
+            iy2 = coordinate_index(float(n2.y), sorted_y, tolerance)
+            if iy1 == iy2 and ix1 != ix2:
+                x_beams[(iy1, min(ix1, ix2), max(ix1, ix2))] = b
+            elif ix1 == ix2 and iy1 != iy2:
+                y_beams[(ix1, min(iy1, iy2), max(iy1, iy2))] = b
 
         loaded_area_level = 0.0
         outline_area_level = 0.0
@@ -220,20 +216,16 @@ def _distribute_3d_floor_panels(
             x_left = sorted_x[ix]
             x_right = sorted_x[ix + 1]
             lx = x_right - x_left
-            if lx <= tolerance:
-                continue
 
             for iy in range(len(sorted_y) - 1):
                 y_bot = sorted_y[iy]
                 y_top = sorted_y[iy + 1]
                 ly = y_top - y_bot
-                if ly <= tolerance:
-                    continue
 
-                b_bot = x_beams.get((y_bot, x_left, x_right))
-                b_top = x_beams.get((y_top, x_left, x_right))
-                b_left = y_beams.get((x_left, y_bot, y_top))
-                b_right = y_beams.get((x_right, y_bot, y_top))
+                b_bot = x_beams.get((iy, ix, ix + 1))
+                b_top = x_beams.get((iy + 1, ix, ix + 1))
+                b_left = y_beams.get((ix, iy, iy + 1))
+                b_right = y_beams.get((ix + 1, iy, iy + 1))
 
                 k = sum(1 for b in (b_bot, b_top, b_left, b_right) if b is not None)
                 if k >= 2:
@@ -259,7 +251,7 @@ def _distribute_3d_floor_panels(
                     for elem in (b_left, b_right):
                         beam_loads[elem.id] = beam_loads.get(elem.id, 0.0) + w_y
 
-        loaded_areas_by_elev[elev] = round(loaded_area_level, 4)
+        loaded_areas_by_elev[elev] = loaded_area_level
         if outline_area_level > tolerance:
             if loaded_area_level < outline_area_level - 1e-4:
                 if not allow_partial_floor:
@@ -277,6 +269,16 @@ def _distribute_3d_floor_panels(
                 unloaded_beams.append(b.id)
 
     return beam_loads, loaded_areas_by_elev, unloaded_beams
+
+
+def _one_way_tributary_widths(coords: Sequence[float]) -> List[float]:
+    """Tributary width of each beam line at ``coords`` (ascending): half the distance to each neighbour."""
+    widths = []
+    for i, c in enumerate(coords):
+        w_left = (c - coords[i - 1]) / 2.0 if i > 0 else 0.0
+        w_right = (coords[i + 1] - c) / 2.0 if i < len(coords) - 1 else 0.0
+        widths.append(w_left + w_right)
+    return widths
 
 
 def _distribute_3d_one_way(
@@ -326,36 +328,22 @@ def _distribute_3d_one_way(
         if span_dir == "y":
             # Slab spans along Y, supported by beams running along X (dx > dy)
             supporting = [b for b in level_beams if b[3] > b[4] and b[3] > tolerance]
-            coords = sorted({round((b[1].y + b[2].y) / 2.0, 4) for b in supporting})
+            coords = cluster_coordinates([(b[1].y + b[2].y) / 2.0 for b in supporting], tolerance)
             if not coords:
                 continue
-            trib_map = {}
-            for i, y_coord in enumerate(coords):
-                w_left = (y_coord - coords[i - 1]) / 2.0 if i > 0 else 0.0
-                w_right = (coords[i + 1] - y_coord) / 2.0 if i < len(coords) - 1 else 0.0
-                trib_map[y_coord] = w_left + w_right
-
+            trib = _one_way_tributary_widths(coords)
             for elem, ns, ne, dx, dy in supporting:
-                y_c = round((ns.y + ne.y) / 2.0, 4)
-                w_trib = trib_map.get(y_c, 0.0)
-                beam_loads[elem.id] = pressure * w_trib
+                beam_loads[elem.id] = pressure * trib[coordinate_index((ns.y + ne.y) / 2.0, coords, tolerance)]
 
         elif span_dir == "x":
             # Slab spans along X, supported by beams running along Y (dy > dx)
             supporting = [b for b in level_beams if b[4] > b[3] and b[4] > tolerance]
-            coords = sorted({round((b[1].x + b[2].x) / 2.0, 4) for b in supporting})
+            coords = cluster_coordinates([(b[1].x + b[2].x) / 2.0 for b in supporting], tolerance)
             if not coords:
                 continue
-            trib_map = {}
-            for i, x_coord in enumerate(coords):
-                w_left = (x_coord - coords[i - 1]) / 2.0 if i > 0 else 0.0
-                w_right = (coords[i + 1] - x_coord) / 2.0 if i < len(coords) - 1 else 0.0
-                trib_map[x_coord] = w_left + w_right
-
+            trib = _one_way_tributary_widths(coords)
             for elem, ns, ne, dx, dy in supporting:
-                x_c = round((ns.x + ne.x) / 2.0, 4)
-                w_trib = trib_map.get(x_c, 0.0)
-                beam_loads[elem.id] = pressure * w_trib
+                beam_loads[elem.id] = pressure * trib[coordinate_index((ns.x + ne.x) / 2.0, coords, tolerance)]
 
     return beam_loads
 
@@ -451,7 +439,7 @@ def apply_floor_load_to_frame(
                         element_id=eid,
                         wx=0.0,
                         wy=0.0,
-                        wz=round(-float(w_val), 4),
+                        wz=-float(w_val),
                     )
                 )
             lc = LoadCase(
@@ -484,7 +472,7 @@ def apply_floor_load_to_frame(
                         element_id=eid,
                         wx=0.0,
                         wy=0.0,
-                        wz=round(-float(w_val), 4),
+                        wz=-float(w_val),
                     )
                 )
             return LoadCase(
@@ -525,9 +513,9 @@ def apply_floor_load_to_frame(
         element_loads.append(
             DistributedLoad(
                 element_id=elem.id,
-                wx=round(wx, 4),
-                wy=round(wy, 4),
-                wz=round(wz, 4),
+                wx=wx,
+                wy=wy,
+                wz=wz,
             )
         )
 
@@ -690,14 +678,14 @@ def distribute_area_loads_to_beams(
                             # X-beams span lx (long side) -> w_eq_long
                             w_line = w_eq_short if orientation == "y" else w_eq_long
 
-                    if abs(w_line) > 1e-6:
+                    if w_line != 0.0:  # zero for a beam parallel to a one-way span or a zero span
                         if is_3d:
                             new_element_loads.append(
                                 DistributedLoad(
                                     element_id=elem.id,
                                     wx=0.0,
                                     wy=0.0,
-                                    wz=round(-w_line, 4),
+                                    wz=-w_line,
                                 )
                             )
                         else:
@@ -705,7 +693,7 @@ def distribute_area_loads_to_beams(
                                 DistributedLoad(
                                     element_id=elem.id,
                                     wx=0.0,
-                                    wy=round(-w_line, 4),
+                                    wy=-w_line,
                                 )
                             )
 

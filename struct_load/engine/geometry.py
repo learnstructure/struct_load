@@ -10,6 +10,33 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from struct_core import Node, StructuralModel
 
 
+def cluster_coordinates(values: Sequence[float], tolerance: float) -> List[float]:
+    """
+    Group coordinate values that lie within ``tolerance`` of each other.
+
+    The values are sorted. A value starts a new group when it is more than ``tolerance`` above the first
+    value of the current group. Returns the first (smallest) value of each group, in ascending order.
+    ``tolerance`` is in the model length unit.
+    """
+    unique: List[float] = []
+    for v in sorted(values):
+        if not unique or abs(v - unique[-1]) > tolerance:
+            unique.append(v)
+    return unique
+
+
+def coordinate_index(value: float, grid: Sequence[float], tolerance: float) -> int:
+    """
+    Return the index of the group in ``grid`` (from ``cluster_coordinates``) that ``value`` belongs to.
+
+    Raises ``ValueError`` when no grid value lies within ``tolerance`` (model length unit) of ``value``.
+    """
+    for idx, g in enumerate(grid):
+        if abs(value - g) <= tolerance:
+            return idx
+    raise ValueError(f"Coordinate {value} did not match any grid coordinate within {tolerance}.")
+
+
 def detect_model_dimensionality(model: StructuralModel, tolerance: float = 1e-4) -> str:
     """
     Detect whether a structural model is 2D (plane frame in X-Y or X-Z) or 3D (space frame in X-Y-Z).

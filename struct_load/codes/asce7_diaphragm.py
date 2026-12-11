@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from struct_core import StructuralModel, node_elevation
 
+from ..engine.geometry import cluster_coordinates, coordinate_index
+
 _RIGID_SLAB_TYPES = frozenset({
     "concrete_slab",
     "concrete",
@@ -138,29 +140,13 @@ def _elevated_floors(model: StructuralModel) -> List[Tuple[str, float, List[Any]
     return all_floors
 
 
-def _cluster_coords(vals: Sequence[float], tol: float = 1e-4) -> List[float]:
-    ordered = sorted(vals)
-    unique: List[float] = []
-    for v in ordered:
-        if not unique or abs(v - unique[-1]) > tol:
-            unique.append(v)
-    return unique
-
-
-def _coord_index(val: float, grid: Sequence[float], tol: float = 1e-4) -> int:
-    for idx, g in enumerate(grid):
-        if abs(val - g) <= tol:
-            return idx
-    raise ValueError(f"Coordinate {val} did not match any grid coordinate within {tol}.")
-
-
 def _check_floor_plan_grid(
     floor_nodes: Sequence[Any],
     floor_elems: Sequence[Any],
 ) -> Dict[str, Any]:
     """Inspect one elevated floor grid for span-to-depth, Type 2 corners, and Type 3 openings/area."""
-    xs = _cluster_coords([float(n.x) for n in floor_nodes])
-    ys = _cluster_coords([float(n.y) for n in floor_nodes])
+    xs = cluster_coordinates([float(n.x) for n in floor_nodes], tolerance=1e-4)
+    ys = cluster_coordinates([float(n.y) for n in floor_nodes], tolerance=1e-4)
     nx, ny = len(xs), len(ys)
     l_x = xs[-1] - xs[0] if nx >= 2 else 0.0
     l_y = ys[-1] - ys[0] if ny >= 2 else 0.0
@@ -177,8 +163,8 @@ def _check_floor_plan_grid(
     occ = [[False] * ny for _ in range(nx)]
     node_idx: Dict[Any, Tuple[int, int]] = {}
     for n in floor_nodes:
-        ix = _coord_index(float(n.x), xs)
-        iy = _coord_index(float(n.y), ys)
+        ix = coordinate_index(float(n.x), xs, tolerance=1e-4)
+        iy = coordinate_index(float(n.y), ys, tolerance=1e-4)
         occ[ix][iy] = True
         node_idx[n.id] = (ix, iy)
 

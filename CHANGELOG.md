@@ -7,6 +7,27 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Fixed
+- **Floor line loads rounded to 4 decimals of the model unit (ROADMAP §1c, 11 December 2026).**
+  `engine/tributary.py` rounded every `DistributedLoad` of `apply_floor_load_to_frame` and
+  `distribute_area_loads_to_beams`, the three values of `distribute_two_way_slab`, and `LoadCase.loaded_floor_area`
+  to 4 decimals. The error depended on the unit. In a kip-in model, 10 psf on a 10 ft width (0.0083333 kip/in)
+  became 0.0083 (0.4% low), and 1 psf on a 5 ft width (4.1667e-4 kip/in) became 0.0004 (4% low). These values now
+  keep full precision.
+  - Beam lines were found by rounding plan coordinates to 2 decimals (two-way panels) or 4 decimals (one-way
+    strips). Spans were then taken from the rounded coordinates: a 20 ft x 24 ft panel in metres
+    (6.096 m x 7.3152 m) was loaded as 6.10 m x 7.32 m. Two coordinates on either side of a rounding boundary fell
+    on different lines. A one-way beam line whose two segments had mid-points 5.000049 m and 5.000051 m gave the
+    second segment 0.0001 kN/m instead of 7.5 kN/m. A panel with corners at y = 5.00499 m and 5.00501 m was
+    reported as not closed. Coordinates are now grouped within the existing `tolerance` argument (model length
+    unit), and spans use the grouped coordinates without rounding.
+  - The grouping helper of the diaphragm check moved from `codes/asce7_diaphragm.py` (`_cluster_coords`,
+    `_coord_index`) to `engine/geometry.py` as `cluster_coordinates(values, tolerance)` and
+    `coordinate_index(value, grid, tolerance)`, with the tolerance required. The diaphragm check passes its
+    tolerance of 1e-4 explicitly, so its results are unchanged.
+  - `distribute_area_loads_to_beams` skipped a line load with `abs(w_line) <= 1e-6` in the model unit, without a
+    message. In kip-in, 0.001 psf on a 20 ft x 25 ft two-way panel gives about 6e-7 kip/in, and all four beams got
+    no load. Only a line load of exactly zero is now skipped (a beam parallel to a one-way span, or a zero span).
+  - Tests in `tests/test_tributary_precision.py`; `README.md` updated.
 - **Partition weight below the ASCE 7-22 minimum (ROADMAP §1c, 10 December 2026).** `LoadGenerator.apply_gravity_loads`
   used a given `partition_weight` as given, so a value below 10 psf lowered the effective seismic weight W below the
   minimum of ASCE 7-22 §12.7.2 item 2 (p. 123). Item 2 applies where provision for partitions is made or is
