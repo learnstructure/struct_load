@@ -44,6 +44,9 @@ class RigidDiaphragmEligibility:
     max_span_to_depth: Optional[float] = None
     max_opening_ratio: Optional[float] = None
     max_story_area_change: Optional[float] = None
+    # Span-to-depth ratio of each elevated floor, by floor name (story name, or ``Level_i`` for an unnamed level);
+    # None for a floor with zero plan width or depth
+    floor_span_to_depth: Dict[str, Optional[float]] = field(default_factory=dict)
     clause: str = _CLAUSE
 
     @property
@@ -67,6 +70,7 @@ class RigidDiaphragmEligibility:
             "max_span_to_depth": self.max_span_to_depth,
             "max_opening_ratio": self.max_opening_ratio,
             "max_story_area_change": self.max_story_area_change,
+            "floor_span_to_depth": self.floor_span_to_depth,
             "conditions": self.conditions,
         }
 
@@ -96,8 +100,13 @@ def _base_elevation(model: StructuralModel) -> float:
     return 0.0
 
 
-def _elevated_floors(model: StructuralModel) -> List[Tuple[str, float, List[Any]]]:
-    """Return ``[(story_name, z, floor_nodes)]`` ordered bottom-to-top for elevated levels with >= 2 nodes."""
+def elevated_floors(model: StructuralModel) -> List[Tuple[str, float, List[Any]]]:
+    """
+    The elevated floors of a model as ``[(name, z, floor_nodes)]``, bottom to top: the joints above the base
+    (``base_elevation``, else the lowest support, else the lowest joint) grouped by elevation along the model's
+    vertical axis, within 1e-4 model length units. A level at a named story takes the story's name; other levels are
+    named ``Level_1``, ``Level_2``, ... A level with fewer than two joints is not a floor.
+    """
     base_z = _base_elevation(model)
     nodes = getattr(model, "nodes", None) or []
     elevated = [n for n in nodes if float(node_elevation(model, n)) > base_z + 1e-4]
@@ -439,7 +448,7 @@ def check_rigid_diaphragm_eligibility(
             "detail": f"Unrecognized slab_type {slab_type!r}; cannot confirm concrete slab or concrete-filled metal deck.",
         }
 
-    floors = _elevated_floors(model)
+    floors = elevated_floors(model)
     nodes_by_id = {n.id: n for n in (getattr(model, "nodes", None) or [])}
     elems = list(getattr(model, "elements", None) or [])
 
@@ -450,6 +459,7 @@ def check_rigid_diaphragm_eligibility(
         max_sd: Optional[float] = None
         max_open: Optional[float] = float(diaphragm_opening_ratio) if diaphragm_opening_ratio is not None else None
         max_story_chg: Optional[float] = None
+        floor_sd: Dict[str, Optional[float]] = {}
     else:
         floor_checks = []
         enclosed_areas: List[float] = []
@@ -466,6 +476,10 @@ def check_rigid_diaphragm_eligibility(
             enclosed_areas.append(fc_res["enclosed_area"])
 
         # 2. Span-to-depth <= 3
+        floor_sd = {
+            name: (None if fc_res["span_to_depth"] is None else round(fc_res["span_to_depth"], 6))
+            for (name, _, _), fc_res in zip(floors, floor_checks)
+        }
         degenerate = [fc_res for fc_res in floor_checks if fc_res["degenerate"]]
         ratios = [fc_res["span_to_depth"] for fc_res in floor_checks if fc_res["span_to_depth"] is not None]
         if degenerate or not ratios:
@@ -556,4 +570,5 @@ def check_rigid_diaphragm_eligibility(
         max_span_to_depth=max_sd,
         max_opening_ratio=max_open,
         max_story_area_change=max_story_chg,
+        floor_span_to_depth=floor_sd,
     )

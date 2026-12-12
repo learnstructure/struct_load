@@ -463,3 +463,22 @@ def test_rigid_diaphragm_eligibility_canonical_in_struct_load():
     elig_flex = check_rigid_diaphragm_eligibility(proj.model, slab_type="wood")
     assert elig_flex.eligible is False
     assert "diaphragm_construction" in elig_flex.failed_conditions
+
+
+def test_rigid_diaphragm_eligibility_reports_the_span_to_depth_ratio_of_each_floor():
+    from struct_load import check_rigid_diaphragm_eligibility
+
+    proj = _asymmetric_2story_project(with_diaphragms=False)
+    model = proj.model
+    for n in model.nodes:  # Roof plan 8 m x 2 m (the north roof joints move to y = 2 m)
+        if n.z == 7.0 and n.y == 6.0:
+            n.y = 2.0
+    # An unnamed level at z = 5 m with two joints on one line: zero plan depth
+    model.nodes += [Node(id=901, x=0.0, y=0.0, z=5.0), Node(id=902, x=8.0, y=0.0, z=5.0)]
+
+    elig = check_rigid_diaphragm_eligibility(model, slab_type="concrete_slab")
+
+    # 8 / 6 and 8 / 2 (ASCE 7-22 §12.3.1.2 limit 3, p. 117); None for zero plan depth
+    assert elig.floor_span_to_depth == {"Floor_1": 1.333333, "Level_1": None, "Roof": 4.0}
+    assert elig.to_dict()["floor_span_to_depth"] == elig.floor_span_to_depth
+    assert elig.conditions["span_to_depth_ratio"]["status"] == "fail"

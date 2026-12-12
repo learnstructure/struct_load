@@ -70,6 +70,15 @@ All notable changes to `struct_load` are recorded in this file. The format follo
     `README.md` updated.
 
 ### Added
+- **Span-to-depth ratio of each floor in the §12.3.1.2 checker (studio Phase 2 step C1, 11 December 2026).**
+  `RigidDiaphragmEligibility.floor_span_to_depth` (and `to_dict()`) gives the ratio of each elevated floor by floor
+  name (story name, or `Level_i`), None for zero plan width or depth; `max_span_to_depth` and the conditions are
+  unchanged. `struct_agent`'s `define_rigid_diaphragms` reports it per story. Test in `tests/test_diaphragms.py`.
+- **`elevated_floors` is public (C1 review, 11 December 2026).** The floor grouping of the §12.3.1.2 checker
+  (`codes/asce7_diaphragm.py`, was `_elevated_floors`) is exported from `struct_load` next to
+  `check_rigid_diaphragm_eligibility`, because `struct_agent`'s `define_rigid_diaphragms` uses it. Renamed at
+  every call site; no alias. Behaviour unchanged.
+
 - **Response spectrum scale factor check (`struct_core/SEISMIC_PARAMETERS_PLAN.md` M3, 6 December 2026):**
   - Added and exported `check_rsa_design_scale_factor(criteria, direction, scale_factor, units, *, case_id=None)` (`codes/asce7_seismic_criteria.py`): verifies `scale_factor == g * I_e / R` for that direction's `SeismicSystem` (ASCE 7-22 §12.9.1.2) and raises `ValueError` naming the implied `R/I_e` when a design-level RSA case uses a different scale factor. Updated `README.md`, `tests/fixtures/equal_mass_baseline.json`, `tests/test_rsa_accidental_torsion.py`, and `tests/test_seismic_criteria.py`.
 

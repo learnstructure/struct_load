@@ -4,7 +4,7 @@ and combination generation for the Structural Engineering Ecosystem.
 """
 
 from .codes.asce7_combinations import EV_OMITTED_MESSAGE, EV_SDC_B_MESSAGE, generate_asce7_combinations
-from .codes.asce7_diaphragm import RigidDiaphragmEligibility, check_rigid_diaphragm_eligibility
+from .codes.asce7_diaphragm import RigidDiaphragmEligibility, check_rigid_diaphragm_eligibility, elevated_floors
 from .codes.asce7_torsion import (
     RsaAccidentalTorsionPrep,
     build_eccentric_seismic_case,
@@ -145,6 +145,7 @@ __all__ = [
     # Diaphragm eligibility
     "RigidDiaphragmEligibility",
     "check_rigid_diaphragm_eligibility",
+    "elevated_floors",
     # Accidental torsion & torsional irregularity
     "diaphragm_perpendicular_dimension",
     "build_eccentric_seismic_case",
