@@ -7,6 +7,26 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Fixed
+- **Combination generation deleted manual combinations (ROADMAP §2 P1, step C5 of studio Phase 2, 11 December 2026).** `LoadGenerator.generate_combinations` ended with
+  `model.load_combinations = combs`, so every combination the engineer defined or imported was removed without a
+  message. New module `engine/generated_combinations.py`:
+  - `generate_asce7_combinations` marks every combination it creates `generated_by="combinations"`
+    (`COMBINATION_GENERATOR`).
+  - `merge_generated_combinations` replaces only the marked combinations of an earlier run and keeps every
+    unmarked one. A new ID equal to a kept one, compared without letter case as the generators match pattern IDs,
+    is refused before the model changes; the message lists the IDs and says how to delete or rename them (studio
+    *Model → Load Combinations…*; the agent has no tool for it). An unmarked combination is never taken for a
+    generated one from its ID or factors, so a project saved before the marker is refused on a clash too.
+  - `LoadGenerator.combination_merge` (`CombinationMerge`: `created`, `replaced`, `kept`) holds the IDs of the
+    latest run, and `messages` reports the kept and replaced combinations.
+- **No load type or direction guesses in combination generation (ROADMAP §2 P1, step C5 of studio Phase 2, 11 December 2026).** `generate_combinations` classified an
+  untyped pattern by its ID or name (`classify_load_case`) and took a wind or seismic pattern without a direction
+  for Y when its ID held `_y` or ended in `y` (an eccentric one from its eccentricity axis). It now reads
+  `load_type` and `direction` only; `untyped_patterns` and `undirected_lateral_patterns` (exported) return the IDs of the patterns without them, and
+  `check_combination_patterns` (exported) refuses an untyped pattern, or a wind
+  or seismic pattern without `x` or `y`, before anything changes, and names each pattern and where to set it.
+  `classify_load_case(allow_unknown=True)` stays as a suggestion for the user (studio Load Patterns dialog).
+  Tests: `tests/test_generated_combinations.py`; `tests/test_generator.py` types its patterns.
 - **Floor line loads rounded to 4 decimals of the model unit (ROADMAP §1c, 11 December 2026).**
   `engine/tributary.py` rounded every `DistributedLoad` of `apply_floor_load_to_frame` and
   `distribute_area_loads_to_beams`, the three values of `distribute_two_way_slab`, and `LoadCase.loaded_floor_area`

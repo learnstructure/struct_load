@@ -80,6 +80,12 @@ from .codes.asce7_wind import (
     calculate_kz,
     calculate_wind_forces,
 )
+from .engine.generated_combinations import (
+    CombinationMerge,
+    check_combination_patterns,
+    undirected_lateral_patterns,
+    untyped_patterns,
+)
 from .engine.geometry import (
     detect_model_dimensionality,
     detect_stories,
@@ -132,6 +138,10 @@ __all__ = [
     "EV_OMITTED_MESSAGE",
     "EV_SDC_B_MESSAGE",
     "generate_asce7_combinations",
+    "CombinationMerge",
+    "check_combination_patterns",
+    "undirected_lateral_patterns",
+    "untyped_patterns",
     # Diaphragm eligibility
     "RigidDiaphragmEligibility",
     "check_rigid_diaphragm_eligibility",

@@ -54,6 +54,13 @@ from .codes.asce7_wind import (
     WindParameters,
     calculate_wind_forces,
 )
+from .engine.generated_combinations import (
+    CombinationMerge,
+    check_combination_patterns,
+    lateral_axis,
+    merge_generated_combinations,
+    merge_messages,
+)
 from .engine.geometry import (
     detect_model_dimensionality,
     detect_stories,
@@ -527,6 +534,8 @@ class LoadGenerator:
         """
         self._units = parse_units(units) if units is not None else None
         self.messages: List[str] = []
+        # The combination IDs created, replaced, and kept by the latest generate_combinations run
+        self.combination_merge: Optional[CombinationMerge] = None
 
     @property
     def units(self) -> Optional[Units]:
@@ -1273,21 +1282,26 @@ class LoadGenerator:
     ) -> List[LoadCombination]:
         """
         Detect present load cases on the model and generate standard ASCE 7 / ACI 318 combinations.
-        Identifies Dead, Live, Roof Live, Snow, and multi-directional Wind / Seismic cases by their load type
-        (``struct_core.classify_load_case``), whatever their IDs, and the direction of a wind or seismic case
-        by its ``direction`` field. All dead-type cases ('dead' and 'super_dead') receive the dead-load factor.
-        Seismic parameters (S_DS, per-direction rho and Omega_0, SDC, and vertical_seismic_effect) are read
-        from ``Project.seismic_criteria`` per ASCE 7-22 Section 12.4.
+        Identifies Dead, Live, Roof Live, Snow, and multi-directional Wind / Seismic cases by their
+        ``load_type``, whatever their IDs, and the direction of a wind or seismic case by its ``direction``
+        ('x' or 'y'). Neither is guessed from the pattern ID or name: an untyped pattern, or a wind or seismic
+        pattern without a horizontal direction, is refused. All dead-type cases ('dead' and 'super_dead')
+        receive the dead-load factor. Seismic parameters (S_DS, per-direction rho and Omega_0, SDC, and
+        vertical_seismic_effect) are read from ``Project.seismic_criteria`` per ASCE 7-22 Section 12.4.
+
+        The new combinations carry ``generated_by='combinations'``. They replace the combinations of an
+        earlier run and keep every other combination of the model; a new ID equal to a kept one (without
+        letter case) is refused before the model changes. ``self.combination_merge`` holds the IDs created,
+        replaced, and kept; ``self.messages`` reports the kept and replaced ones.
         """
         model = self._unwrap_model(model_or_project)
+        check_combination_patterns(model, need_directions=True)
 
         ordered_cases = list(model.load_cases)
-        ordered_ids = [lc.id for lc in ordered_cases]
 
-        from struct_core import classify_load_case
-
-        # Categorize load cases using canonical classifier; record every omitted case in self.messages
+        # Categorize load cases by their stated load type; record every omitted case in self.messages
         self.messages = []
+        self.combination_merge = None
         dead_ids: List[Any] = []
         live_ids: List[Any] = []
         roof_live_id: Optional[Any] = None
@@ -1303,8 +1317,7 @@ class LoadGenerator:
 
         ecc_seismic_ids: List[Any] = []
         for lc in ordered_cases:
-            cat = classify_load_case(lc, allow_unknown=False)
-            if cat == "seismic":
+            if lc.load_type == "seismic":
                 ecc_ratio = getattr(lc, "eccentricity_ratio", None)
                 ecc_axis = getattr(lc, "eccentricity_axis", None)
                 ecc_sign = getattr(lc, "eccentricity_sign", None)
@@ -1323,9 +1336,7 @@ class LoadGenerator:
             )
 
         for lc in ordered_cases:
-            cat = classify_load_case(lc, allow_unknown=False)
-            l_dir = (getattr(lc, "direction", None) or "").strip().lstrip("+-").upper()
-            cid_str = str(lc.id).lower()
+            cat = lc.load_type
 
             if cat in ("dead", "super_dead"):
                 dead_ids.append(lc.id)
@@ -1348,10 +1359,7 @@ class LoadGenerator:
                         f"only one snow case is supported (already using {snow_id!r})."
                     )
             elif cat == "wind":
-                if l_dir in ("X", "Y"):
-                    is_y = l_dir == "Y"
-                else:
-                    is_y = "_y" in cid_str or cid_str.endswith("y")
+                is_y = lateral_axis(lc) == "Y"
                 if is_y:
                     if wind_y_id is None:
                         wind_y_id = lc.id
@@ -1378,12 +1386,7 @@ class LoadGenerator:
                     and ecc_axis in ("x", "y")
                     and ecc_sign in (1, -1)
                 )
-                if l_dir in ("X", "Y"):
-                    is_y = l_dir == "Y"
-                elif has_ecc:
-                    is_y = ecc_axis == "x"
-                else:
-                    is_y = "_y" in cid_str or cid_str.endswith("y")
+                is_y = lateral_axis(lc) == "Y"
 
                 if has_ecc:
                     if include_eccentric_seismic is False:
@@ -1442,7 +1445,8 @@ class LoadGenerator:
 
         if not dead_ids:
             raise ValueError(
-                "Dead load case not found. ASCE 7 / ACI 318 combinations require at least one defined dead load case (e.g. 'Dead', 'Gravity', or load_type='dead')."
+                "Dead load case not found. ASCE 7 / ACI 318 combinations require at least one load pattern of "
+                "load_type 'dead' or 'super_dead'."
             )
 
         use_ecc_x = eq_x_ecc_ids if include_eccentric_seismic else []
@@ -1484,7 +1488,8 @@ class LoadGenerator:
             vertical_seismic_effect=vse_val,
         )
 
-        model.load_combinations = combs
+        self.combination_merge = merge_generated_combinations(model, combs)
+        self.messages.extend(merge_messages(self.combination_merge))
         return combs
 
     @staticmethod

@@ -88,9 +88,9 @@ def test_generate_combinations_factors_every_dead_case():
 
     project = _build_test_frame()
     project.model.load_cases = [
-        LoadCase(id="DEAD", include_self_weight=True),
-        LoadCase(id="SuperDead"),
-        LoadCase(id="LIVE"),
+        LoadCase(id="DEAD", load_type="dead", include_self_weight=True),
+        LoadCase(id="SuperDead", load_type="super_dead"),
+        LoadCase(id="LIVE", load_type="live"),
     ]
     combs = LoadGenerator(units="kN, m").generate_combinations(project)
     by_id = {c.id: {f.load_case_id: f.factor for f in c.factors} for c in combs}

@@ -7,7 +7,10 @@ Fully supports Dead, Live, Roof Live, Snow, and multi-directional Wind and Seism
 from __future__ import annotations
 
 from typing import Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
-from struct_core import LoadCaseFactor, LoadCombination
+from struct_core import CombinationGeneratorName, LoadCaseFactor, LoadCombination
+
+# The marker of every combination this module creates (struct_core LoadCombination.generated_by)
+COMBINATION_GENERATOR: CombinationGeneratorName = "combinations"
 
 EV_OMITTED_MESSAGE = (
     "Vertical seismic load effect E_v was set to zero per the engineer's explicit vertical_seismic_effect='omit' "
@@ -352,7 +355,8 @@ def generate_asce7_combinations(
     Returns
     -------
     List[LoadCombination]
-        List of configured struct_core.LoadCombination objects.
+        List of configured struct_core.LoadCombination objects, each marked
+        ``generated_by='combinations'``.
     """
     if include_overstrength and omega_0 is None:
         raise ValueError("omega_0 (Table 12.2-1) is required when include_overstrength=True.")
@@ -383,7 +387,8 @@ def generate_asce7_combinations(
             if case_id is not None and abs(factor) > 1e-6
         ]
         kind_val = "service" if method == "ASD" else "strength"
-        combs.append(LoadCombination(id=cid, name=name, factors=factors, kind=kind_val, method=method))
+        combs.append(LoadCombination(id=cid, name=name, factors=factors, kind=kind_val, method=method,
+                                     generated_by=COMBINATION_GENERATOR))
 
     method = design_method.upper()
     D = "__DEAD__"
