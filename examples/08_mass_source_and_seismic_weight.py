@@ -75,20 +75,21 @@ def build_3story_building():
 
     # Superimposed Dead Load (SDL: finishes, MEP = 15 kN/m per beam)
     sdl_loads = [DistributedLoad(element_id=bid, wz=-15.0) for bid in beam_ids]
-    lc_dead = LoadCase(id="DEAD", name="Superimposed Dead Load", element_loads=sdl_loads)
+    lc_dead = LoadCase(id="DEAD", name="Superimposed Dead Load", load_type="super_dead", element_loads=sdl_loads)
 
     # General Office Live Load (LL = 12 kN/m per beam) - excluded from seismic weight per 12.7.2
     ll_loads = [DistributedLoad(element_id=bid, wz=-12.0) for bid in beam_ids]
-    lc_office_live = LoadCase(id="LIVE_OFFICE", name="Office Live Load", element_loads=ll_loads)
+    lc_office_live = LoadCase(id="LIVE_OFFICE", name="Office Live Load", load_type="live", element_loads=ll_loads)
 
     # Storage Live Load (Storage LL = 20 kN/m on 1st floor) - 25% included per Sec 12.7.2 Item 1
     storage_beam_ids = beam_ids[:2]
     storage_loads = [DistributedLoad(element_id=bid, wz=-20.0) for bid in storage_beam_ids]
-    lc_storage = LoadCase(id="STORAGE_LIVE", name="Heavy Storage Live Load", element_loads=storage_loads)
+    lc_storage = LoadCase(id="STORAGE_LIVE", name="Heavy Storage Live Load", load_type="storage_live",
+                          element_loads=storage_loads)
 
     # Partition Load (5 kN/m per beam) - 100% included per Sec 12.7.2 Item 2
     part_loads = [DistributedLoad(element_id=bid, wz=-5.0) for bid in beam_ids]
-    lc_partition = LoadCase(id="PARTITION", name="Floor Partitions", element_loads=part_loads)
+    lc_partition = LoadCase(id="PARTITION", name="Floor Partitions", load_type="partition", element_loads=part_loads)
 
     from struct_core import Story
     model = StructuralModel(
@@ -111,23 +112,19 @@ def main():
     model = build_3story_building()
     print(f"Building created with {len(model.nodes)} nodes and {len(model.elements)} elements.")
 
-    # 1. Standard ASCE 7-22 Mass Source using create_asce7_mass_source() helper:
-    # - 100% DEAD (SDL) + 100% Member self-weight
-    # - 25% STORAGE_LIVE (Section 12.7.2 Item 1)
-    # - 100% PARTITION (Section 12.7.2 Item 2)
-    # - 0% LIVE_OFFICE (General live load is excluded per ASCE 7-22 Section 12.7.2)
-    ms_asce7 = create_asce7_mass_source(
-        model=model,
-        dead_load_case_ids=["DEAD"],
-        storage_live_case_ids=["STORAGE_LIVE"],
-        partition_load_case_ids=["PARTITION"],
-        include_general_live=False,  # Code compliant: 0% general office live load
-        include_element_mass=True,
-    )
+    # 1. ASCE 7-22 Section 12.7.2 mass source, patterns selected by their load type (never by ID or name):
+    # - 100% DEAD (super_dead) + 100% member self-weight (element mass from density)
+    # - 25% STORAGE_LIVE (storage_live, Section 12.7.2 Item 1)
+    # - 100% PARTITION (partition, Section 12.7.2 Item 2)
+    # - LIVE_OFFICE (live) left out: general floor live load is not part of W; reported in messages
+    messages = []
+    ms_asce7 = create_asce7_mass_source(model=model, include_element_mass=True, messages=messages)
 
     print("\n[ASCE 7-22 Mass Source Factors]")
     for factor in ms_asce7.factors:
         print(f"  Load Case: {factor.load_case_id:<15} Factor: {factor.factor:.2f}")
+    for message in messages:
+        print(f"  {message}")
 
     res_asce7 = calculate_mass_source(model=model, mass_source=ms_asce7)
 

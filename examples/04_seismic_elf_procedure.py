@@ -212,7 +212,7 @@ def demo_model_derived_seismic_weight():
         dead_loads.append(DistributedLoad(element_id=eid, wz=-12.0))
 
     model.load_cases.append(
-        LoadCase(id="Dead", name="Superimposed Dead Load", element_loads=dead_loads)
+        LoadCase(id="Dead", name="Superimposed Dead Load", load_type="super_dead", element_loads=dead_loads)
     )
 
     # Use LoadGenerator to derive exact model seismic weight

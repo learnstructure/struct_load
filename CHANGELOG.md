@@ -7,6 +7,29 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Fixed
+- **The automatic §12.7.2 mass source picked patterns by name (ROADMAP §2 P1, step C6 before studio Phase 2 M4, 12 December 2026).** `create_asce7_mass_source`
+  sorted the patterns it was not given by substrings of their IDs ("dead", "sw", "sdl"; "part"; "stor"; "snow";
+  "equip"; "garden"). Dead patterns `DL` and `WALL` were left out of W, and a live pattern `Apartment` got 1.0 as a
+  partition. It sets the ELF seismic weight when no mass source is given (`generator.py`), the agent's default modal
+  mass source, and `define_mass_source(asce7_auto=True)`. It now reads `LoadCase.load_type` only (ASCE 7-22
+  §12.7.2): dead and super_dead 1.0; storage_live 0.25 (item 1); partition 1.0 (item 2); snow 0.15 where p_f
+  exceeds 45 psf (item 4, unchanged); fluid 1.0 (item 6, new; `fluid_case_ids`); live 0 (not part of W).
+  Equipment (item 3) and roof gardens (item 5) have no load type and come only from the IDs given.
+  - A category given as IDs uses exactly those, and a pattern named in a list is not selected again by its type.
+  - Refused, before anything is built: an ID that names no pattern (before, it was stored and
+    `calculate_mass_source` skipped it without a message); an ID given twice (counted twice before); a pattern
+    without a `load_type` that no list names (left out without a message before).
+  - New `messages` argument: each pattern left out of W is reported with the reason (general live; roof_live, wind,
+    seismic, temperature, soil, other; snow at p_f <= 45 psf; a typed pattern a given list leaves out). The ELF
+    paths (`_resolve_elf_weights`, `_resolve_diaphragm_masses`, `calculate_model_seismic_weight`) pass
+    `LoadGenerator.messages`.
+  - Member self-weight is counted once, as before: element mass from density with `include_element_mass=True`,
+    and `calculate_mass_source` skips the `is_self_weight` loads of the dead patterns.
+  - `calculate_self_weight` types its pattern `dead`, so the `DEAD` pattern that `apply_self_weight` creates
+    without a target is part of W (it had no load type).
+  Tests: `tests/test_asce7_mass_source_by_type.py`; `tests/test_mass_source.py` types its patterns. Examples 04 and
+  08 type their patterns, and example 08 and the README select by type (the README snippet passed
+  `storage_live_factor`, which never existed).
 - **Combination generation deleted manual combinations (ROADMAP §2 P1, step C5 of studio Phase 2, 11 December 2026).** `LoadGenerator.generate_combinations` ended with
   `model.load_combinations = combs`, so every combination the engineer defined or imported was removed without a
   message. New module `engine/generated_combinations.py`:

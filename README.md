@@ -41,18 +41,19 @@ A building code load determination and management package for the [Structural En
   - Calculates approximate fundamental period $T_a$, seismic response coefficient $C_s$, base shear $V = C_s W$, and vertical force distribution $F_x, F_y$ along building height.
   - $C_s$ Method 1 (Eq. 12.8-2) requires the multi-period spectrum (`sa_spectrum`); Method 2 (Eqs. 12.8-3 to 12.8-5) is the default. Eq. 12.8-7 is evaluated only when $S_1$ is supplied (`StoryForceResult.s1_bound_evaluated`). $T_a = 0.1N$ (Eq. 12.8-9) is accepted only for moment frames with $N \le 12$ and an average story height ≥ 10 ft (3 m).
 - **Mass Source & Effective Seismic Weight Engine (ASCE 7-22 Section 12.7.2)**:
-  - Full adherence to Section 12.7.2 specifications:
-    - Dead load and self-weight: 100% ($1.0D$).
-    - Storage live load: minimum 25% ($0.25 L_{\text{storage}}$, Section 12.7.2 Item 1). General office/residential live load is 0% (Item 1 exception b).
-    - Partition load: 100% of actual or minimum code partition allowance ($10\text{ psf}$ / $0.48\text{ kPa}$, Item 2).
-    - Permanent operating equipment: 100% ($1.0$, Item 3).
-    - Snow load: 15% included only when flat roof snow load $P_f > 45\text{ psf}$ ($2.16\text{ kN/m}^2$, Item 4).
-    - Roof gardens: 100% ($1.0$, Item 5).
+  - Section 12.7.2 factors, by the `load_type` of each pattern:
+    - Dead load and self-weight (`dead`, `super_dead`): 100% ($1.0D$).
+    - Storage live load (`storage_live`): minimum 25% ($0.25 L_{\text{storage}}$, Section 12.7.2 Item 1). General floor live load (`live`) is not part of W.
+    - Partition load (`partition`): 100% of actual or minimum code partition allowance ($10\text{ psf}$ / $0.48\text{ kPa}$, Item 2).
+    - Permanent operating equipment: 100% ($1.0$, Item 3); no load type, so only the patterns given in `equipment_case_ids`.
+    - Snow load (`snow`): 15% included only when flat roof snow load $P_f > 45\text{ psf}$ ($2.16\text{ kN/m}^2$, Item 4).
+    - Roof gardens: 100% ($1.0$, Item 5); no load type, so only the patterns given in `roof_garden_case_ids`.
+    - Fluids and bulk material (`fluid`): 100% ($1.0$, Item 6).
   - Commercial-grade mass source evaluation converting load cases into inertial mass ($m = \sum c_i W_i / g$). With `include_element_mass=True`, frame and shell loads flagged `is_self_weight` are skipped so element self-weight is counted once (`apply_gravity_loads` stores self-weight and superimposed dead as separate entries of the dead case).
   - `generate_combinations` applies the dead-load factor to every dead-type case (e.g. `DEAD` and `SuperDead`).
   - Supports frame self-masses ($\rho \cdot A \cdot L$), shell self-masses and `ShellLoad` pressures (lumped to corner nodes via `struct_core.geometry.shell_corner_weights`, CSI §10.11), assigned nodal added masses (`Node.added_mass`, six directional components: `ux`, `uy`, `uz`, `rx`, `ry`, `rz`), and load case forces (point loads, distributed loads, area loads, shell loads). Gravity and roof load generators (`apply_gravity_loads`, `apply_roof_loads`, `distribute_area_loads_to_beams`) apply to frame beams only, not shell elements.
   - Calculates per-direction above-base seismic weight $W_X, W_Y$, whole-model inertial mass $M_X, M_Y, M_Z$, directional Center of Mass $(X_{cm}, Y_{cm}, Z_{cm})$, and per-direction story masses and weights.
-  - `create_asce7_mass_source(model, ...)` factory automatically configures code-compliant mass source from model load cases.
+  - `create_asce7_mass_source(model, ...)` builds the §12.7.2 mass source from the `load_type` of each pattern, never from its ID or name; it sets the ELF seismic weight when no mass source is given. A category given as IDs (`storage_live_case_ids`, ...) uses exactly those. A pattern without a load type, an ID that names no pattern, and an ID given twice are refused. `messages` receives each pattern left out of W with the reason (general live; roof live, wind, seismic, temperature, soil, other; snow at $P_f \le 45$ psf).
   - Directly consumed by `fem2d` and `fem3d` adapters for modal and response spectrum dynamic analysis.
 - **Seismic Design Category & Lateral Procedures (ASCE 7-22 Chapters 11 & 12)**:
   - **SDC Determination (Section 11.6)**: Evaluates Risk Category (I–IV), $S_{DS}$, $S_{D1}$, and $S_1 \ge 0.75$ criteria per Tables 11.6-1 and 11.6-2 (Categories A through F). `seismic_design_category(criteria)` gives the SDC of a `struct_core.SeismicCriteria`; it requires `criteria.site` and $S_1$, and without a Risk Category $I_e$ selects the column ($I_e = 1.50$ only for Risk Category IV, Table 1.5-2). The printed Table 11.6-2 leaves the Risk Category IV cell of the row $0.20 \le S_{D1}$ blank; D is used.
@@ -192,12 +193,12 @@ from struct_load import (
 # Determine Seismic Design Category (Section 11.6) from Project.seismic_criteria
 sdc = seismic_design_category(project.seismic_criteria)  # e.g. "D"
 
-# Create ASCE 7-22 Section 12.7.2 mass source automatically
+# ASCE 7-22 Section 12.7.2 mass source from the load type of each pattern
+messages = []
 ms = create_asce7_mass_source(
     project.model,
-    storage_live_factor=0.25,   # Section 12.7.2 Item 1 (Storage Live)
-    general_live_factor=0.0,    # General Live is 0%
-    flat_roof_snow_pressure=1.2, # < 2.16 kPa (45 psf) -> 0% per Item 4
+    flat_roof_snow_pressure=1.2,  # < 2.16 kPa (45 psf) -> snow left out per Item 4
+    messages=messages,            # patterns left out of W, with the reason
 )
 res = calculate_mass_source(project.model, mass_source=ms)
 print(f"Seismic Weight (X/Y): {res.total_seismic_weight}, Center of Mass: {res.center_of_mass}")

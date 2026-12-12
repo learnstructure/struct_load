@@ -268,6 +268,7 @@ def calculate_self_weight(
     return LoadCase(
         id=load_case_id,
         name="Dead Load (Self-Weight)",
+        load_type="dead",
         element_loads=element_loads,
         shell_loads=shell_loads,
         include_self_weight=True,

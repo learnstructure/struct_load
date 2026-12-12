@@ -232,6 +232,7 @@ def _resolve_elf_weights(
                 include_element_mass=True,
                 include_added_mass=True,
                 units=active_units,
+                messages=messages,
             )
             ms_res = calculate_mass_source(model, mass_source=asce7_ms, units=active_units, base_elevation=base_elev)
             if not ms_res.above_base_seismic_weight:
@@ -295,6 +296,7 @@ def _resolve_diaphragm_masses(
                 include_element_mass=True,
                 include_added_mass=True,
                 units=active_units,
+                messages=messages,
             )
         diaph_ms_res = calculate_mass_source(model, mass_source=ms_target, units=active_units, base_elevation=base_elev)
     node_tot_masses = nodal_lumped_masses(
@@ -941,6 +943,7 @@ class LoadGenerator:
             include_element_mass=True,
             include_added_mass=True,
             units=active_units,
+            messages=self.messages,
         )
         ms_res = calculate_mass_source(
             model,

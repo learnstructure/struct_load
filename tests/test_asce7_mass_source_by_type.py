@@ -1,0 +1,162 @@
+"""C6: the automatic ASCE 7-22 §12.7.2 mass source selects patterns by LoadCase.load_type, never by ID or name.
+
+Effective seismic weight W (ASCE 7-22 §12.7.2, p. 123): dead load 1.0; item 1 storage live 0.25; item 2 partitions
+1.0; item 4 snow 0.15 where p_f exceeds 45 psf; item 6 fluids 1.0; general floor live load is not part of W.
+"""
+
+import pytest
+from struct_core import (
+    BeamElement,
+    ConcreteMaterial,
+    DistributedLoad,
+    LoadCase,
+    Node,
+    PointLoad,
+    Project,
+    RectangularSection,
+    StructuralModel,
+    Support,
+    conversion_factor,
+)
+from helpers import make_seismic_criteria
+from struct_load import LoadGenerator, apply_self_weight, calculate_mass_source, create_asce7_mass_source
+
+TYPED = [
+    ("DL", "dead"),
+    ("WALL", "dead"),
+    ("Dead", "dead"),
+    ("SDL_X", "super_dead"),
+    ("Apartment", "live"),
+    ("STOR", "storage_live"),
+    ("P", "partition"),
+    ("TANK", "fluid"),
+]
+
+
+def _patterns(types, units="kN, m"):
+    return StructuralModel(units=units, load_cases=[LoadCase(id=cid, load_type=t) for cid, t in types])
+
+
+def test_patterns_are_selected_by_load_type_not_by_id():
+    """Before C6: [('Dead', 1.0), ('SDL_X', 1.0), ('STOR', 0.25), ('Apartment', 1.0)...] from ID substrings; DL, WALL,
+    P, and TANK were left out and the live pattern Apartment became a partition ('part')."""
+    messages = []
+    ms = create_asce7_mass_source(_patterns(TYPED), messages=messages)
+    factors = {f.load_case_id: f.factor for f in ms.factors}
+    assert factors == {"DL": 1.0, "WALL": 1.0, "Dead": 1.0, "SDL_X": 1.0, "STOR": 0.25, "P": 1.0, "TANK": 1.0}
+    assert len(messages) == 1
+    assert "['Apartment'] (general floor live load is not part of W" in messages[0]
+
+
+def test_patterns_not_part_of_w_are_reported_with_the_reason():
+    types = [("D", "dead"), ("Lr", "roof_live"), ("W_X", "wind"), ("EQ_X", "seismic"), ("T", "temperature"),
+             ("H", "soil"), ("MISC", "other")]
+    messages = []
+    ms = create_asce7_mass_source(_patterns(types), messages=messages)
+    assert [f.load_case_id for f in ms.factors] == ["D"]
+    text = messages[0]
+    for cid, phrase in (("Lr", "roof live load"), ("W_X", "wind load"), ("EQ_X", "seismic load"),
+                        ("T", "temperature load"), ("H", "soil load"), ("MISC", "load type 'other'")):
+        assert f"['{cid}'] ({phrase} is not part of W" in text
+
+
+def test_explicit_ids_are_used_exactly_and_not_selected_again_by_type():
+    """A category given as IDs uses exactly those; a pattern named in a list is not counted again by its type."""
+    model = _patterns([("D", "dead"), ("PUMP", "dead"), ("STOR", "storage_live"), ("STOR2", "storage_live")])
+    messages = []
+    ms = create_asce7_mass_source(model, storage_live_case_ids=["STOR"], equipment_case_ids=["PUMP"],
+                                  messages=messages)
+    assert [(f.load_case_id, f.factor) for f in ms.factors] == [("D", 1.0), ("STOR", 0.25), ("PUMP", 1.0)]
+    assert "['STOR2'] (load type 'storage_live', but storage_live_case_ids was given without it)" in messages[0]
+
+
+def test_an_explicit_id_that_names_no_pattern_is_refused():
+    """Before C6 the ID went into the mass source and calculate_mass_source skipped it without a message."""
+    with pytest.raises(ValueError, match=r"storage_live_case_ids: 'STORAGE'"):
+        create_asce7_mass_source(_patterns(TYPED), storage_live_case_ids=["STORAGE"])
+
+
+def test_an_id_given_twice_is_refused():
+    with pytest.raises(ValueError, match="counted twice"):
+        create_asce7_mass_source(_patterns(TYPED), dead_load_case_ids=["DL"], equipment_case_ids=["DL"])
+
+
+def test_a_pattern_without_a_load_type_is_refused_unless_named():
+    model = StructuralModel(units="kN, m", load_cases=[LoadCase(id="DEAD", load_type="dead"), LoadCase(id="X1")])
+    with pytest.raises(ValueError, match=r"without a load_type: \['X1'\]"):
+        create_asce7_mass_source(model)
+    ms = create_asce7_mass_source(model, equipment_case_ids=["X1"])
+    assert [(f.load_case_id, f.factor) for f in ms.factors] == [("DEAD", 1.0), ("X1", 1.0)]
+
+
+@pytest.mark.parametrize(
+    "units, pf, factor",
+    [
+        ("lb, ft", 45.0, 0.0),
+        ("lb, ft", 45.05, 0.15),
+        ("kN, m", 45.0 * conversion_factor("lb, ft", "kN, m", "pressure"), 0.0),
+        ("kN, m", 45.05 * conversion_factor("lb, ft", "kN, m", "pressure"), 0.15),
+    ],
+)
+def test_snow_pattern_by_type_at_and_above_45_psf(units, pf, factor):
+    """Item 4: 0.15 where p_f exceeds 45 psf (2.1546 kN/m^2 converted); at 45 psf the snow is reported left out."""
+    messages = []
+    ms = create_asce7_mass_source(_patterns([("D", "dead"), ("ROOF_S", "snow")], units), flat_roof_snow_pressure=pf,
+                                  messages=messages)
+    assert {f.load_case_id: f.factor for f in ms.factors}.get("ROOF_S", 0.0) == factor
+    if factor == 0.0:
+        assert "['ROOF_S'] (p_f = " in messages[0] and "does not exceed 45 psf" in messages[0]
+    else:
+        assert not messages
+
+
+def test_self_weight_pattern_created_by_apply_self_weight_is_dead():
+    """apply_self_weight without a target creates the self-weight pattern; it is typed dead, so W includes it."""
+    model = _portal()
+    model.load_cases = []
+    apply_self_weight(model, units="kN, m")
+    assert [(lc.id, lc.load_type) for lc in model.load_cases] == [("DEAD", "dead")]
+    assert [f.load_case_id for f in create_asce7_mass_source(model).factors] == ["DEAD"]
+
+
+def _portal() -> StructuralModel:
+    """2D portal, 6 m bay, 3.5 m story; three 0.3 m x 0.3 m members of 23.56 kN/m^3 concrete."""
+    rc = dict(material_id="CONC", rebar_material_id="CONC", transverse_rebar_material_id="CONC", cover=0.04)
+    return StructuralModel(
+        units="kN, m",
+        nodes=[Node(id=1, x=0.0, y=0.0), Node(id=2, x=0.0, y=3.5), Node(id=3, x=6.0, y=3.5), Node(id=4, x=6.0, y=0.0)],
+        elements=[
+            BeamElement(id=1, start_node=1, end_node=2, section_id="S"),
+            BeamElement(id=2, start_node=2, end_node=3, section_id="S"),
+            BeamElement(id=3, start_node=4, end_node=3, section_id="S"),
+        ],
+        materials=[ConcreteMaterial(id="CONC", fc=27580.0, E=2.5e7, nu=0.2, unit_weight=23.56)],
+        sections=[RectangularSection(id="S", b=0.3, h=0.3, **rc)],
+        supports=[Support.fixed(node_id=1), Support.fixed(node_id=4)],
+        load_cases=[
+            LoadCase(id="DL", load_type="dead", element_loads=[DistributedLoad(element_id=2, wy=-20.0)],
+                     point_loads=[PointLoad(node_id=2, fy=-10.0)]),
+            LoadCase(id="WALL", load_type="dead", point_loads=[PointLoad(node_id=3, fy=-15.0)]),
+            LoadCase(id="Apartment", load_type="live", element_loads=[DistributedLoad(element_id=2, wy=-10.0)]),
+        ],
+    )
+
+
+# Hand value of W above the base: beam self-weight 23.56 x 0.09 x 6 = 12.7224 kN plus the upper halves of the two
+# columns 2 x 23.56 x 0.09 x 1.75 = 7.4214 kN; DL 20 x 6 + 10 = 130 kN; WALL 15 kN; Apartment (live) not included.
+W_HAND = 23.56 * 0.09 * 6.0 + 2 * 23.56 * 0.09 * 1.75 + 20.0 * 6.0 + 10.0 + 15.0
+
+
+def test_elf_seismic_weight_of_a_frame_with_a_dead_pattern_named_dl():
+    """Before C6 the ELF W held self-weight only: DL and WALL have no 'dead' in their IDs. The self-weight
+    materialized into DL is counted once (element mass from density; is_self_weight loads skipped)."""
+    model = _portal()
+    apply_self_weight(model, target_case_id="DL", units="kN, m")
+    assert any(dl.is_self_weight for dl in model.load_cases[0].element_loads)
+    project = Project(model=model, seismic_criteria=make_seismic_criteria(directions=("x",)))
+    gen = LoadGenerator()
+    case, _ = gen.apply_lateral_seismic(project, direction="x")
+    assert case.elf_record.seismic_weight == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN
+    assert any("['Apartment'] (general floor live load" in m for m in gen.messages)
+    res = calculate_mass_source(model, mass_source=create_asce7_mass_source(model), base_elevation=0.0)
+    assert res.total_seismic_weight["X"] == pytest.approx(W_HAND, rel=1e-9)

@@ -162,11 +162,13 @@ def test_asce7_mass_source_storage_vs_general_live():
     sec = RectangularSection(id="SEC", material_id="MAT", b=0.3, h=0.5)
     b1 = BeamElement(id="B1", start_node="N1", end_node="N2", section_id="SEC")
 
-    lc_dead = LoadCase(id="DEAD", element_loads=[DistributedLoad(element_id="B1", wy=-20.0)])
-    lc_office = LoadCase(id="LIVE_OFFICE", element_loads=[DistributedLoad(element_id="B1", wy=-10.0)])
-    lc_storage = LoadCase(id="STORAGE_LIVE", element_loads=[DistributedLoad(element_id="B1", wy=-30.0)])
-    lc_part = LoadCase(id="PARTITION", element_loads=[DistributedLoad(element_id="B1", wy=-5.0)])
-    lc_equip = LoadCase(id="EQUIPMENT", element_loads=[DistributedLoad(element_id="B1", wy=-8.0)])
+    lc_dead = LoadCase(id="DEAD", load_type="dead", element_loads=[DistributedLoad(element_id="B1", wy=-20.0)])
+    lc_office = LoadCase(id="LIVE_OFFICE", load_type="live",
+                         element_loads=[DistributedLoad(element_id="B1", wy=-10.0)])
+    lc_storage = LoadCase(id="STORAGE_LIVE", load_type="storage_live",
+                          element_loads=[DistributedLoad(element_id="B1", wy=-30.0)])
+    lc_part = LoadCase(id="PARTITION", load_type="partition", element_loads=[DistributedLoad(element_id="B1", wy=-5.0)])
+    lc_equip = LoadCase(id="EQUIPMENT", load_type="other", element_loads=[DistributedLoad(element_id="B1", wy=-8.0)])
 
     model = StructuralModel(
         units="kN, m",
@@ -177,8 +179,8 @@ def test_asce7_mass_source_storage_vs_general_live():
         load_cases=[lc_dead, lc_office, lc_storage, lc_part, lc_equip],
     )
 
-    # Auto-detect mass source without snow
-    ms = create_asce7_mass_source(model, include_element_mass=False)
+    # Patterns selected by load type; equipment (item 3) has no load type and is given by ID
+    ms = create_asce7_mass_source(model, equipment_case_ids=["EQUIPMENT"], include_element_mass=False)
 
     factors_dict = {f.load_case_id: f.factor for f in ms.factors}
 
@@ -214,8 +216,8 @@ def test_asce7_mass_source_snow_threshold():
     sec = RectangularSection(id="SEC", material_id="MAT", b=0.3, h=0.5)
     b1 = BeamElement(id="B1", start_node="N1", end_node="N2", section_id="SEC")
 
-    lc_dead = LoadCase(id="DEAD", element_loads=[DistributedLoad(element_id="B1", wy=-10.0)])
-    lc_snow = LoadCase(id="SNOW", element_loads=[DistributedLoad(element_id="B1", wy=-12.0)])
+    lc_dead = LoadCase(id="DEAD", load_type="dead", element_loads=[DistributedLoad(element_id="B1", wy=-10.0)])
+    lc_snow = LoadCase(id="SNOW", load_type="snow", element_loads=[DistributedLoad(element_id="B1", wy=-12.0)])
 
     model = StructuralModel(
         units="kN, m",nodes=[n1, n2], elements=[b1], materials=[mat], sections=[sec], load_cases=[lc_dead, lc_snow])
@@ -259,8 +261,8 @@ def test_asce7_mass_source_snow_threshold_45_psf_boundary():
             materials=[ElasticMaterial(id="MAT", E=25e6, rho=2400.0)],
             sections=[RectangularSection(id="SEC", material_id="MAT", b=0.3, h=0.5)],
             load_cases=[
-                LoadCase(id="DEAD", element_loads=[DistributedLoad(element_id="B1", wy=-10.0)]),
-                LoadCase(id="SNOW", element_loads=[DistributedLoad(element_id="B1", wy=-12.0)]),
+                LoadCase(id="DEAD", load_type="dead", element_loads=[DistributedLoad(element_id="B1", wy=-10.0)]),
+                LoadCase(id="SNOW", load_type="snow", element_loads=[DistributedLoad(element_id="B1", wy=-12.0)]),
             ],
         )
 

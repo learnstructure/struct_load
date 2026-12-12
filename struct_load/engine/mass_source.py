@@ -17,6 +17,7 @@ from struct_core import (
     StructuralModel,
     Units,
     conversion_factor,
+    get_unit_labels,
     parse_units,
 )
 
@@ -26,6 +27,7 @@ from .geometry import (
     resolve_base_elevation,
     resolve_vertical_axis,
 )
+from .generated_combinations import _SET_PATTERN
 from .self_weight import element_mass_per_length, shell_self_weights, shell_tributary
 
 # 3-point Gauss-Legendre rule on [-1, 1] (exact for polynomials up to degree 5;
@@ -1052,6 +1054,24 @@ def calculate_mass_source(
     )
 
 
+# Load types outside the effective seismic weight W of ASCE 7-22 §12.7.2, with the reason reported for each
+_NOT_IN_W_REASONS: Dict[str, str] = {
+    "live": (
+        "general floor live load is not part of W; §12.7.2 item 1 includes floor live load only in areas used "
+        "for storage, load type storage_live"
+    ),
+    "roof_live": "roof live load is not part of W under §12.7.2",
+    "wind": "wind load is not part of W under §12.7.2",
+    "seismic": "seismic load is not part of W under §12.7.2",
+    "temperature": "temperature load is not part of W under §12.7.2",
+    "soil": "soil load is not part of W under §12.7.2",
+    "other": (
+        "load type 'other' is not part of W under §12.7.2; name the pattern in equipment_case_ids (item 3) "
+        "or roof_garden_case_ids (item 5) if it is one of those"
+    ),
+}
+
+
 def create_asce7_mass_source(
     model: Optional[Union[StructuralModel, Project]] = None,
     dead_load_case_ids: Optional[List[str]] = None,
@@ -1064,65 +1084,81 @@ def create_asce7_mass_source(
     partition_load_case_ids: Optional[List[str]] = None,
     equipment_case_ids: Optional[List[str]] = None,
     roof_garden_case_ids: Optional[List[str]] = None,
+    fluid_case_ids: Optional[List[str]] = None,
     include_element_mass: bool = True,
     include_added_mass: bool = True,
     lateral_only: bool = False,
     units: Optional[Union[str, Units, dict]] = None,
     source_id: str = "MS_ASCE7",
     name: str = "ASCE 7-22 Effective Seismic Weight",
+    messages: Optional[List[str]] = None,
 ) -> MassSource:
     """
-    Construct a code-compliant MassSource per ASCE 7-22 Section 12.7.2.
+    Construct a MassSource for the effective seismic weight W of ASCE 7-22 §12.7.2.
 
-    Parameters & Load Factors per ASCE 7-22 Section 12.7.2:
-    ------------------------------------------------------
-    1. Dead Load (structural self-weight & superimposed dead):
-       - Factor: 1.0 (Section 12.7.2)
-    2. Storage Live Load (areas used for storage):
-       - Factor: 0.25 minimum (Section 12.7.2 Item 1)
-       - Note: Per Section 12.7.2 Exception (b), public garages and open parking structures
-         need not be included (factor = 0.0).
-    3. General Floor Live Load (offices, residential, retail, classrooms, etc.):
-       - Factor: 0.0 (Excluded per Section 12.7.2 unless explicitly requested via
-         `include_general_live=True` or `general_live_factor`).
-    4. Partitions:
-       - Factor: 1.0 (Section 12.7.2 Item 2: actual partition weight or minimum
-         10 psf / 0.48 kN/m^2 of floor area).
-    5. Permanent Equipment:
-       - Factor: 1.0 (Section 12.7.2 Item 3: total operating weight).
-    6. Snow Load:
-       - Factor: 0.15 if flat roof snow load Pf > 45 psf (primary value; 2.16 kN/m^2 is its rounded SI conversion) (Section 12.7.2 Item 4).
-       - Factor: 0.0 if Pf <= 45 psf.
-    7. Roof Gardens & Landscaping:
-       - Factor: 1.0 (Section 12.7.2 Item 5 per Section 3.1.4).
+    Factors by ``LoadCase.load_type`` (ASCE 7-22 §12.7.2):
+
+    - dead, super_dead: 1.0 (the dead load above the base).
+    - storage_live: 0.25 (item 1, a minimum of 25 % of the floor live load in areas used for storage).
+    - partition: 1.0 (item 2).
+    - equipment, IDs only: 1.0 (item 3, total operating weight).
+    - snow: 0.15 where p_f exceeds 45 psf, otherwise left out (item 4).
+    - roof garden, IDs only: 1.0 (item 5, landscaping and similar areas, §3.1.4).
+    - fluid: 1.0 (item 6).
+    - live: not part of W (``general_live_factor`` applies only with ``include_general_live=True``).
+    - roof_live, wind, seismic, temperature, soil, other: not part of W.
+
+    With a ``model``, every category not given as an ID list takes the patterns of its load type. No pattern ID
+    or name is read to find a type. Equipment (item 3) and roof gardens (item 5) have no load type, so they come
+    only from ``equipment_case_ids`` and ``roof_garden_case_ids``. A category given as an ID list uses exactly
+    those IDs, and a pattern named in any list is not selected again by its type. Refused, before anything is
+    built: an ID that names no pattern of the model, an ID given twice (it would be counted twice), and a pattern
+    without a ``load_type`` that no list names.
+
+    Each pattern left out of W (general live, the types not part of W, snow at p_f <= 45 psf, and a typed pattern
+    that a given list leaves out) is reported in ``messages`` with the reason, when a list is passed.
+
+    Member self-weight is counted once. With ``include_element_mass=True`` the element mass comes from the
+    material density, and ``calculate_mass_source`` skips the self-weight loads (``is_self_weight``) of the dead
+    patterns; the ``include_self_weight`` flag of a pattern is not read for mass. With
+    ``include_element_mass=False`` the self-weight enters W only through materialized self-weight loads.
+
+    The permissive exceptions of §12.7.2 are not applied: (a) items 1, 3, 5, and 6 at most 5 % of the weight
+    at a level, (b) floor live load in public garages and open parking structures (a garage pattern typed
+    storage_live is included; leave it out with an explicit ``storage_live_case_ids``), and (c) fluid weight
+    reduced by a fluid-structure interaction analysis.
 
     Parameters
     ----------
     model : StructuralModel or Project, optional
-        Structural model to auto-detect load cases from if specific case lists are omitted.
+        Model whose patterns are selected by load type for the categories not given as IDs. Without a model,
+        only the given IDs are used and nothing is checked or reported.
     dead_load_case_ids : List[str], optional
-        List of load case IDs representing Dead loads (factor = 1.0).
+        Dead load patterns (factor 1.0). Default: the dead and super_dead patterns.
     storage_live_case_ids : List[str], optional
-        List of load case IDs representing Storage live loads (factor = 0.25).
+        Storage live patterns (factor 0.25, item 1). Default: the storage_live patterns.
     general_live_case_ids : List[str], optional
-        List of load case IDs representing General (non-storage) live loads (factor = 0.0).
+        General floor live patterns. Default: the live patterns. They enter W only with
+        ``include_general_live=True`` and ``general_live_factor`` > 0.
     include_general_live : bool, default=False
-        Whether to include non-storage live loads in seismic weight.
+        Whether to include general floor live load in W (not required by §12.7.2).
     general_live_factor : float, default=0.0
-        Factor for general live load if include_general_live is True.
+        Factor for general floor live load when ``include_general_live`` is True.
     snow_load_case_ids : List[str], optional
-        List of load case IDs representing Snow loads.
+        Snow patterns. Default: the snow patterns.
     flat_roof_snow_pressure : float, default=0.0
-        Flat roof snow load Pf in active pressure units (e.g. kN/m^2 or psf).
-        If Pf > 45 psf (converted to active pressure units), a factor of 0.15 is applied; otherwise 0.0.
+        Flat roof snow load p_f in the model pressure unit. Where it exceeds 45 psf (converted to that unit),
+        the snow patterns get 0.15 (item 4); otherwise they are left out.
     partition_load_case_ids : List[str], optional
-        List of load case IDs representing partition loads (factor = 1.0).
+        Partition patterns (factor 1.0, item 2). Default: the partition patterns.
     equipment_case_ids : List[str], optional
-        List of load case IDs representing permanent equipment (factor = 1.0).
+        Permanent equipment patterns (factor 1.0, item 3). No load type: only these IDs.
     roof_garden_case_ids : List[str], optional
-        List of load case IDs representing roof gardens / landscaping (factor = 1.0).
+        Roof garden and landscaping patterns (factor 1.0, item 5). No load type: only these IDs.
+    fluid_case_ids : List[str], optional
+        Fluid and bulk material patterns (factor 1.0, item 6). Default: the fluid patterns.
     include_element_mass : bool, default=True
-        Whether to calculate element inertial self-mass from geometry and density.
+        Whether to calculate element self-mass from geometry and density.
     include_added_mass : bool, default=True
         Whether to include user-assigned lumped nodal and element masses.
     lateral_only : bool, default=False
@@ -1133,6 +1169,8 @@ def create_asce7_mass_source(
         Identifier for the MassSource instance.
     name : str, default="ASCE 7-22 Effective Seismic Weight"
         Human-readable description.
+    messages : List[str], optional
+        Receives the report of the patterns left out of W.
 
     Returns
     -------
@@ -1140,49 +1178,7 @@ def create_asce7_mass_source(
         Configured MassSource object.
     """
     raw_model = model.model if isinstance(model, Project) else model
-    load_cases = getattr(raw_model, "load_cases", []) if raw_model is not None else []
-    all_case_ids = [lc.id for lc in load_cases]
-
-    # Auto-detection if model is provided and explicit lists are omitted
-    if raw_model is not None:
-        if dead_load_case_ids is None:
-            dead_load_case_ids = [
-                cid for cid in all_case_ids
-                if any(k in str(cid).lower() for k in ("dead", "sw", "sdl"))
-            ]
-        if storage_live_case_ids is None:
-            storage_live_case_ids = [
-                cid for cid in all_case_ids
-                if any(k in str(cid).lower() for k in ("storage", "stor"))
-            ]
-        if general_live_case_ids is None:
-            storage_set = set(storage_live_case_ids or [])
-            general_live_case_ids = [
-                cid for cid in all_case_ids
-                if any(k in str(cid).lower() for k in ("live", "ll"))
-                and cid not in storage_set
-                and not any(k in str(cid).lower() for k in ("roof", "lr", "storage", "stor"))
-            ]
-        if partition_load_case_ids is None:
-            partition_load_case_ids = [
-                cid for cid in all_case_ids
-                if any(k in str(cid).lower() for k in ("partition", "part"))
-            ]
-        if snow_load_case_ids is None:
-            snow_load_case_ids = [
-                cid for cid in all_case_ids
-                if any(k in str(cid).lower() for k in ("snow",))
-            ]
-        if equipment_case_ids is None:
-            equipment_case_ids = [
-                cid for cid in all_case_ids
-                if any(k in str(cid).lower() for k in ("equip", "mep"))
-            ]
-        if roof_garden_case_ids is None:
-            roof_garden_case_ids = [
-                cid for cid in all_case_ids
-                if any(k in str(cid).lower() for k in ("garden", "landscap"))
-            ]
+    load_cases = list(getattr(raw_model, "load_cases", None) or []) if raw_model is not None else []
 
     # Resolve unit threshold for snow load (ASCE 7-22 §12.7.2 Item 4: primary 45 lb/ft^2;
     # 2.16 kN/m^2 in the standard is a rounded conversion).
@@ -1196,39 +1192,107 @@ def create_asce7_mass_source(
     threshold_pressure = 45.0 * conversion_factor("lb, ft", active_units, "pressure")
     snow_factor = 0.15 if flat_roof_snow_pressure > threshold_pressure * (1.0 + 1e-12) else 0.0
 
-    factors: List[MassSourceFactor] = []
-
-    # 1. Dead load: 1.0
-    for cid in (dead_load_case_ids or []):
-        factors.append(MassSourceFactor(load_case_id=cid, factor=1.0))
-
-    # 2. Storage live load: 0.25 (ASCE 7-22 Section 12.7.2 Item 1)
-    for cid in (storage_live_case_ids or []):
-        factors.append(MassSourceFactor(load_case_id=cid, factor=0.25))
-
-    # 3. Partitions: 1.0 (ASCE 7-22 Section 12.7.2 Item 2)
-    for cid in (partition_load_case_ids or []):
-        factors.append(MassSourceFactor(load_case_id=cid, factor=1.0))
-
-    # 4. Permanent equipment: 1.0 (ASCE 7-22 Section 12.7.2 Item 3)
-    for cid in (equipment_case_ids or []):
-        factors.append(MassSourceFactor(load_case_id=cid, factor=1.0))
-
-    # 5. Snow: 0.15 if Pf > 45 psf (primary value converted to active pressure units), else 0.0 (ASCE 7-22 §12.7.2 Item 4)
-    if snow_factor > 0.0:
-        for cid in (snow_load_case_ids or []):
-            factors.append(MassSourceFactor(load_case_id=cid, factor=snow_factor))
-
-    # 6. Roof garden / landscaping: 1.0 (ASCE 7-22 Section 12.7.2 Item 5)
-    for cid in (roof_garden_case_ids or []):
-        factors.append(MassSourceFactor(load_case_id=cid, factor=1.0))
-
-    # 7. General live load: 0.0 unless explicitly requested
+    given: Dict[str, Optional[List[str]]] = {
+        "dead_load_case_ids": dead_load_case_ids,
+        "storage_live_case_ids": storage_live_case_ids,
+        "partition_load_case_ids": partition_load_case_ids,
+        "equipment_case_ids": equipment_case_ids,
+        "snow_load_case_ids": snow_load_case_ids,
+        "roof_garden_case_ids": roof_garden_case_ids,
+        "fluid_case_ids": fluid_case_ids,
+        "general_live_case_ids": general_live_case_ids,
+    }
+    # The argument of each category, the load types it selects when not given, and its factor
     gen_factor = general_live_factor if include_general_live else 0.0
-    if gen_factor > 0.0:
-        for cid in (general_live_case_ids or []):
-            factors.append(MassSourceFactor(load_case_id=cid, factor=gen_factor))
+    categories: List[Tuple[str, Tuple[str, ...], float]] = [
+        ("dead_load_case_ids", ("dead", "super_dead"), 1.0),
+        ("storage_live_case_ids", ("storage_live",), 0.25),
+        ("partition_load_case_ids", ("partition",), 1.0),
+        ("equipment_case_ids", (), 1.0),
+        ("snow_load_case_ids", ("snow",), snow_factor),
+        ("roof_garden_case_ids", (), 1.0),
+        ("fluid_case_ids", ("fluid",), 1.0),
+        ("general_live_case_ids", ("live",), gen_factor),
+    ]
 
+    selected: Dict[str, List[Any]] = {arg: list(ids or []) for arg, ids in given.items()}
+    left_out: Dict[str, List[str]] = {}
+    if raw_model is not None:
+        by_id = {str(lc.id): lc for lc in load_cases}
+        missing = [f"{arg}: {cid!r}" for arg, ids in given.items() for cid in (ids or []) if str(cid) not in by_id]
+        if missing:
+            raise ValueError(
+                "ASCE 7-22 §12.7.2 effective seismic weight W: no load pattern has the given ID(s) "
+                f"{missing} (IDs are matched exactly, letter case included)."
+            )
+        named: Dict[str, List[str]] = {}
+        for arg, ids in given.items():
+            for cid in ids or []:
+                named.setdefault(str(cid), []).append(arg)
+        twice = {cid: args for cid, args in named.items() if len(args) > 1}
+        if twice:
+            raise ValueError(
+                "ASCE 7-22 §12.7.2 effective seismic weight W: load pattern(s) given more than once would be "
+                f"counted twice: {twice}. Name each pattern in one list only."
+            )
+        untyped = [str(lc.id) for lc in load_cases if lc.load_type is None and str(lc.id) not in named]
+        if untyped:
+            raise ValueError(
+                "The ASCE 7-22 §12.7.2 effective seismic weight W reads each pattern's load type and does not "
+                f"guess it from the pattern ID or name; load patterns without a load_type: {untyped}. Name them "
+                f"in one of the *_case_ids arguments, or set their type. {_SET_PATTERN}"
+            )
+        # The model's own IDs, so the factors match the patterns exactly
+        selected = {arg: [by_id[str(cid)].id for cid in ids] for arg, ids in selected.items()}
+        for arg, types, _ in categories:
+            if given[arg] is None:
+                selected[arg] = [lc.id for lc in load_cases if lc.load_type in types and str(lc.id) not in named]
+
+        # Report every pattern left out of W, grouped by reason
+        unit = get_unit_labels(active_units).pressure
+        snow_reason = (
+            f"p_f = {flat_roof_snow_pressure:g} {unit} does not exceed 45 psf ({threshold_pressure:.4g} {unit}), "
+            "so snow is not part of W (§12.7.2 item 4)"
+        )
+        live_reason = _NOT_IN_W_REASONS["live"] + (
+            "" if include_general_live else "; include_general_live is False"
+        )
+        in_w = {
+            str(cid)
+            for arg, _, factor in categories
+            if factor > 0.0
+            for cid in selected[arg]
+        }
+        for lc in load_cases:
+            cid = str(lc.id)
+            if cid in in_w:
+                continue
+            if cid in named:
+                arg = named[cid][0]
+                reason = snow_reason if arg == "snow_load_case_ids" else live_reason
+            elif lc.load_type == "snow":
+                reason = snow_reason
+            elif lc.load_type == "live":
+                reason = live_reason
+            elif lc.load_type in _NOT_IN_W_REASONS:
+                reason = _NOT_IN_W_REASONS[lc.load_type]
+            else:
+                owner = next(arg for arg, types, _ in categories if lc.load_type in types)
+                reason = f"load type {lc.load_type!r}, but {owner} was given without it"
+            left_out.setdefault(reason, []).append(cid)
+        if messages is not None and left_out:
+            groups = "; ".join(f"{ids} ({reason})" for reason, ids in left_out.items())
+            messages.append(
+                f"Load pattern(s) left out of the ASCE 7-22 §12.7.2 effective seismic weight W (mass source "
+                f"{source_id!r}): {groups}."
+            )
+
+    factors = [
+        MassSourceFactor(load_case_id=cid, factor=factor)
+        for arg, _, factor in categories
+        if factor > 0.0
+        for cid in selected[arg]
+    ]
     return MassSource(
         id=source_id,
         name=name,
@@ -1237,4 +1301,3 @@ def create_asce7_mass_source(
         include_added_mass=include_added_mass,
         lateral_only=lateral_only,
     )
-
