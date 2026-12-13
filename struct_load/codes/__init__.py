@@ -3,6 +3,7 @@ Building code modules for struct_load (ASCE 7, IBC, ACI 318).
 """
 
 from .asce7_tables import (
+    OCCUPANCY_LIVE_LOADS,
     OccupancyLiveLoad,
     calculate_live_load_reduction,
     PARTITION_EXCEPTION_LIVE_KPA,
@@ -39,12 +40,16 @@ from .asce7_wind import (
     wind_speed_unit,
 )
 from .asce7_snow import (
+    MinimumSnowLoadResult,
+    RoofLiveLoadResult,
     SnowParameters,
     calculate_flat_roof_snow_load,
+    calculate_minimum_roof_snow_load,
     calculate_roof_live_load,
 )
 
 __all__ = [
+    "OCCUPANCY_LIVE_LOADS",
     "OccupancyLiveLoad",
     "lookup_occupancy",
     "get_occupancy_live_load",
@@ -77,7 +82,10 @@ __all__ = [
     "calculate_wind_forces",
     "convert_wind_speed",
     "wind_speed_unit",
+    "MinimumSnowLoadResult",
+    "RoofLiveLoadResult",
     "SnowParameters",
     "calculate_flat_roof_snow_load",
+    "calculate_minimum_roof_snow_load",
     "calculate_roof_live_load",
 ]

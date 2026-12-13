@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Union
+from types import MappingProxyType
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,9 @@ _OCCUPANCY_DATABASE: Dict[str, OccupancyLiveLoad] = {
         description="Ordinary flat, pitched, or curved roofs (minimum roof live load Lr).",
     ),
 }
+
+# Read-only public mapping of all ASCE 7-22 Table 4.3-1 occupancies (single source of truth).
+OCCUPANCY_LIVE_LOADS: Mapping[str, OccupancyLiveLoad] = MappingProxyType(_OCCUPANCY_DATABASE)
 
 # Alias lookup mapping for flexible queries (e.g. "offices", "residence", "school", etc.)
 _OCCUPANCY_ALIASES: Dict[str, str] = {

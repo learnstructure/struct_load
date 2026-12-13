@@ -162,7 +162,9 @@ al = AreaLoad(
 )
 project.model.load_cases.append(LoadCase(id="Live", area_loads=[al]))
 
-# Distribute area loads into equivalent beam line loads
+# Distribute area loads into uniform beam line loads:
+# - One-way panels: uniform tributary strip load (q * L / 2) on perpendicular beams
+# - Two-way panels: equivalent uniform 45-degree yield-line beam loads (moment or shear equivalent)
 n_created = distribute_area_loads_to_beams(project.model, target_case_id="Live")
 print(f"Distributed into {n_created} beam line loads.")
 ```

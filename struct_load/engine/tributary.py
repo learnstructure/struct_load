@@ -652,14 +652,17 @@ def distribute_area_loads_with_report(
     model: StructuralModel,
     target_case_id: Optional[str] = None,
     load_type_filter: Optional[str] = None,
-    use_equivalent_uniform: bool = True,
     design_action: str = "moment",
     tolerance: float = 0.05,
     clear_area_loads: bool = False,
 ) -> Tuple[int, AreaLoadDistribution]:
     """Distribute ``AreaLoad`` pressures onto bounding beams, replacing only prior ``'area'`` loads.
 
-    Refuses before writing when any target pattern holds manual or other-generator loads. Returns
+    One-way panels place uniform tributary strip line loads (``q * L / 2``) on beams perpendicular
+    to ``span_direction_axis``. Two-way panels place equivalent uniform line loads computed from
+    45-degree yield-line trapezoidal/triangular tributary regions (``distribute_two_way_slab``,
+    matching ``design_action`` ``'moment'`` or ``'shear'``). Refuses before writing when any
+    target pattern holds manual or other-generator loads. Returns
     ``(count, AreaLoadDistribution(created, replaced))``.
     """
     nodes_map = {n.id: n for n in model.nodes}
@@ -712,14 +715,15 @@ def distribute_area_loads_to_beams(
     model: StructuralModel,
     target_case_id: Optional[str] = None,
     load_type_filter: Optional[str] = None,
-    use_equivalent_uniform: bool = True,
     design_action: str = "moment",
     tolerance: float = 0.05,
     clear_area_loads: bool = False,
 ) -> int:
     """
-    Scan model load cases, convert all AreaLoad definitions into DistributedLoad instances marked with
-    ``generated_by='area'`` on perimeter beam elements, and replace prior area-generated distributed loads.
+    Scan model load cases and convert AreaLoad panels into uniform beam line loads marked
+    ``generated_by='area'``, replacing prior area-generated loads. One-way panels apply
+    uniform tributary strip loads (``q * L / 2``); two-way panels apply equivalent uniform
+    line loads from 45-degree yield-line tributary regions (moment or shear equivalent).
 
     Refuses before writing if any target pattern holds manual or other-generator loads. Returns the total
     number of distributed beam loads written.
@@ -728,7 +732,6 @@ def distribute_area_loads_to_beams(
         model=model,
         target_case_id=target_case_id,
         load_type_filter=load_type_filter,
-        use_equivalent_uniform=use_equivalent_uniform,
         design_action=design_action,
         tolerance=tolerance,
         clear_area_loads=clear_area_loads,

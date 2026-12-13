@@ -193,6 +193,64 @@ class SnowParameters:
     roof_slope_deg: float = 0.0      # Roof slope angle in degrees
 
 
+@dataclass(frozen=True)
+class MinimumSnowLoadResult:
+    """ASCE 7-22 Section 7.3.3 / Table 7.3-4 minimum low-slope roof snow load result."""
+
+    value: float
+    pf_basic: float
+    governs: bool
+    risk_category: str
+    pm_max: float
+    table: str = "ASCE 7-22 Table 7.3-4"
+
+
+@dataclass(frozen=True)
+class RoofLiveLoadResult:
+    """Resolved roof live load pressure L_r and its source."""
+
+    value: float
+    source: str
+    tributary_area: Optional[float] = None
+
+
+def calculate_minimum_roof_snow_load(
+    pg: float,
+    *,
+    units: Union[str, Any, dict],
+    ce: float,
+    ct: float,
+    risk_category: str,
+) -> MinimumSnowLoadResult:
+    """Compute ASCE 7-22 Table 7.3-4 minimum low-slope roof snow load p_m and compare to 0.7 Ce Ct pg."""
+    from struct_core import conversion_factor, normalize_risk_category, parse_units
+
+    if not (math.isfinite(pg) and pg > 0.0):
+        raise ValueError(f"ground_snow_load (pg) must be positive and finite, got {pg!r}.")
+    if not (math.isfinite(ce) and ce > 0.0):
+        raise ValueError(f"exposure_factor_ce (Ce) must be positive and finite, got {ce!r}.")
+    if not (math.isfinite(ct) and ct > 0.0):
+        raise ValueError(f"thermal_factor_ct (Ct) must be positive and finite, got {ct!r}.")
+    rc = normalize_risk_category(risk_category)
+    active_units = parse_units(units)
+    pm_psf, pm_kpa = _PM_MAX[rc]
+    # Convert the tabulated limit of the matching unit family (psf for US, kPa for SI)
+    if active_units.length in ("in", "ft") or active_units.force in ("kip", "lbf"):
+        pm_max = pm_psf * conversion_factor("lbf, ft", active_units, "pressure")
+    else:
+        pm_max = pm_kpa * conversion_factor("kN, m", active_units, "pressure")
+
+    pf_basic = 0.7 * ce * ct * pg
+    pm = pg if pg <= pm_max else pm_max
+    return MinimumSnowLoadResult(
+        value=pm,
+        pf_basic=pf_basic,
+        governs=pm > pf_basic,
+        risk_category=rc,
+        pm_max=pm_max,
+    )
+
+
 def calculate_flat_roof_snow_load(
     pg: float,
     *,
@@ -228,25 +286,14 @@ def calculate_flat_roof_snow_load(
     float
         Governing uniform roof snow load in the active pressure unit.
     """
-    from struct_core import conversion_factor, normalize_risk_category, parse_units
-    if not (math.isfinite(pg) and pg > 0.0):
-        raise ValueError(f"ground_snow_load (pg) must be positive and finite, got {pg!r}.")
-    if not (math.isfinite(ce) and ce > 0.0):
-        raise ValueError(f"exposure_factor_ce (Ce) must be positive and finite, got {ce!r}.")
-    if not (math.isfinite(ct) and ct > 0.0):
-        raise ValueError(f"thermal_factor_ct (Ct) must be positive and finite, got {ct!r}.")
-    rc = normalize_risk_category(risk_category)
-    active_units = parse_units(units)
-    pm_psf, pm_kpa = _PM_MAX[rc]
-    # Convert the tabulated limit of the matching unit family (psf for US, kPa for SI)
-    if active_units.length in ("in", "ft") or active_units.force in ("kip", "lbf"):
-        pm_max = pm_psf * conversion_factor("lbf, ft", active_units, "pressure")
-    else:
-        pm_max = pm_kpa * conversion_factor("kN, m", active_units, "pressure")
-
-    pf_basic = 0.7 * ce * ct * pg
-    pm = pg if pg <= pm_max else pm_max
-    return max(pf_basic, pm)
+    min_res = calculate_minimum_roof_snow_load(
+        pg=pg,
+        units=units,
+        ce=ce,
+        ct=ct,
+        risk_category=risk_category,
+    )
+    return max(min_res.pf_basic, min_res.value)
 
 
 def calculate_roof_live_load(

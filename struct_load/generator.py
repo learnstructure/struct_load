@@ -7,6 +7,7 @@ multi-directional lateral loads, roof snow and live loads, and area load distrib
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Any, Literal, Dict, List, Optional, Set, Tuple, Union
 from struct_core import (
     DistributedLoad,
@@ -42,10 +43,13 @@ from .codes.asce7_seismic_criteria import (
     seismic_parameters,
 )
 from .codes.asce7_snow import (
+    MinimumSnowLoadResult,
     ROOF_THERMAL_CONDITIONS,
+    RoofLiveLoadResult,
     SnowParameters,
     ThermalFactorResult,
     calculate_flat_roof_snow_load,
+    calculate_minimum_roof_snow_load,
     calculate_roof_live_load,
     calculate_thermal_factor,
 )
@@ -490,6 +494,22 @@ def apply_elf_seismic_loads(
     return cases_created, elf_by_dir
 
 
+@dataclass(frozen=True)
+class GravityLiveLoadResult:
+    """Resolved live-load pressure and source from ``apply_gravity_loads``."""
+
+    value: float
+    source: str
+
+
+@dataclass(frozen=True)
+class PartitionWeightResult:
+    """Resolved seismic partition weight (ASCE 7-22 §12.7.2 item 2) and its reason."""
+
+    value: Optional[float]
+    reason: str
+
+
 def _seismic_partition_pressure(
     occupancy: str,
     partition_weight: Optional[float],
@@ -497,7 +517,7 @@ def _seismic_partition_pressure(
     specified_live_load_source: str,
     units: Units,
     messages: List[str],
-) -> Optional[float]:
+) -> PartitionWeightResult:
     """Partition pressure for the effective seismic weight (ASCE 7-22 §12.7.2 item 2), model pressure unit.
 
     Item 2 applies where provision for partitions is made or is required by §4.3.2. A given
@@ -506,7 +526,7 @@ def _seismic_partition_pressure(
     given ``custom_live_load``; model pressure unit) is below 80 psf (3.83 kPa, the §4.3.2 Exception);
     ``specified_live_load_source`` names that source in the message. Where item 2 applies, the pressure is
     the greater of ``partition_weight`` and the 10 psf (0.48 kPa) minimum, and ``messages`` reports when the
-    minimum is used. Otherwise it is None: no partition case.
+    minimum is used. Otherwise value is None with the corresponding reason.
     """
     if partition_weight is not None and partition_weight < 0.0:
         raise ValueError(f"partition_weight = {partition_weight:g} is negative; give the partition weight "
@@ -516,9 +536,10 @@ def _seismic_partition_pressure(
         reason = "a partition weight is given, so provision for partitions is made"
     else:
         exception = partition_exception_live_load(units)
-        if lookup_occupancy(occupancy).partition_psf <= 0.0 or (
-                specified_live_load > exception or math.isclose(specified_live_load, exception, rel_tol=1e-9)):
-            return None
+        if lookup_occupancy(occupancy).partition_psf <= 0.0:
+            return PartitionWeightResult(value=None, reason="not required")
+        if specified_live_load > exception or math.isclose(specified_live_load, exception, rel_tol=1e-9):
+            return PartitionWeightResult(value=None, reason="ASCE 7-22 §4.3.2 Exception (no partition load)")
         reason = (f"§4.3.2 requires provision for partitions: {occupancy!r} occupancy, specified live load "
                   f"({specified_live_load_source}) {specified_live_load:g} {unit} below "
                   f"{exception:g} {unit}")
@@ -526,12 +547,12 @@ def _seismic_partition_pressure(
     clause = f"the ASCE 7-22 §12.7.2 item 2 minimum of {minimum:g} {unit} of floor area ({reason})"
     if partition_weight is None:
         messages.append(f"partition_weight was not given: {clause} is used for the effective seismic weight.")
-        return minimum
+        return PartitionWeightResult(value=minimum, reason="ASCE 7-22 §12.7.2 item 2 minimum")
     if partition_weight < minimum and not math.isclose(partition_weight, minimum, rel_tol=1e-9):
         messages.append(f"partition_weight = {partition_weight:g} {unit} is below {clause}; {minimum:g} {unit} "
                         "is used for the effective seismic weight.")
-        return minimum
-    return partition_weight
+        return PartitionWeightResult(value=minimum, reason="ASCE 7-22 §12.7.2 item 2 minimum")
+    return PartitionWeightResult(value=float(partition_weight), reason="given")
 
 
 class LoadGenerator:
@@ -559,6 +580,12 @@ class LoadGenerator:
         self.area_load_distribution: Optional[AreaLoadDistribution] = None
         # The Table 7.3-2 / 7.3-3 thermal factor citation from the latest apply_roof_loads run (None when stated)
         self.snow_thermal_result: Optional[ThermalFactorResult] = None
+        # The Table 7.3-4 minimum snow load result and resolved L_r from the latest apply_roof_loads run
+        self.snow_minimum_result: Optional[MinimumSnowLoadResult] = None
+        self.roof_live_result: Optional[RoofLiveLoadResult] = None
+        # Resolved live load and partition weight from the latest apply_gravity_loads run
+        self.gravity_live_load: Optional[GravityLiveLoadResult] = None
+        self.gravity_partition_weight: Optional[PartitionWeightResult] = None
 
     @property
     def units(self) -> Optional[Units]:
@@ -668,10 +695,15 @@ class LoadGenerator:
         # 1. Live Load from ASCE 7 table
         if custom_live_load is not None:
             ll_pressure = custom_live_load
+            ll_source = "custom"
         else:
+            occ_entry = lookup_occupancy(occupancy)
             ll_pressure = get_occupancy_live_load(
                 occupancy, include_partitions=True, units=active_units
             )
+            allowance = "with partition allowance" if occ_entry.partition_psf > 0.0 else "without partition allowance"
+            ll_source = f"Table 4.3-1 {occupancy!r} ({allowance})"
+        self.gravity_live_load = GravityLiveLoadResult(value=float(ll_pressure), source=ll_source)
         # Partition pressure (ASCE 7-22 §12.7.2 item 2), checked before any load is applied. The §4.3.2
         # Exception compares the specified live load: the table value without the partition allowance
         if custom_live_load is not None:
@@ -679,9 +711,11 @@ class LoadGenerator:
         else:
             specified_live_load = get_occupancy_live_load(occupancy, include_partitions=False, units=active_units)
             specified_source = "Table 4.3-1, without the partition allowance"
-        partition_weight = _seismic_partition_pressure(
+        partition_res = _seismic_partition_pressure(
             occupancy, partition_weight, specified_live_load, specified_source, active_units, self.messages
         )
+        self.gravity_partition_weight = partition_res
+        partition_weight = partition_res.value
 
         live_case = apply_floor_load_to_frame(
             model=model,
@@ -925,18 +959,22 @@ class LoadGenerator:
 
         created_cases: Dict[str, LoadCase] = {}
         self.snow_thermal_result = None
+        self.snow_minimum_result = None
+        self.roof_live_result = None
 
         # 1. Snow Load
         if snow_params is not None:
             ce, ct, norm_tc, r_stored, rc, t_res = snow_params
             self.snow_thermal_result = t_res
-            pf = calculate_flat_roof_snow_load(
+            min_snow = calculate_minimum_roof_snow_load(
                 pg=float(ground_snow_load),
+                units=active_units,
                 ce=ce,
                 ct=ct,
                 risk_category=rc,
-                units=active_units,
             )
+            self.snow_minimum_result = min_snow
+            pf = max(min_snow.pf_basic, min_snow.value)
             snow_case = apply_floor_load_to_frame(
                 model=model,
                 pressure=pf,
@@ -964,7 +1002,8 @@ class LoadGenerator:
 
         # 2. Roof Live Load
         if roof_live_load is not None and roof_live_load > 0.0:
-            lr_pressure = roof_live_load
+            lr_pressure = float(roof_live_load)
+            self.roof_live_result = RoofLiveLoadResult(value=lr_pressure, source="given")
         else:
             # Code minimum
             lr_pressure = calculate_roof_live_load(
@@ -972,6 +1011,19 @@ class LoadGenerator:
                 slope_rise_over_12=0.0,
                 units=active_units,
             )
+            if tributary_area is not None and tributary_area > 0.0:
+                area_unit = f"{active_units.length}²"
+                lr_source = f"Eq. 4.8-1 with A_t = {float(tributary_area):g} {area_unit}"
+                self.roof_live_result = RoofLiveLoadResult(
+                    value=float(lr_pressure),
+                    source=lr_source,
+                    tributary_area=float(tributary_area),
+                )
+            else:
+                self.roof_live_result = RoofLiveLoadResult(
+                    value=float(lr_pressure),
+                    source="minimum (ASCE 7-22 §4.8.2)",
+                )
 
         roof_live_case = apply_floor_load_to_frame(
             model=model,
@@ -996,21 +1048,22 @@ class LoadGenerator:
         model_or_project: Union[StructuralModel, Project],
         target_case_id: Optional[str] = None,
         load_type_filter: Optional[str] = None,
-        use_equivalent_uniform: bool = True,
         design_action: str = "moment",
         tolerance: float = 0.05,
     ) -> int:
         """
         Distribute surface pressure from AreaLoads onto bounding beam elements.
 
-        Stores ``self.area_load_distribution`` (created and replaced pattern IDs).
+        One-way panels emit uniform tributary strip line loads (``q * L / 2``) on beams
+        perpendicular to ``span_direction_axis``. Two-way panels emit equivalent uniform line
+        loads from 45-degree yield-line tributary regions (``design_action`` ``'moment'`` or
+        ``'shear'``). Stores ``self.area_load_distribution`` (created and replaced pattern IDs).
         """
         model = self._unwrap_model(model_or_project)
         count, dist = distribute_area_loads_with_report(
             model=model,
             target_case_id=target_case_id,
             load_type_filter=load_type_filter,
-            use_equivalent_uniform=use_equivalent_uniform,
             design_action=design_action,
             tolerance=tolerance,
         )
