@@ -1320,7 +1320,7 @@ def create_asce7_mass_source(
             raise ValueError(
                 "The ASCE 7-22 §12.7.2 effective seismic weight W reads each pattern's load type and does not "
                 f"guess it from the pattern ID or name; load patterns without a load_type: {untyped}. Name them "
-                f"in one of the *_case_ids arguments, or set their type. {_SET_PATTERN}"
+                f"in one of the *_case_ids arguments, or {_SET_PATTERN[0].lower()}{_SET_PATTERN[1:]}"
             )
         # The model's own IDs, so the factors match the patterns exactly
         selected = {arg: [by_id[str(cid)].id for cid in ids] for arg, ids in selected.items()}

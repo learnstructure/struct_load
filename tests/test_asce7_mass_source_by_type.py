@@ -83,8 +83,11 @@ def test_an_id_given_twice_is_refused():
 
 def test_a_pattern_without_a_load_type_is_refused_unless_named():
     model = StructuralModel(units="kN, m", load_cases=[LoadCase(id="DEAD", load_type="dead"), LoadCase(id="X1")])
-    with pytest.raises(ValueError, match=r"without a load_type: \['X1'\]"):
+    with pytest.raises(ValueError, match=r"without a load_type: \['X1'\]") as exc:
         create_asce7_mass_source(model)
+    msg = str(exc.value)
+    assert "set_load_pattern_types" in msg and "Loads → Load Patterns…" in msg
+    assert "Model > Load Patterns" not in msg
     ms = create_asce7_mass_source(model, equipment_case_ids=["X1"])
     assert [(f.load_case_id, f.factor) for f in ms.factors] == [("DEAD", 1.0), ("X1", 1.0)]
 

@@ -22,14 +22,13 @@ from typing import List, Optional, Sequence, Tuple
 from struct_core import LoadCase, LoadCombination, StructuralModel
 
 _SET_PATTERN = (
-    "Set the type and direction in the studio (Model > Load Patterns…; Set Load Types for patterns read from a "
-    "file). The agent has no tool that sets the type or direction of an existing pattern: apply_gravity_loads, "
-    "apply_seismic_loads, and apply_wind_loads create typed patterns with their directions."
+    "Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…; Set Load Types for patterns read "
+    "from a file)."
 )
 
 _REMOVE_COMBINATION = (
-    "Delete them in the studio (Model > Load Combinations…, Delete), or give them other names in SAP2000 or ETABS "
-    "and import the model again, then rerun. The agent has no tool that removes or renames a combination."
+    "Delete them in the studio (Loads → Combinations → Define…, Delete), or give them other names in SAP2000 or "
+    "ETABS and import the model again, then rerun. The agent has no tool that removes or renames a combination."
 )
 
 

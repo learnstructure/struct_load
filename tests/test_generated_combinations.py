@@ -68,7 +68,8 @@ def test_manual_id_equal_to_a_generated_id_is_refused_before_any_change(manual_i
         gen.generate_combinations(project)
     msg = str(exc.value)
     assert manual_id in msg and "SERV2" not in msg
-    assert "Model > Load Combinations" in msg and "no tool that removes" in msg
+    assert "Loads → Combinations → Define…" in msg and "no tool that removes" in msg
+    assert "Model > Load Combinations" not in msg
     assert project.model.load_combinations == before
     assert gen.combination_merge is None
 
@@ -94,7 +95,9 @@ def test_untyped_pattern_is_refused_not_guessed_from_its_id():
     project = _typed_project(LoadCase(id="DEAD"), LoadCase(id="LIVE", load_type="live"))
     with pytest.raises(ValueError, match=r"without a load_type: \['DEAD'\]") as exc:
         LoadGenerator(units="kN, m").generate_combinations(project)
-    assert "Model > Load Patterns" in str(exc.value)
+    msg = str(exc.value)
+    assert "set_load_pattern_types" in msg and "Loads → Load Patterns…" in msg
+    assert "Model > Load Patterns" not in msg
     assert project.model.load_combinations == []
 
 
@@ -108,5 +111,7 @@ def test_wind_or_seismic_pattern_without_direction_is_refused(lateral):
     project.seismic_criteria = make_seismic_criteria()
     with pytest.raises(ValueError, match=f"without a direction 'x' or 'y': \\['{lateral.id} ") as exc:
         LoadGenerator(units="kN, m").generate_combinations(project, include_eccentric_seismic=True)
-    assert "Model > Load Patterns" in str(exc.value)
+    msg = str(exc.value)
+    assert "set_load_pattern_types" in msg and "Loads → Load Patterns…" in msg
+    assert "Model > Load Patterns" not in msg
     assert project.model.load_combinations == []

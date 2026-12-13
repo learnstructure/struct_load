@@ -6,6 +6,10 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- **Refusal messages point to `set_load_pattern_types` and current studio menus (ROADMAP §2 P1, 13 December 2026).**
+  `engine/generated_combinations.py` (`_SET_PATTERN`, `_REMOVE_COMBINATION`) and `engine/mass_source.py` (C6 untyped-pattern refusal): replaced the studio-only wording and old `Model > Load Patterns…` / `Model > Load Combinations…` paths with `"Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…; Set Load Types for patterns read from a file)."` and `"Loads → Combinations → Define…"`. Tests: `tests/test_generated_combinations.py`, `tests/test_asce7_mass_source_by_type.py`.
+
 ### Added
 - **M6 review public exports and resolved load-result records (12 December 2026).**
   - `codes/asce7_tables.py` (exported at package root and `codes`): `OCCUPANCY_LIVE_LOADS` read-only `MappingProxyType` over the 13 ASCE 7-22 Table 4.3-1 occupancies (single source of truth for `struct_agent` and `struct_gui`).
