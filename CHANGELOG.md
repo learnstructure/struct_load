@@ -6,6 +6,21 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+- **The ELF seismic weight reads only the mass source it is given (ROADMAP §2, studio Phase 2 step C2, 12 December
+  2026).** `generator.py` `_resolve_elf_weights` and `_resolve_diaphragm_masses`: `mass_source=None` now builds the
+  automatic ASCE 7-22 §12.7.2 source from the load types and the pattern lists. Before, it read the model's active
+  mass source, which a modal, RSA, or time-history run of the agent attaches, so the same ELF call gave another W
+  after such a run. A given mass source that yields zero W in a direction is refused with its ID. Before, the
+  generator switched to the automatic source without a message.
+- **Eccentric ELF patterns do not copy the generation inputs (C2/C3).** `codes/asce7_torsion.py`
+  `build_eccentric_seismic_case` sets `ElfRecord.inputs` to None on the copy of the centered record. The inputs stay
+  on the centered pattern, from which the eccentric ones are rebuilt.
+- The refusal text of the combination generator names `apply_seismic_loads` and `apply_wind_loads` instead of
+  `apply_lateral_loads` (`engine/generated_combinations.py`).
+  Tests: `tests/test_elf_mass_source_rule.py`. Tests that relied on the active mass source now pass it explicitly
+  (`tests/test_accidental_torsion.py`, `tests/test_equal_mass_baseline.py`).
+
 ### Fixed
 - **The automatic §12.7.2 mass source picked patterns by name (ROADMAP §2 P1, step C6 before studio Phase 2 M4, 12 December 2026).** `create_asce7_mass_source`
   sorted the patterns it was not given by substrings of their IDs ("dead", "sw", "sdl"; "part"; "stor"; "snow";

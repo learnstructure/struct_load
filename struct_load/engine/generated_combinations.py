@@ -23,8 +23,8 @@ from struct_core import LoadCase, LoadCombination, StructuralModel
 
 _SET_PATTERN = (
     "Set the type and direction in the studio (Model > Load Patterns…; Set Load Types for patterns read from a "
-    "file). The agent has no tool that sets the type or direction of an existing pattern: apply_gravity_loads and "
-    "apply_lateral_loads create typed patterns with their directions."
+    "file). The agent has no tool that sets the type or direction of an existing pattern: apply_gravity_loads, "
+    "apply_seismic_loads, and apply_wind_loads create typed patterns with their directions."
 )
 
 _REMOVE_COMBINATION = (

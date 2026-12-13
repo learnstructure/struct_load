@@ -196,7 +196,11 @@ def _resolve_elf_weights(
     equipment_cases: Optional[List[str]],
     messages: List[str],
 ) -> Tuple[Optional[MassSourceResult], Dict[str, List[float]]]:
-    """Resolve directional story weights from explicit input, active mass source, or ASCE 7-22 §12.7.2."""
+    """Resolve directional story weights from explicit input, the given mass source, or ASCE 7-22 §12.7.2.
+
+    ``mass_source=None`` builds the automatic §12.7.2 source from the load types and the pattern lists; the model's
+    active mass source is not read. A given mass source that yields zero W in a direction is refused (no switch to
+    the automatic source)."""
     ms_res: Optional[MassSourceResult] = None
     if story_weights is not None:
         if isinstance(story_weights, dict):
@@ -208,9 +212,8 @@ def _resolve_elf_weights(
         else:
             weights_by_dir = {d: list(story_weights) for d in active_dirs}
     else:
-        ms_target = mass_source if mass_source is not None else getattr(model, "mass_source", None)
-        if ms_target is not None:
-            ms_res = calculate_mass_source(model, mass_source=ms_target, units=active_units, base_elevation=base_elev)
+        if mass_source is not None:
+            ms_res = calculate_mass_source(model, mass_source=mass_source, units=active_units, base_elevation=base_elev)
             if not ms_res.above_base_seismic_weight:
                 raise ValueError(
                     "ASCE 7-22 §12.7.2 effective seismic weight W above the base is not defined for this model "
@@ -219,9 +222,15 @@ def _resolve_elf_weights(
             weights_by_dir = _story_weights_from_mass_source_impl(
                 model, ms_res, elevations, active_units, base_elevation=base_elev, messages=messages
             )
+            zero = [d for d in active_dirs if sum(weights_by_dir.get(d, [])) <= 1e-3]
+            if zero:
+                label = mass_source if isinstance(mass_source, str) else getattr(mass_source, "id", "given")
+                raise ValueError(
+                    f"Mass source {label!r} gives zero effective seismic weight W (ASCE 7-22 §12.7.2) in direction(s) "
+                    f"{zero}. Give it the dead load patterns and element mass, or leave the mass source out to use the "
+                    "automatic §12.7.2 source."
+                )
         else:
-            weights_by_dir = {}
-        if not weights_by_dir or all(sum(weights_by_dir.get(d, [])) <= 1e-3 for d in active_dirs):
             asce7_ms = create_asce7_mass_source(
                 model,
                 storage_live_case_ids=storage_live_cases,
@@ -284,7 +293,7 @@ def _resolve_diaphragm_masses(
 
     diaph_ms_res = ms_res
     if diaph_ms_res is None:
-        ms_target = mass_source if mass_source is not None else getattr(model, "mass_source", None)
+        ms_target = mass_source  # None: the automatic §12.7.2 source, as for the story weights
         if ms_target is None:
             ms_target = create_asce7_mass_source(
                 model,

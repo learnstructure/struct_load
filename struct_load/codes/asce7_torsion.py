@@ -243,8 +243,9 @@ def build_eccentric_seismic_case(
     )
 
     if base_case.elf_record is not None:
+        # The generation inputs stay on the centered pattern: an eccentric pattern is rebuilt from it
         elf_rec: Optional[ElfRecord] = base_case.elf_record.model_copy(
-            update={"base_case_id": str(base_case.id), "ax_by_diaphragm": dict(applied_ax)}
+            update={"base_case_id": str(base_case.id), "ax_by_diaphragm": dict(applied_ax), "inputs": None}
         )
     else:
         elf_rec = ElfRecord(

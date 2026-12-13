@@ -218,6 +218,7 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
     proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
         proj,
+        mass_source=model.mass_source,  # an explicit source (None: the automatic §12.7.2 source)
         direction="both",
         include_accidental_torsion=True,
     )
@@ -463,6 +464,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
     proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
         proj,
+        mass_source=model.mass_source,  # an explicit source (None: the automatic §12.7.2 source)
         direction="X",
         include_accidental_torsion=True,
     )
@@ -856,6 +858,7 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     with pytest.raises(ValueError, match="missing"):
         gen_strict.apply_lateral_seismic(
             proj_strict,
+            mass_source=model.mass_source,
             direction="X",
             include_accidental_torsion=True,
             ax_by_shift={("x", 1): {"D1": 1.2}},
@@ -1387,7 +1390,7 @@ def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() ->
 
 
 def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
-    # 1. Single-direction eccentric X (reproduces 1x1x1 concrete_slab apply_lateral_loads(direction='x')):
+    # 1. Single-direction eccentric X (reproduces 1x1x1 concrete_slab apply_seismic_loads(direction='x')):
     #    10 distinct combinations, generic 'E' omitted from IDs and names, each eccentric case in 4 combos.
     combs_ecc_x = generate_asce7_combinations(
         dead_case_id="Dead",

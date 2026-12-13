@@ -82,7 +82,8 @@ def load_results(p: Project) -> dict:
     q = copy.deepcopy(p)
     dirs = ("x", "y") if p.model.dimension == "3D" else ("x",)
     q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
-    cases, sres = gen.apply_lateral_seismic(q, direction="both" if p.model.dimension == "3D" else "X")
+    cases, sres = gen.apply_lateral_seismic(
+        q, direction="both" if p.model.dimension == "3D" else "X", mass_source=q.model.mass_source)
     cases = cases if isinstance(cases, list) else [cases]
     if isinstance(sres, dict):
         res_payload = {
@@ -199,7 +200,7 @@ def test_total_seismic_weight_equals_sum_of_elf_story_weights(name):
     q = copy.deepcopy(p)
     dirs = ("x", "y") if not is_2d else ("x",)
     q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
-    _, sres = gen.apply_lateral_seismic(q, direction="both" if not is_2d else "X")
+    _, sres = gen.apply_lateral_seismic(q, direction="both" if not is_2d else "X", mass_source=q.model.mass_source)
     n_stories = len(p.model.stories)
 
     for d in exp_dims:
