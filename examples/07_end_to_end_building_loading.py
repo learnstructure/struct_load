@@ -220,9 +220,14 @@ def run_pipeline():
         basic_wind_speed=42.0,
         exposure_category="B",
         tributary_width=5.0,
+        topographic_factor_kzt=1.0,  # flat site (ASCE 7-22 §26.8.2)
+        ground_elevation_factor_ke=1.0,  # permitted for all elevations (§26.9)
         direction="both",
     )
-    print(f"   - Total Wind Base Shear V_wind: {wind_res.total_base_shear:.2f} kN")
+    # direction="both" gives one result per direction: L/B and the leeward Cp of Fig. 27.3-1 differ by direction
+    for axis, res in wind_res.items():
+        print(f"   - Wind {axis}: L/B = {res.l_over_b:.2f}, leeward Cp = {res.leeward_cp:.2f}, "
+              f"base shear V_wind = {res.total_base_shear:.2f} kN")
     for wc in (wind_cases if isinstance(wind_cases, list) else [wind_cases]):
         print(f"   - Wind Case '{wc.id}': {len(wc.point_loads)} nodal lateral loads applied")
 

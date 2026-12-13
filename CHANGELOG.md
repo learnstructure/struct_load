@@ -7,6 +7,20 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **Wind inputs stated and reported (ROADMAP §2 P1 "The lateral tool schemas lack inputs", user decisions of 12
+  December 2026).** `codes/asce7_wind.py`: `WindParameters` requires `kzt` (§26.8.2), `ke` (§26.9), and `l_over_b`
+  (before: 1.0 each by default, unreported). `K_d` = 0.85 (Table 26.6-1) and G = 0.85 (§26.11.1, §26.11.4, rigid
+  building) are the named code values `KD_MWFRS_BUILDINGS` and `GUST_FACTOR_RIGID`, with their sources. New
+  `wind_speed_unit(units)` (m/s with SI lengths, mph otherwise: the unit of Eq. 26.10-1 or 26.10-1.SI that
+  `calculate_wind_forces` reads) and `convert_wind_speed`. `calculate_wind_forces` refuses V <= 0, K_zt < 1.0 (Eq.
+  26.8-1), K_e <= 0, and list lengths that differ from the stories. `StoryWindResult` reports K_z and q_z per level,
+  q_h, L/B, the leeward C_p, and (from the generator) L and B. `leeward_wall_cp` refuses an L/B that is not positive.
+- **`LoadGenerator.apply_lateral_wind` computes L/B per direction.** L (parallel to the wind) and B (normal to it) are
+  the plan extents of the model's nodes (`engine/geometry.py` `wind_plan_dimensions`); before, every direction used
+  L/B = 1.0 (leeward C_p -0.5). A model without plan extent in a direction is refused, so a plane frame (no B) can no
+  longer take wind loads. `topographic_factor_kzt` and `ground_elevation_factor_ke` are required arguments. With
+  `direction="both"` the method returns one `StoryWindResult` per direction (`{"X": ..., "Y": ...}`), as
+  `apply_lateral_seismic` does. Examples 05 and 07 follow (05 now loads a two-frame 3D model).
 - **The ELF seismic weight reads only the mass source it is given (ROADMAP §2, studio Phase 2 step C2, 12 December
   2026).** `generator.py` `_resolve_elf_weights` and `_resolve_diaphragm_masses`: `mass_source=None` now builds the
   automatic ASCE 7-22 §12.7.2 source from the load types and the pattern lists. Before, it read the model's active

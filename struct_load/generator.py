@@ -69,6 +69,7 @@ from .engine.geometry import (
     is_horizontal_beam,
     resolve_base_elevation,
     resolve_vertical_axis,
+    wind_plan_dimensions,
 )
 from .engine.mass_source import (
     MassSourceResult,
@@ -1102,16 +1103,23 @@ class LoadGenerator:
         *,
         basic_wind_speed: float,
         tributary_width: float,
+        topographic_factor_kzt: float,
+        ground_elevation_factor_ke: float,
         exposure_category: str = "B",
         direction: str = "X",
         wind_case_id: Optional[str] = None,
         stories: Optional[List[Story]] = None,
         base_elevation: Optional[float] = None,
-    ) -> Tuple[Union[LoadCase, List[LoadCase]], StoryWindResult]:
+    ) -> Tuple[Union[LoadCase, List[LoadCase]], Union[StoryWindResult, Dict[str, StoryWindResult]]]:
         """
         Apply ASCE 7 wind lateral forces to the building frame.
-        Supports directional wind ('X', 'Y', or 'both'). ``basic_wind_speed`` (the site's mapped V) and
-        ``tributary_width`` (the loaded width of the frame, model length unit) are required.
+        Supports directional wind ('X', 'Y', or 'both'). ``basic_wind_speed`` (the site's mapped V, in the unit of
+        ``wind_speed_unit(units)``: m/s with SI lengths, mi/h otherwise), ``tributary_width`` (the loaded width of
+        the frame, model length unit), ``topographic_factor_kzt`` (K_zt, §26.8.2), and ``ground_elevation_factor_ke``
+        (K_e, §26.9) are required. L/B of the leeward wall C_p (Fig. 27.3-1) is computed per direction from the plan
+        extents of the model's nodes (``wind_plan_dimensions``); a plan without extent in a direction is refused.
+        Returns the created pattern and its ``StoryWindResult`` for one direction, or the list of patterns and the
+        results by direction (``{"X": ..., "Y": ...}``) for 'both' in 3D.
         ``wind_case_id`` names the target pattern (default ``'Wind_X'`` or ``'Wind_Y'``); with
         ``direction='both'`` it gets the suffixes ``'_X'`` and ``'_Y'``, as ``seismic_case_id`` does in
         ``apply_lateral_seismic``. An existing pattern with a target ID must be a wind pattern of the same
@@ -1141,19 +1149,25 @@ class LoadGenerator:
             story_heights.append(elev - prev_h)
             prev_h = elev
 
-        wind_params = WindParameters(
-            basic_wind_speed=basic_wind_speed,
-            exposure_category=exposure_category,
-        )
-
-        wind_result = calculate_wind_forces(
-            stories=story_list,
-            tributary_widths=[tributary_width] * len(elevations),
-            story_heights=story_heights,
-            params=wind_params,
-            base_elevation=base_elev,
-            units=active_units,
-        )
+        def direction_result(axis: str) -> StoryWindResult:
+            length, width = wind_plan_dimensions(model, axis, vertical_axis=v_axis)
+            params = WindParameters(
+                basic_wind_speed=basic_wind_speed,
+                kzt=topographic_factor_kzt,
+                ke=ground_elevation_factor_ke,
+                l_over_b=length / width,
+                exposure_category=exposure_category,
+            )
+            result = calculate_wind_forces(
+                stories=story_list,
+                tributary_widths=[tributary_width] * len(elevations),
+                story_heights=story_heights,
+                params=params,
+                base_elevation=base_elev,
+                units=active_units,
+            )
+            result.plan_length, result.plan_width = length, width
+            return result
 
         dir_choice = direction.upper().strip()
         do_x = dir_choice in ("X", "BOTH")
@@ -1162,6 +1176,7 @@ class LoadGenerator:
             wind_case_id, "Wind", (["X"] if do_x else []) + (["Y"] if do_y else [])
         )
         check_target_patterns(model, wind_targets(case_id_by_dir), ignore_case=False)
+        result_by_dir = {axis: direction_result(axis) for axis in case_id_by_dir}
 
         cases_created: List[LoadCase] = []
 
@@ -1169,7 +1184,7 @@ class LoadGenerator:
             case_id = case_id_by_dir["X"]
             point_loads_x: List[PointLoad] = []
             for idx, elev in enumerate(elevations):
-                fw = wind_result.story_forces[idx + 1]
+                fw = result_by_dir["X"].story_forces[idx + 1]
                 floor_nodes = [
                     n for n in model.nodes
                     if abs((getattr(n, "z", 0.0) if v_axis == "z" else n.y) - elev) <= 0.1
@@ -1194,7 +1209,7 @@ class LoadGenerator:
             case_id = case_id_by_dir["Y"]
             point_loads_y: List[PointLoad] = []
             for idx, elev in enumerate(elevations):
-                fw = wind_result.story_forces[idx + 1]
+                fw = result_by_dir["Y"].story_forces[idx + 1]
                 floor_nodes = [
                     n for n in model.nodes
                     if abs((getattr(n, "z", 0.0) if v_axis == "z" else n.y) - elev) <= 0.1
@@ -1215,8 +1230,9 @@ class LoadGenerator:
             model.load_cases.append(mark_generated(case_y, "wind"))
             cases_created.append(case_y)
 
-        ret_case = cases_created[0] if len(cases_created) == 1 else cases_created
-        return ret_case, wind_result
+        if len(cases_created) == 1:
+            return cases_created[0], next(iter(result_by_dir.values()))
+        return cases_created, result_by_dir
 
     def check_lateral_targets(
         self,

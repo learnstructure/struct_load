@@ -90,6 +90,36 @@ def resolve_vertical_axis(model: StructuralModel, *, is_3d: Optional[bool] = Non
     return "z" if is_3d else get_vertical_axis(model)
 
 
+def wind_plan_dimensions(model: StructuralModel, direction: str, *, vertical_axis: str) -> Tuple[float, float]:
+    """The plan dimensions (L, B) of the building for wind in ``direction`` ('X' or 'Y'), ASCE 7-22 Fig. 27.3-1: L
+    parallel to the wind and B normal to it, each the extent (max - min) of the node coordinates along the horizontal
+    axis. Raises ValueError when the plan has no extent along either axis (e.g. a plane frame: no B), since the
+    leeward wall C_p of Fig. 27.3-1 depends on L/B."""
+    axis = str(direction).lower()
+    horizontal = [a for a in ("x", "y", "z") if a != str(vertical_axis).lower()]
+    if axis not in horizontal:
+        raise ValueError(f"Wind direction {direction!r} is not horizontal in a model with vertical axis "
+                         f"{vertical_axis!r}.")
+    normal = next(a for a in horizontal if a != axis)
+    nodes = list(getattr(model, "nodes", None) or [])
+    if not nodes:
+        raise ValueError("The model has no nodes, so its plan dimensions L and B (ASCE 7-22 Fig. 27.3-1) are unknown.")
+
+    def extent(a: str) -> float:
+        coords = [float(getattr(n, a, 0.0) or 0.0) for n in nodes]
+        return max(coords) - min(coords)
+
+    length, width = extent(axis), extent(normal)
+    for name, value, along in (("L", length, axis), ("B", width, normal)):
+        if value <= 1e-9:
+            raise ValueError(
+                f"The model has no plan extent along {along.upper()}, so {name} of ASCE 7-22 Fig. 27.3-1 (L parallel "
+                f"to the wind, B normal to it) is zero for wind in {axis.upper()} and the leeward wall C_p cannot be "
+                f"found from L/B. Wind loads need a model with plan extent in both horizontal directions (a plane "
+                f"frame has no B).")
+    return length, width
+
+
 def resolve_base_elevation(
     model: StructuralModel,
     *,

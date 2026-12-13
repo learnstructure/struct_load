@@ -68,15 +68,17 @@ def demo_mwfrs_story_forces():
     trib_widths = [15.0] * 5
 
     # Design Wind Criteria:
-    # Basic wind speed V = 45 m/s (~100 mph), Exposure Category C, Risk Category II
-    # Kd = 0.85 (directionality), Kzt = 1.0 (flat ground), Ke = 1.0 (sea level), G = 0.85
+    # Basic wind speed V = 45 m/s (~100 mph; m/s because the model's lengths are SI), Exposure Category C
+    # Kd = 0.85 (directionality), Kzt = 1.0 (flat ground), Ke = 1.0 (sea level), G = 0.85 (rigid building)
+    # L/B = 30 m / 15 m = 2.0 (plan depth parallel to the wind over the width normal to it): leeward Cp = -0.3
     params_c = WindParameters(
         basic_wind_speed=45.0,  # m/s
+        kzt=1.0,
+        ke=1.0,
+        l_over_b=2.0,
         exposure_category="C",
         risk_category="II",
         kd=0.85,
-        kzt=1.0,
-        ke=1.0,
         gust_factor=0.85,
     )
 
@@ -93,6 +95,7 @@ def demo_mwfrs_story_forces():
     print(f"Exposure Category:               {params_c.exposure_category}")
     print(f"Wind Directionality Factor Kd:    {params_c.kd:.2f}")
     print(f"Gust-Effect Factor G:            {params_c.gust_factor:.2f}")
+    print(f"L/B and leeward Cp (Fig. 27.3-1): {res_c.l_over_b:.2f}, {res_c.leeward_cp:.2f}")
     print(f"Total Lateral Wind Base Shear:   {res_c.total_base_shear:.2f} kN\n")
 
     print(f"{'Story':<7} | {'Elevation (m)':<14} | {'Pressure p (kPa)':<18} | {'Force Fw (kN)':<15} | {'Cumul Shear (kN)':<16}")
@@ -133,19 +136,19 @@ def demo_exposure_comparison():
 
     res_b = calculate_wind_forces(
         stories, trib_widths, story_heights,
-        WindParameters(basic_wind_speed=v_wind, exposure_category="B"),
+        WindParameters(basic_wind_speed=v_wind, kzt=1.0, ke=1.0, l_over_b=1.0, exposure_category="B"),
         base_elevation=0.0,
         units="kN, m",
     )
     res_c = calculate_wind_forces(
         stories, trib_widths, story_heights,
-        WindParameters(basic_wind_speed=v_wind, exposure_category="C"),
+        WindParameters(basic_wind_speed=v_wind, kzt=1.0, ke=1.0, l_over_b=1.0, exposure_category="C"),
         base_elevation=0.0,
         units="kN, m",
     )
     res_d = calculate_wind_forces(
         stories, trib_widths, story_heights,
-        WindParameters(basic_wind_speed=v_wind, exposure_category="D"),
+        WindParameters(basic_wind_speed=v_wind, kzt=1.0, ke=1.0, l_over_b=1.0, exposure_category="D"),
         base_elevation=0.0,
         units="kN, m",
     )
@@ -161,39 +164,48 @@ def demo_apply_wind_to_model():
     print("4. Applying Wind Loads to Structural Model via LoadGenerator")
     print("=" * 70)
 
-    # 2-story building frame
+    # 2-story building: two frames 6 m apart (plan 8 m x 6 m, so L/B = 8/6 for wind in X)
     model = StructuralModel(units="kN, m")
-    for z, z_val in enumerate([0.0, 4.0, 8.0]):
-        base_id = z * 2
-        model.nodes.extend([
-            Node(id=base_id + 1, x=0.0, y=0.0, z=z_val),
-            Node(id=base_id + 2, x=8.0, y=0.0, z=z_val),
-        ])
+    levels = [0.0, 4.0, 8.0]
+    for z, z_val in enumerate(levels):
+        for j, y_val in enumerate([0.0, 6.0]):
+            base_id = z * 4 + j * 2
+            model.nodes.extend([
+                Node(id=base_id + 1, x=0.0, y=y_val, z=z_val),
+                Node(id=base_id + 2, x=8.0, y=y_val, z=z_val),
+            ])
 
     mat = ElasticMaterial(id="Concrete", E=30e6, nu=0.2, rho=2400.0)
     sec = RectangularSection(material_id=mat.id, id="Rect_400x500", b=0.40, h=0.50)
     model.materials.append(mat)
     model.sections.append(sec)
 
-    model.elements.extend([
-        BeamElement(id=1, type="beam", start_node=1, end_node=3, section_id=sec.id),
-        BeamElement(id=2, type="beam", start_node=2, end_node=4, section_id=sec.id),
-        BeamElement(id=3, type="beam", start_node=3, end_node=4, section_id=sec.id),
-        BeamElement(id=4, type="beam", start_node=3, end_node=5, section_id=sec.id),
-        BeamElement(id=5, type="beam", start_node=4, end_node=6, section_id=sec.id),
-        BeamElement(id=6, type="beam", start_node=5, end_node=6, section_id=sec.id),
-    ])
-    model.supports.extend([Support.fixed_3d(node_id=1), Support.fixed_3d(node_id=2)])  # base at Z = 0
+    eid = 0
+    for z in range(len(levels) - 1):
+        for corner in range(1, 5):  # columns
+            eid += 1
+            model.elements.append(BeamElement(id=eid, type="beam", start_node=z * 4 + corner,
+                                              end_node=(z + 1) * 4 + corner, section_id=sec.id))
+    for z in range(1, len(levels)):
+        for a, b in ((1, 2), (3, 4), (1, 3), (2, 4)):  # beams in X and in Y
+            eid += 1
+            model.elements.append(BeamElement(id=eid, type="beam", start_node=z * 4 + a, end_node=z * 4 + b,
+                                              section_id=sec.id))
+    model.supports.extend([Support.fixed_3d(node_id=n) for n in (1, 2, 3, 4)])  # base at Z = 0
 
     generator = LoadGenerator(units="kN, m")
     wind_case, wind_res = generator.apply_lateral_wind(
         model_or_project=model,
-        basic_wind_speed=40.0,  # m/s
+        basic_wind_speed=40.0,  # m/s (SI lengths)
         exposure_category="B",
         tributary_width=6.0,
+        topographic_factor_kzt=1.0,
+        ground_elevation_factor_ke=1.0,
         direction="X",
     )
 
+    print(f"Plan L = {wind_res.plan_length:.1f} m, B = {wind_res.plan_width:.1f} m, L/B = {wind_res.l_over_b:.2f}, "
+          f"leeward Cp = {wind_res.leeward_cp:.3f} (Fig. 27.3-1)")
     print(f"Generated Wind Load Case ID: {wind_case.id} ('{wind_case.name}')")
     print(f"Total Base Shear V_wind = {wind_res.total_base_shear:.2f} kN")
     print(f"Applied Point Loads ({len(wind_case.point_loads)} nodes):")

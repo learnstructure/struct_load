@@ -79,6 +79,8 @@ from .codes.asce7_wind import (
     WindParameters,
     calculate_kz,
     calculate_wind_forces,
+    convert_wind_speed,
+    wind_speed_unit,
 )
 from .engine.generated_combinations import (
     CombinationMerge,
@@ -200,6 +202,8 @@ __all__ = [
     "StoryWindResult",
     "calculate_kz",
     "calculate_wind_forces",
+    "convert_wind_speed",
+    "wind_speed_unit",
     # Snow & Roof
     "SnowParameters",
     "calculate_flat_roof_snow_load",

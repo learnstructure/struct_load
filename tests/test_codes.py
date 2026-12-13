@@ -246,7 +246,7 @@ def test_asce7_22_period_equations():
 
 def test_asce7_wind():
     from struct_core import Story
-    params = WindParameters(basic_wind_speed=40.0, exposure_category="B")
+    params = WindParameters(basic_wind_speed=40.0, kzt=1.0, ke=1.0, l_over_b=1.0, exposure_category="B")
     stories = [Story(name="Story1", elevation=3.5), Story(name="Story2", elevation=7.0)]
     trib_widths = [5.0, 5.0]
     story_heights = [3.5, 3.5]
@@ -779,7 +779,7 @@ def test_wind_leeward_uses_qh_and_l_over_b():
     assert leeward_wall_cp(3.0) == pytest.approx(-0.25) and leeward_wall_cp(5.0) == -0.2
 
     # Two levels: the leeward pressure is the same at both (qh), so the level difference is windward only
-    params = WindParameters(basic_wind_speed=115.0, exposure_category="C", l_over_b=2.0)
+    params = WindParameters(basic_wind_speed=115.0, kzt=1.0, ke=1.0, l_over_b=2.0, exposure_category="C")
     stories = [Story(name="Story1", elevation=12.0), Story(name="Story2", elevation=24.0)]
     res = calculate_wind_forces(stories, [20.0, 20.0], [12.0, 12.0], params, base_elevation=0.0, units="lbf, ft")
     q = lambda z: 0.00256 * calculate_kz(z, "C", units="lbf, ft") * 115.0 ** 2
