@@ -72,13 +72,67 @@ def test_kzt_and_ke_scale_the_velocity_pressure_and_are_checked():
 
 
 def test_a_plan_without_extent_normal_to_the_wind_is_refused():
-    """A plane frame in X-Z (all nodes at y = 0) has no B, so L/B and the leeward C_p are unknown."""
+    """A plane frame in X-Z (all nodes at y = 0) without building_width has no B, so L/B is unknown."""
     model = StructuralModel(units="kN, m", vertical_axis="Z")
     model.nodes = [Node(id=i + 1, x=x, y=0.0, z=z) for i, (x, z) in enumerate(
         [(0.0, 0.0), (8.0, 0.0), (0.0, 4.0), (8.0, 4.0)])]
-    with pytest.raises(ValueError, match=r"no plan extent along Y, so B of ASCE 7-22 Fig. 27.3-1"):
+    with pytest.raises(ValueError, match=r"no plan extent along Y, so B of ASCE 7-22 Fig\. 27\.3-1.*building_width"):
         wind_plan_dimensions(model, "X", vertical_axis="z")
     assert wind_plan_dimensions(build_3d_frame_model(), "Y", vertical_axis="z") == (5.0, 6.0)
     assert leeward_wall_cp(0.5) == -0.5 and leeward_wall_cp(2.0) == pytest.approx(-0.3)
     with pytest.raises(ValueError, match="positive plan ratio"):
         leeward_wall_cp(0.0)
+
+
+def test_planar_frame_with_building_width_gives_hand_l_over_b_cp_and_3d_refuses_it():
+    """Part A: planar frames (2D X-Y and planar 3D X-Z) use building_width as B and L from the frame extent; 3D
+    models with plan extent in both directions refuse building_width."""
+    from struct_core import BeamElement, ConcreteMaterial, RectangularSection, Support
+
+    rc = dict(material_id="C", rebar_material_id="C", transverse_rebar_material_id="C", cover=0.04)
+    planar_3d = StructuralModel(
+        dimension="3D",
+        vertical_axis="Z",
+        units="kN, m",
+        nodes=[
+            Node(id=1, x=0.0, y=0.0, z=0.0), Node(id=2, x=8.0, y=0.0, z=0.0),
+            Node(id=3, x=0.0, y=0.0, z=3.5), Node(id=4, x=8.0, y=0.0, z=3.5),
+            Node(id=5, x=0.0, y=0.0, z=7.0), Node(id=6, x=8.0, y=0.0, z=7.0),
+        ],
+        elements=[
+            BeamElement(id="C1", start_node=1, end_node=3, section_id="S"),
+            BeamElement(id="C2", start_node=2, end_node=4, section_id="S"),
+            BeamElement(id="B1", start_node=3, end_node=4, section_id="S"),
+            BeamElement(id="C3", start_node=3, end_node=5, section_id="S"),
+            BeamElement(id="C4", start_node=4, end_node=6, section_id="S"),
+            BeamElement(id="B2", start_node=5, end_node=6, section_id="S"),
+        ],
+        materials=[ConcreteMaterial(id="C", fc=27580.0, E=2.5e7, nu=0.2, unit_weight=23.56)],
+        sections=[RectangularSection(id="S", b=0.4, h=0.4, **rc)],
+        supports=[Support.fixed(node_id=1), Support.fixed(node_id=2)],
+    )
+    # L = 8.0 m, B = building_width = 4.0 m -> L/B = 2.0 -> leeward Cp = -0.3 (Fig. 27.3-1)
+    proj_planar = Project(model=planar_3d, metadata=Metadata(units=Units(length="m", force="kN")))
+    case, res = LoadGenerator(units="kN, m").apply_lateral_wind(
+        proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="both", building_width=4.0, **_FACTORS
+    )
+    assert case.id == "Wind_X"
+    assert (res.plan_length, res.plan_width, res.l_over_b) == (8.0, 4.0, pytest.approx(2.0))
+    assert res.leeward_cp == pytest.approx(-0.3)
+    q = {1: 0.613 * 0.574 * 40.0 ** 2 / 1000.0, 2: 0.613 * 0.642 * 40.0 ** 2 / 1000.0}
+    for lvl in (1, 2):
+        expected_f = 0.85 * 0.85 * (0.8 * q[lvl] + 0.3 * q[2]) * 4.0 * 3.5
+        assert res.story_forces[lvl] == pytest.approx(expected_f, rel=1e-9)
+
+    with pytest.raises(ValueError, match="building_width"):
+        LoadGenerator(units="kN, m").apply_lateral_wind(
+            proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="X", **_FACTORS
+        )
+    with pytest.raises(ValueError, match="positive finite"):
+        LoadGenerator(units="kN, m").apply_lateral_wind(
+            proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="X", building_width=0.0, **_FACTORS
+        )
+    with pytest.raises(ValueError, match="building_width applies only to planar models"):
+        LoadGenerator(units="kN, m").apply_lateral_wind(
+            _project(), basic_wind_speed=40.0, tributary_width=5.0, direction="X", building_width=5.0, **_FACTORS
+        )

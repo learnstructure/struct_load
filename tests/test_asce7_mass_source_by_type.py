@@ -107,7 +107,68 @@ def test_snow_pattern_by_type_at_and_above_45_psf(units, pf, factor):
     if factor == 0.0:
         assert "['ROOF_S'] (p_f = " in messages[0] and "does not exceed 45 psf" in messages[0]
     else:
-        assert not messages
+        assert len(messages) == 1
+        assert "['ROOF_S']" in messages[0] and "15%" in messages[0] and "(stated) exceeds 45 psf" in messages[0]
+
+
+def test_create_asce7_mass_source_reads_snow_records_uses_largest_refuses_manual_snow_and_unknown_units():
+    """Part B item 5: p_f comes from SnowRecord (largest when several), manual snow without p_f is refused,
+    and missing/unknown units are refused (no 'kN, m' fallback)."""
+    from struct_core import SnowRecord, Units
+
+    rec_low = SnowRecord(
+        flat_roof_snow_load=1.5, ground_snow_load=2.1, exposure_factor_ce=1.0, thermal_factor_ct=1.0, risk_category="II"
+    )
+    rec_high = SnowRecord(
+        flat_roof_snow_load=2.5, ground_snow_load=3.5, exposure_factor_ce=1.0, thermal_factor_ct=1.0, risk_category="II"
+    )
+    # Single snow pattern > 45 psf (2.5 kPa > 2.1546 kPa): included at 0.15 and reported
+    msgs_hi: list[str] = []
+    model_hi = StructuralModel(units="kN, m", load_cases=[
+        LoadCase(id="D", load_type="dead"),
+        LoadCase(id="S1", load_type="snow", snow_record=rec_high),
+    ])
+    ms_hi = create_asce7_mass_source(model_hi, messages=msgs_hi)
+    assert {f.load_case_id: f.factor for f in ms_hi.factors} == {"D": 1.0, "S1": 0.15}
+    assert any("from snow pattern 'S1' record" in m and "exceeds 45 psf" in m for m in msgs_hi)
+
+    # Single snow pattern <= 45 psf: excluded and reported
+    msgs_lo: list[str] = []
+    model_lo = StructuralModel(units="kN, m", load_cases=[
+        LoadCase(id="D", load_type="dead"),
+        LoadCase(id="S1", load_type="snow", snow_record=rec_low),
+    ])
+    ms_lo = create_asce7_mass_source(model_lo, messages=msgs_lo)
+    assert {f.load_case_id: f.factor for f in ms_lo.factors} == {"D": 1.0}
+    assert any("from snow pattern 'S1' record" in m and "does not exceed 45 psf" in m for m in msgs_lo)
+
+    # Several snow patterns: largest p_f governs and is reported
+    msgs_multi: list[str] = []
+    model_multi = StructuralModel(units="kN, m", load_cases=[
+        LoadCase(id="D", load_type="dead"),
+        LoadCase(id="S_LO", load_type="snow", snow_record=rec_low),
+        LoadCase(id="S_HI", load_type="snow", snow_record=rec_high),
+    ])
+    ms_multi = create_asce7_mass_source(model_multi, messages=msgs_multi)
+    assert {f.load_case_id: f.factor for f in ms_multi.factors} == {"D": 1.0, "S_LO": 0.15, "S_HI": 0.15}
+    assert any("largest of snow records" in m and "governing 'S_HI'" in m for m in msgs_multi)
+
+    # Manual snow pattern without SnowRecord and without flat_roof_snow_pressure -> refused
+    model_manual = _patterns([("D", "dead"), ("S_MAN", "snow")], units="kN, m")
+    with pytest.raises(ValueError, match=r"snow pattern\(s\) \['S_MAN'\] have no recorded flat roof snow load"):
+        create_asce7_mass_source(model_manual)
+    # Stated flat_roof_snow_pressure works on the same model, and excluding S_MAN works cleanly
+    ms_stated = create_asce7_mass_source(model_manual, flat_roof_snow_pressure=2.5)
+    assert {f.load_case_id: f.factor for f in ms_stated.factors} == {"D": 1.0, "S_MAN": 0.15}
+    assert [f.load_case_id for f in create_asce7_mass_source(model_manual, snow_load_case_ids=[]).factors] == ["D"]
+
+    # Unknown / missing units refused (no silent "kN, m" fallback)
+    no_units = StructuralModel(load_cases=[LoadCase(id="D", load_type="dead")])
+    with pytest.raises(ValueError, match="Units are required"):
+        create_asce7_mass_source(no_units)
+    with pytest.raises(ValueError):
+        create_asce7_mass_source(no_units, units="bogus, units")
+    assert isinstance(Units(length="m", force="kN"), Units)
 
 
 def test_self_weight_pattern_created_by_apply_self_weight_is_dead():

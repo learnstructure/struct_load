@@ -14,7 +14,7 @@ Rules (ROADMAP.md §2):
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from struct_core import LoadCase, LoadGeneratorName, StructuralModel, classify_load_case
 
@@ -47,7 +47,7 @@ def _foreign_loads(case: LoadCase, generator: str) -> Dict[str, int]:
         "point loads": sum(1 for pl in case.point_loads if pl.generated_by != generator),
         "distributed loads": sum(1 for dl in case.element_loads if dl.generated_by != generator),
         "element point loads": len(case.element_point_loads),
-        "area loads": len(case.area_loads),
+        "area loads": 0 if generator == "area" else len(case.area_loads),
         "shell loads": len(case.shell_loads),
         "self-weight flag (include_self_weight)": int(bool(case.include_self_weight)),
     }
@@ -63,6 +63,25 @@ def _free_id(model: StructuralModel, case_id: str, generator: str) -> str:
         candidate = f"{case_id}_{generator}_{n}"
         n += 1
     return candidate
+
+
+def _foreign_kinds_text(foreign: Dict[str, int]) -> str:
+    return ", ".join(
+        f"{n} {kind}" if not kind.startswith("self-weight") else kind for kind, n in foreign.items()
+    )
+
+
+def check_area_target_patterns(model: StructuralModel, cases: Sequence[LoadCase]) -> None:
+    """Refuse distributing area loads into any pattern that holds manual or other-generator loads (before writing)."""
+    for lc in cases:
+        foreign = _foreign_loads(lc, "area")
+        if foreign:
+            raise ValueError(
+                f"Load pattern {lc.id!r} holds loads that the area generator did not create "
+                f"({_foreign_kinds_text(foreign)}); replacing the pattern's distributed loads would delete or "
+                f"overwrite them. Move the area loads to a separate pattern "
+                f"(e.g. {_free_id(model, str(lc.id), 'area')!r}) or clear the non-area loads."
+            )
 
 
 def check_target_patterns(model: StructuralModel, targets: List[Target], *, ignore_case: bool) -> Dict[str, str]:
@@ -113,11 +132,10 @@ def _check_existing(model: StructuralModel, lc: LoadCase, t: Target) -> str:
         )
     foreign = _foreign_loads(lc, t.generator)
     if foreign:
-        kinds = ", ".join(f"{n} {kind}" if not kind.startswith("self-weight") else kind for kind, n in foreign.items())
         raise ValueError(
             f"{t.argument}={t.case_id!r} names the existing load pattern {lc.id!r}, which holds loads that the "
-            f"{t.generator} generator did not create ({kinds}); replacing the pattern would delete them. "
-            f"Give a new pattern ID, for example {_free_id(model, t.case_id, t.generator)!r}."
+            f"{t.generator} generator did not create ({_foreign_kinds_text(foreign)}); replacing the pattern would "
+            f"delete them. Give a new pattern ID, for example {_free_id(model, t.case_id, t.generator)!r}."
         )
     return found
 

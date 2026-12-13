@@ -107,7 +107,8 @@ def test_roof_loads_go_into_custom_patterns_and_combinations_use_them():
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0, dead_case_id="SDL", live_case_id="LL")
     created = gen.apply_roof_loads(
-        project, ground_snow_load=1.0, one_way_span="x", snow_case_id="S1", roof_live_case_id="LR1",
+        project, ground_snow_load=1.0, one_way_span="x",
+        exposure_factor_ce=1.0, thermal_factor_ct=1.0, snow_case_id="S1", roof_live_case_id="LR1",
     )
     assert {k: c.id for k, c in created.items()} == {"snow": "S1", "roof_live": "LR1"}
     assert _types(project)["S1"] == "snow"
@@ -125,7 +126,8 @@ def test_roof_default_patterns_are_typed_roof_live_and_snow():
     project = _project_3d()
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
-    gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x")
+    gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x",
+                         exposure_factor_ce=1.0, thermal_factor_ct=1.0)
     assert _types(project)["RoofLive"] == "roof_live"
     assert _types(project)["Snow"] == "snow"
     assert {"Dead": 1.2, "RoofLive": 1.6, "Live": 1.0} in _factor_sets(gen.generate_combinations(project))  # 3a
@@ -138,7 +140,8 @@ def test_roof_target_of_another_type_and_duplicate_targets_are_refused():
     with pytest.raises(ValueError, match=r"roof_live_case_id='L1'.*load type 'live'"):
         gen.apply_roof_loads(project, one_way_span="x", roof_live_case_id="L1")
     with pytest.raises(ValueError, match=r"snow_case_id='R' and roof_live_case_id='R' name the same load pattern"):
-        gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x", snow_case_id="R", roof_live_case_id="R")
+        gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x",
+                             exposure_factor_ce=1.0, thermal_factor_ct=1.0, snow_case_id="R", roof_live_case_id="R")
     assert [lc.id for lc in project.model.load_cases] == ["L1"]
 
 
@@ -259,7 +262,8 @@ def test_every_generated_load_is_marked_with_its_generator():
     project = _with_diaphragms(_project_3d())
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
-    gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x")
+    gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x",
+                         exposure_factor_ce=1.0, thermal_factor_ct=1.0)
     gen.apply_lateral_seismic(project, direction="both", include_accidental_torsion=True)
     gen.apply_lateral_wind(project, **_WIND, direction="both")
     expected = {"Dead": "gravity", "Live": "gravity", "PartitionWeight": "gravity", "Snow": "roof",
@@ -303,7 +307,8 @@ def test_a_rerun_replaces_the_generators_own_patterns(generator):
         gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
     call = {
         "gravity": lambda: gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0),
-        "roof": lambda: gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x"),
+        "roof": lambda: gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x",
+                                             exposure_factor_ce=1.0, thermal_factor_ct=1.0),
         "seismic": lambda: gen.apply_lateral_seismic(project, direction="both",
                                                      include_accidental_torsion=True),
         "wind": lambda: gen.apply_lateral_wind(project, **_WIND, direction="both"),

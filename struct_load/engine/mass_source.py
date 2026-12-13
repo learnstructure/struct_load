@@ -1072,6 +1072,95 @@ _NOT_IN_W_REASONS: Dict[str, str] = {
 }
 
 
+def _resolve_mass_source_units(
+    model: Optional[Union[StructuralModel, Project]],
+    raw_model: Optional[StructuralModel],
+    units: Optional[Union[str, Units, dict]],
+) -> Units:
+    """Resolve explicit or model engineering units; refuse unknown or missing units (no silent fallback)."""
+    raw_units = units
+    if raw_units is None and model is not None:
+        meta = getattr(model, "metadata", None)
+        raw_units = getattr(meta, "units", None) if meta is not None else None
+    if raw_units is None and raw_model is not None:
+        meta = getattr(raw_model, "metadata", None)
+        raw_units = (getattr(meta, "units", None) if meta is not None else None) or getattr(raw_model, "units", None)
+    if raw_units is None:
+        raise ValueError(
+            "Units are required to construct an ASCE 7-22 §12.7.2 mass source (needed for the 45 psf = 2.16 kN/m² "
+            "snow threshold of item 4): pass units= or a Project/StructuralModel with units set."
+        )
+    return parse_units(raw_units)
+
+
+def _resolve_snow_mass_factor(
+    snow_ids: List[Any],
+    by_id: Dict[str, Any],
+    raw_model: Optional[StructuralModel],
+    flat_roof_snow_pressure: Optional[float],
+    active_units: Units,
+) -> Tuple[float, Optional[str], Optional[str]]:
+    """Evaluate ASCE 7-22 §12.7.2 item 4 (p. 123): 15% of snow load when p_f > 45 psf, else excluded.
+
+    Reads ``LoadCase.snow_record.flat_roof_snow_load`` (largest when several) when ``flat_roof_snow_pressure`` is
+    None; refuses a snow pattern without a record unless ``flat_roof_snow_pressure`` is stated.
+    """
+    if flat_roof_snow_pressure is not None:
+        try:
+            pf_given = float(flat_roof_snow_pressure)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"flat_roof_snow_pressure must be a non-negative finite number in the model pressure unit, "
+                f"got {flat_roof_snow_pressure!r}."
+            )
+        if not (math.isfinite(pf_given) and pf_given >= 0.0):
+            raise ValueError(
+                f"flat_roof_snow_pressure must be non-negative and finite, got {flat_roof_snow_pressure!r}."
+            )
+    if not snow_ids:
+        return 0.0, None, None
+
+    threshold = 45.0 * conversion_factor("lb, ft", active_units, "pressure")
+    unit = get_unit_labels(active_units).pressure
+    if flat_roof_snow_pressure is not None:
+        pf = float(flat_roof_snow_pressure)
+        source_desc = "stated"
+    else:
+        if raw_model is None:
+            raise ValueError(
+                f"ASCE 7-22 §12.7.2 item 4: snow_load_case_ids={[str(c) for c in snow_ids]} requires "
+                "flat_roof_snow_pressure when no model with LoadCase.snow_record is provided."
+            )
+        snow_lcs = [by_id[str(cid)] for cid in snow_ids]
+        missing_rec = [str(lc.id) for lc in snow_lcs if getattr(lc, "snow_record", None) is None]
+        if missing_rec:
+            raise ValueError(
+                f"ASCE 7-22 §12.7.2 item 4 effective seismic weight W: snow pattern(s) {missing_rec} have no "
+                "recorded flat roof snow load p_f (LoadCase.snow_record is None) and flat_roof_snow_pressure was not "
+                "stated. Generate snow loads with apply_roof_loads, state flat_roof_snow_pressure explicitly, or "
+                "omit the pattern via snow_cases / snow_load_case_ids."
+            )
+        records = [(str(lc.id), float(lc.snow_record.flat_roof_snow_load)) for lc in snow_lcs]
+        gov_id, pf = max(records, key=lambda pair: pair[1])
+        if len(records) == 1:
+            source_desc = f"from snow pattern {gov_id!r} record"
+        else:
+            detail = ", ".join(f"{cid}={val:g} {unit}" for cid, val in records)
+            source_desc = f"largest of snow records ({detail}; governing {gov_id!r})"
+
+    if pf > threshold * (1.0 + 1e-12):
+        included_msg = (
+            f"Snow pattern(s) {[str(c) for c in snow_ids]} included in ASCE 7-22 §12.7.2 W at 15% (item 4): "
+            f"p_f = {pf:g} {unit} ({source_desc}) exceeds 45 psf ({threshold:.4g} {unit})."
+        )
+        return 0.15, included_msg, None
+    excluded_reason = (
+        f"p_f = {pf:g} {unit} ({source_desc}) does not exceed 45 psf ({threshold:.4g} {unit}), "
+        "so snow is not part of W (§12.7.2 item 4)"
+    )
+    return 0.0, None, excluded_reason
+
+
 def create_asce7_mass_source(
     model: Optional[Union[StructuralModel, Project]] = None,
     dead_load_case_ids: Optional[List[str]] = None,
@@ -1080,7 +1169,7 @@ def create_asce7_mass_source(
     include_general_live: bool = False,
     general_live_factor: float = 0.0,
     snow_load_case_ids: Optional[List[str]] = None,
-    flat_roof_snow_pressure: float = 0.0,
+    flat_roof_snow_pressure: Optional[float] = None,
     partition_load_case_ids: Optional[List[str]] = None,
     equipment_case_ids: Optional[List[str]] = None,
     roof_garden_case_ids: Optional[List[str]] = None,
@@ -1146,9 +1235,11 @@ def create_asce7_mass_source(
         Factor for general floor live load when ``include_general_live`` is True.
     snow_load_case_ids : List[str], optional
         Snow patterns. Default: the snow patterns.
-    flat_roof_snow_pressure : float, default=0.0
+    flat_roof_snow_pressure : float, optional
         Flat roof snow load p_f in the model pressure unit. Where it exceeds 45 psf (converted to that unit),
-        the snow patterns get 0.15 (item 4); otherwise they are left out.
+        the snow patterns get 0.15 (item 4); otherwise they are left out. When None (omitted) and snow patterns are
+        selected, p_f is read from their recorded ``LoadCase.snow_record`` (largest when several); a selected snow
+        pattern without a record is refused.
     partition_load_case_ids : List[str], optional
         Partition patterns (factor 1.0, item 2). Default: the partition patterns.
     equipment_case_ids : List[str], optional
@@ -1179,18 +1270,7 @@ def create_asce7_mass_source(
     """
     raw_model = model.model if isinstance(model, Project) else model
     load_cases = list(getattr(raw_model, "load_cases", None) or []) if raw_model is not None else []
-
-    # Resolve unit threshold for snow load (ASCE 7-22 §12.7.2 Item 4: primary 45 lb/ft^2;
-    # 2.16 kN/m^2 in the standard is a rounded conversion).
-    active_units = parse_units(
-        units
-        or getattr(getattr(model, "metadata", None), "units", None)
-        or getattr(getattr(raw_model, "metadata", None), "units", None)
-        or getattr(raw_model, "units", None)
-        or "kN, m"
-    )
-    threshold_pressure = 45.0 * conversion_factor("lb, ft", active_units, "pressure")
-    snow_factor = 0.15 if flat_roof_snow_pressure > threshold_pressure * (1.0 + 1e-12) else 0.0
+    active_units = _resolve_mass_source_units(model, raw_model, units)
 
     given: Dict[str, Optional[List[str]]] = {
         "dead_load_case_ids": dead_load_case_ids,
@@ -1202,21 +1282,22 @@ def create_asce7_mass_source(
         "fluid_case_ids": fluid_case_ids,
         "general_live_case_ids": general_live_case_ids,
     }
-    # The argument of each category, the load types it selects when not given, and its factor
     gen_factor = general_live_factor if include_general_live else 0.0
-    categories: List[Tuple[str, Tuple[str, ...], float]] = [
-        ("dead_load_case_ids", ("dead", "super_dead"), 1.0),
-        ("storage_live_case_ids", ("storage_live",), 0.25),
-        ("partition_load_case_ids", ("partition",), 1.0),
-        ("equipment_case_ids", (), 1.0),
-        ("snow_load_case_ids", ("snow",), snow_factor),
-        ("roof_garden_case_ids", (), 1.0),
-        ("fluid_case_ids", ("fluid",), 1.0),
-        ("general_live_case_ids", ("live",), gen_factor),
-    ]
 
     selected: Dict[str, List[Any]] = {arg: list(ids or []) for arg, ids in given.items()}
     left_out: Dict[str, List[str]] = {}
+    by_id: Dict[str, Any] = {}
+    named: Dict[str, List[str]] = {}
+    category_types: List[Tuple[str, Tuple[str, ...]]] = [
+        ("dead_load_case_ids", ("dead", "super_dead")),
+        ("storage_live_case_ids", ("storage_live",)),
+        ("partition_load_case_ids", ("partition",)),
+        ("equipment_case_ids", ()),
+        ("snow_load_case_ids", ("snow",)),
+        ("roof_garden_case_ids", ()),
+        ("fluid_case_ids", ("fluid",)),
+        ("general_live_case_ids", ("live",)),
+    ]
     if raw_model is not None:
         by_id = {str(lc.id): lc for lc in load_cases}
         missing = [f"{arg}: {cid!r}" for arg, ids in given.items() for cid in (ids or []) if str(cid) not in by_id]
@@ -1225,7 +1306,6 @@ def create_asce7_mass_source(
                 "ASCE 7-22 §12.7.2 effective seismic weight W: no load pattern has the given ID(s) "
                 f"{missing} (IDs are matched exactly, letter case included)."
             )
-        named: Dict[str, List[str]] = {}
         for arg, ids in given.items():
             for cid in ids or []:
                 named.setdefault(str(cid), []).append(arg)
@@ -1244,19 +1324,32 @@ def create_asce7_mass_source(
             )
         # The model's own IDs, so the factors match the patterns exactly
         selected = {arg: [by_id[str(cid)].id for cid in ids] for arg, ids in selected.items()}
-        for arg, types, _ in categories:
+        for arg, types in category_types:
             if given[arg] is None:
                 selected[arg] = [lc.id for lc in load_cases if lc.load_type in types and str(lc.id) not in named]
 
-        # Report every pattern left out of W, grouped by reason
-        unit = get_unit_labels(active_units).pressure
-        snow_reason = (
-            f"p_f = {flat_roof_snow_pressure:g} {unit} does not exceed 45 psf ({threshold_pressure:.4g} {unit}), "
-            "so snow is not part of W (§12.7.2 item 4)"
-        )
+    snow_factor, snow_included_msg, snow_reason = _resolve_snow_mass_factor(
+        selected["snow_load_case_ids"], by_id, raw_model, flat_roof_snow_pressure, active_units
+    )
+    if messages is not None and snow_included_msg is not None:
+        messages.append(snow_included_msg)
+
+    categories: List[Tuple[str, Tuple[str, ...], float]] = [
+        ("dead_load_case_ids", ("dead", "super_dead"), 1.0),
+        ("storage_live_case_ids", ("storage_live",), 0.25),
+        ("partition_load_case_ids", ("partition",), 1.0),
+        ("equipment_case_ids", (), 1.0),
+        ("snow_load_case_ids", ("snow",), snow_factor),
+        ("roof_garden_case_ids", (), 1.0),
+        ("fluid_case_ids", ("fluid",), 1.0),
+        ("general_live_case_ids", ("live",), gen_factor),
+    ]
+
+    if raw_model is not None:
         live_reason = _NOT_IN_W_REASONS["live"] + (
             "" if include_general_live else "; include_general_live is False"
         )
+        selected_snow = {str(cid) for cid in selected["snow_load_case_ids"]}
         in_w = {
             str(cid)
             for arg, _, factor in categories
@@ -1270,7 +1363,7 @@ def create_asce7_mass_source(
             if cid in named:
                 arg = named[cid][0]
                 reason = snow_reason if arg == "snow_load_case_ids" else live_reason
-            elif lc.load_type == "snow":
+            elif cid in selected_snow:
                 reason = snow_reason
             elif lc.load_type == "live":
                 reason = live_reason

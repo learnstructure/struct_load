@@ -90,34 +90,91 @@ def resolve_vertical_axis(model: StructuralModel, *, is_3d: Optional[bool] = Non
     return "z" if is_3d else get_vertical_axis(model)
 
 
-def wind_plan_dimensions(model: StructuralModel, direction: str, *, vertical_axis: str) -> Tuple[float, float]:
+def horizontal_plan_extents(
+    model: StructuralModel,
+    *,
+    vertical_axis: Optional[str] = None,
+) -> Dict[str, float]:
+    """Return the bounding plan extent ``max - min`` along each horizontal axis (axes other than ``vertical_axis``)."""
+    v_axis = str(vertical_axis).lower() if vertical_axis is not None else resolve_vertical_axis(model)
+    horizontal = [a for a in ("x", "y", "z") if a != v_axis]
+    nodes = list(getattr(model, "nodes", None) or [])
+    if not nodes:
+        return {}
+
+    def extent(a: str) -> float:
+        coords = [float(getattr(n, a, 0.0) or 0.0) for n in nodes]
+        return max(coords) - min(coords)
+
+    return {a: extent(a) for a in horizontal}
+
+
+def is_planar_model(model: StructuralModel, *, vertical_axis: Optional[str] = None) -> bool:
+    """Return True when the model lies in one vertical plane (a 2D frame or a planar frame in 3D coordinates)."""
+    if detect_model_dimensionality(model) == "2d":
+        return True
+    extents = horizontal_plan_extents(model, vertical_axis=vertical_axis)
+    if not extents:
+        return False
+    return any(span <= 1e-9 for span in extents.values())
+
+
+def wind_plan_dimensions(
+    model: StructuralModel,
+    direction: str,
+    *,
+    vertical_axis: str,
+    building_width: Optional[float] = None,
+) -> Tuple[float, float]:
     """The plan dimensions (L, B) of the building for wind in ``direction`` ('X' or 'Y'), ASCE 7-22 Fig. 27.3-1: L
-    parallel to the wind and B normal to it, each the extent (max - min) of the node coordinates along the horizontal
-    axis. Raises ValueError when the plan has no extent along either axis (e.g. a plane frame: no B), since the
-    leeward wall C_p of Fig. 27.3-1 depends on L/B."""
+    parallel to the wind and B normal to it. For a model with plan extent in both horizontal directions, L and B come
+    from the node extents and ``building_width`` is refused. For a planar model (zero extent normal to the wind),
+    L comes from the frame's extent along the wind and B comes from ``building_width`` (required, positive)."""
     axis = str(direction).lower()
     horizontal = [a for a in ("x", "y", "z") if a != str(vertical_axis).lower()]
     if axis not in horizontal:
         raise ValueError(f"Wind direction {direction!r} is not horizontal in a model with vertical axis "
                          f"{vertical_axis!r}.")
     normal = next(a for a in horizontal if a != axis)
-    nodes = list(getattr(model, "nodes", None) or [])
-    if not nodes:
+    extents = horizontal_plan_extents(model, vertical_axis=vertical_axis)
+    if not extents:
         raise ValueError("The model has no nodes, so its plan dimensions L and B (ASCE 7-22 Fig. 27.3-1) are unknown.")
 
-    def extent(a: str) -> float:
-        coords = [float(getattr(n, a, 0.0) or 0.0) for n in nodes]
-        return max(coords) - min(coords)
-
-    length, width = extent(axis), extent(normal)
-    for name, value, along in (("L", length, axis), ("B", width, normal)):
-        if value <= 1e-9:
+    length, width = extents[axis], extents[normal]
+    if length <= 1e-9:
+        raise ValueError(
+            f"The model has no plan extent along {axis.upper()}, so L of ASCE 7-22 Fig. 27.3-1 (L parallel "
+            f"to the wind, B normal to it) is zero for wind in {axis.upper()} and the leeward wall C_p cannot be "
+            f"found from L/B."
+        )
+    if width > 1e-9:
+        if building_width is not None:
             raise ValueError(
-                f"The model has no plan extent along {along.upper()}, so {name} of ASCE 7-22 Fig. 27.3-1 (L parallel "
-                f"to the wind, B normal to it) is zero for wind in {axis.upper()} and the leeward wall C_p cannot be "
-                f"found from L/B. Wind loads need a model with plan extent in both horizontal directions (a plane "
-                f"frame has no B).")
-    return length, width
+                f"building_width applies only to planar models: this model already has plan extent in both horizontal "
+                f"directions (L = {length:g} along {axis.upper()}, B = {width:g} along {normal.upper()}), so B of "
+                f"ASCE 7-22 Fig. 27.3-1 comes from the plan. Omit building_width."
+            )
+        return length, width
+    if building_width is None:
+        raise ValueError(
+            f"The model has no plan extent along {normal.upper()}, so B of ASCE 7-22 Fig. 27.3-1 (L parallel "
+            f"to the wind, B normal to it) is zero for wind in {axis.upper()} and the leeward wall C_p cannot be "
+            f"found from L/B. Pass building_width (model length unit, the building's plan dimension normal to the "
+            f"frame's plane)."
+        )
+    try:
+        bw = float(building_width)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"building_width must be a positive finite number in the model length unit (ASCE 7-22 Fig. 27.3-1), "
+            f"got {building_width!r}."
+        )
+    if not (math.isfinite(bw) and bw > 0.0):
+        raise ValueError(
+            f"building_width must be a positive finite number in the model length unit (ASCE 7-22 Fig. 27.3-1), "
+            f"got {building_width!r}."
+        )
+    return length, bw
 
 
 def resolve_base_elevation(

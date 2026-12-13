@@ -58,9 +58,13 @@ from .codes.asce7_seismic_criteria import (
     system_limitations,
 )
 from .codes.asce7_snow import (
+    ROOF_THERMAL_CONDITIONS,
     SnowParameters,
+    ThermalFactorResult,
     calculate_flat_roof_snow_load,
     calculate_roof_live_load,
+    calculate_thermal_factor,
+    roof_r_value_unit,
 )
 from .codes.asce7_tables import (
     OccupancyLiveLoad,
@@ -93,7 +97,9 @@ from .engine.geometry import (
     detect_stories,
     get_beam_elevation,
     get_beam_length,
+    horizontal_plan_extents,
     is_horizontal_beam,
+    is_planar_model,
     resolve_base_elevation,
 )
 from .engine.mass_source import (
@@ -111,9 +117,11 @@ from .engine.self_weight import (
     calculate_self_weight,
 )
 from .engine.tributary import (
+    AreaLoadDistribution,
     apply_floor_load_to_frame,
     distribute_1d_tributary,
     distribute_area_loads_to_beams,
+    distribute_area_loads_with_report,
     distribute_tributary_load,
     distribute_two_way_slab,
 )
@@ -205,12 +213,18 @@ __all__ = [
     "convert_wind_speed",
     "wind_speed_unit",
     # Snow & Roof
+    "ROOF_THERMAL_CONDITIONS",
     "SnowParameters",
+    "ThermalFactorResult",
     "calculate_flat_roof_snow_load",
     "calculate_roof_live_load",
+    "calculate_thermal_factor",
+    "roof_r_value_unit",
     # Geometry & Engine
     "detect_model_dimensionality",
     "detect_stories",
+    "horizontal_plan_extents",
+    "is_planar_model",
     "resolve_base_elevation",
     "is_horizontal_beam",
     "get_beam_elevation",
@@ -223,7 +237,9 @@ __all__ = [
     "distribute_1d_tributary",
     "distribute_tributary_load",
     "distribute_two_way_slab",
+    "AreaLoadDistribution",
     "distribute_area_loads_to_beams",
+    "distribute_area_loads_with_report",
     "apply_floor_load_to_frame",
     "calculate_mass_source",
     "create_asce7_mass_source",

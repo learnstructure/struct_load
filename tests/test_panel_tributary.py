@@ -196,6 +196,43 @@ def test_distribute_area_loads_two_way():
     assert abs(loads_by_elem["B3"].wz) == pytest.approx(7.685, abs=1e-3)
 
 
+def test_distribute_area_loads_marks_generated_by_replaces_on_rerun_and_refuses_manual():
+    from struct_core import DistributedLoad
+    from struct_load import AreaLoadDistribution, LoadGenerator, distribute_area_loads_with_report
+
+    model = build_3d_frame_model()
+    al = AreaLoad(
+        id="SLAB_1",
+        pressure=4.0,
+        load_type="live",
+        node_ids=[5, 6, 7, 8],
+        one_way=True,
+        span_direction_axis="x",
+    )
+    lc = LoadCase(id="Live", area_loads=[al])
+    model.load_cases.append(lc)
+
+    gen = LoadGenerator(units="kN, m")
+    c1 = gen.distribute_area_loads(model, target_case_id="Live")
+    assert c1 == 2
+    assert gen.area_load_distribution == AreaLoadDistribution(created=("Live",), replaced=())
+    assert all(dl.generated_by == "area" for dl in lc.element_loads)
+    first_loads = [dl.model_copy(deep=True) for dl in lc.element_loads]
+
+    # Rerun replaces own loads and produces identical loads (not doubled)
+    c2 = gen.distribute_area_loads(model, target_case_id="Live")
+    assert c2 == 2
+    assert gen.area_load_distribution == AreaLoadDistribution(created=(), replaced=("Live",))
+    assert lc.element_loads == first_loads
+
+    # Manual load added to pattern blocks rerun atomically
+    lc.element_loads.append(DistributedLoad(element_id="B1", wz=-5.0))
+    snapshot = model.model_copy(deep=True)
+    with pytest.raises(ValueError, match="area generator did not create"):
+        distribute_area_loads_with_report(model, target_case_id="Live")
+    assert model == snapshot
+
+
 def test_h2_open_floor_panel_detection_and_allow_partial():
     """H2: An open panel at a floor level raises ValueError unless allow_partial_floor=True."""
     from struct_core.structural_model import Node, BeamElement, StructuralModel

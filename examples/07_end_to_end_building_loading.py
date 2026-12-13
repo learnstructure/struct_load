@@ -174,12 +174,15 @@ def run_pipeline():
     print(f"   - Live Case '{live_case.id}': {len(live_case.element_loads)} floor beams loaded")
 
     # 4. Apply Roof Loads (Snow + Roof Live)
-    # Ground snow pg = 1.2 kPa -> Flat roof snow pf = 0.7 * 1.2 = 0.84 kPa
+    # Ground snow pg = 1.2 kPa -> Flat roof snow pf = max(0.7 * 1.0 * 1.0 * 1.2, pm) = 1.2 kPa (pm = pg <= 1.44 kPa)
     # Roof live load Lr minimum per Sec 4.5
     print("\n3. Applying Roof Environmental Loads (ASCE 7 Chapter 7 & Section 4.5):")
     roof_cases = generator.apply_roof_loads(
         model_or_project=project,
         ground_snow_load=1.2,
+        exposure_factor_ce=1.0,
+        thermal_factor_ct=1.0,
+        risk_category="II",
         two_way=True,
     )
     for k, rc in roof_cases.items():

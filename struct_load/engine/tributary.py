@@ -7,6 +7,7 @@ Supports both 2D plane frames (gravity along -Y) and 3D space frames (gravity al
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Any, Literal, Dict, List, Optional, Sequence, Set, Tuple, Union
 from struct_core import (
     AreaLoad,
@@ -536,6 +537,177 @@ def apply_floor_load_to_frame(
     )
 
 
+from .target_patterns import check_area_target_patterns
+
+
+@dataclass(frozen=True)
+class AreaLoadDistribution:
+    """Load pattern IDs populated by one ``distribute_area_loads`` run."""
+
+    created: Tuple[str, ...] = ()
+    replaced: Tuple[str, ...] = ()
+
+    @property
+    def pattern_ids(self) -> Tuple[str, ...]:
+        """All created and replaced pattern IDs in order of processing."""
+        return self.created + self.replaced
+
+
+def _distribute_polygon_area_load(
+    al: AreaLoad,
+    pressure: float,
+    model: StructuralModel,
+    nodes_map: Dict[Any, Any],
+    *,
+    is_3d: bool,
+    design_action: str,
+) -> List[DistributedLoad]:
+    """Convert one explicit polygon ``AreaLoad`` into beam ``DistributedLoad`` instances."""
+    node_ids = getattr(al, "node_ids", [])
+    poly_nodes = [nodes_map[nid] for nid in node_ids if nid in nodes_map]
+    if len(poly_nodes) < 3:
+        return []
+    x_coords = [n.x for n in poly_nodes]
+    y_coords = [n.y for n in poly_nodes]
+    lx = max(x_coords) - min(x_coords)
+    ly = max(y_coords) - min(y_coords)
+
+    edges: Set[Tuple[Any, Any]] = set()
+    n_count = len(node_ids)
+    for i in range(n_count):
+        n_a, n_b = node_ids[i], node_ids[(i + 1) % n_count]
+        edges.add((min(str(n_a), str(n_b)), max(str(n_a), str(n_b))))
+
+    bounding_beams = [
+        elem for elem in model.elements
+        if (min(str(elem.start_node), str(elem.end_node)), max(str(elem.start_node), str(elem.end_node))) in edges
+    ]
+    if not bounding_beams:
+        return []
+
+    one_way = getattr(al, "one_way", True)
+    span_axis = str(getattr(al, "span_direction_axis", "x")).lower()
+    out: List[DistributedLoad] = []
+    for elem in bounding_beams:
+        _, orientation = get_beam_span_and_orientation(elem, nodes_map, is_3d=is_3d)
+        if one_way:
+            if span_axis == "x":
+                w_line = pressure * (lx / 2.0) if orientation == "y" else 0.0
+            else:
+                w_line = pressure * (ly / 2.0) if orientation == "x" else 0.0
+        else:
+            _, w_eq_short, w_eq_long = distribute_two_way_slab(
+                pressure, min(lx, ly), max(lx, ly), design_action=design_action
+            )
+            short_orient = "x" if lx <= ly else "y"
+            w_line = w_eq_short if orientation == short_orient else w_eq_long
+        if w_line != 0.0:
+            if is_3d:
+                out.append(DistributedLoad(element_id=elem.id, wx=0.0, wy=0.0, wz=-w_line))
+            else:
+                out.append(DistributedLoad(element_id=elem.id, wx=0.0, wy=-w_line))
+    return out
+
+
+def _compute_case_area_loads(
+    lc: LoadCase,
+    loads_to_process: List[AreaLoad],
+    model: StructuralModel,
+    nodes_map: Dict[Any, Any],
+    *,
+    is_3d: bool,
+    design_action: str,
+    tolerance: float,
+) -> List[DistributedLoad]:
+    """Compute and mark ('area') all distributed beam loads from ``loads_to_process`` in ``lc``."""
+    from struct_core import Story
+
+    new_element_loads: List[DistributedLoad] = []
+    for al in loads_to_process:
+        pressure = float(al.pressure)
+        if abs(pressure) < 1e-9:
+            continue
+        node_ids = getattr(al, "node_ids", [])
+        elev = getattr(al, "story_elevation", None)
+        if node_ids and len(node_ids) >= 3:
+            new_element_loads.extend(
+                _distribute_polygon_area_load(
+                    al, pressure, model, nodes_map, is_3d=is_3d, design_action=design_action
+                )
+            )
+        elif elev is not None and getattr(al, "tributary_width", None) is not None:
+            case_proxy = apply_floor_load_to_frame(
+                model=model,
+                pressure=pressure,
+                tributary_width=float(al.tributary_width),
+                target_case_id=lc.id,
+                stories=[Story(name=f"Elev_{float(elev):g}", elevation=float(elev))],
+                tolerance=tolerance,
+            )
+            new_element_loads.extend(case_proxy.element_loads)
+    return [dl.model_copy(update={"generated_by": "area"}) for dl in new_element_loads]
+
+
+def distribute_area_loads_with_report(
+    model: StructuralModel,
+    target_case_id: Optional[str] = None,
+    load_type_filter: Optional[str] = None,
+    use_equivalent_uniform: bool = True,
+    design_action: str = "moment",
+    tolerance: float = 0.05,
+    clear_area_loads: bool = False,
+) -> Tuple[int, AreaLoadDistribution]:
+    """Distribute ``AreaLoad`` pressures onto bounding beams, replacing only prior ``'area'`` loads.
+
+    Refuses before writing when any target pattern holds manual or other-generator loads. Returns
+    ``(count, AreaLoadDistribution(created, replaced))``.
+    """
+    nodes_map = {n.id: n for n in model.nodes}
+    is_3d = detect_model_dimensionality(model, tolerance=tolerance) == "3d"
+
+    matched: List[Tuple[LoadCase, List[AreaLoad]]] = []
+    for lc in model.load_cases:
+        if target_case_id is not None and str(lc.id).lower() != str(target_case_id).lower():
+            continue
+        raw_area_loads = getattr(lc, "area_loads", [])
+        if not raw_area_loads:
+            continue
+        loads_to_process = [
+            al for al in raw_area_loads
+            if not (load_type_filter and str(getattr(al, "load_type", "")).lower() != load_type_filter.lower())
+        ]
+        if loads_to_process:
+            matched.append((lc, loads_to_process))
+
+    check_area_target_patterns(model, [lc for lc, _ in matched])
+
+    computed = [
+        (
+            lc,
+            loads_to_process,
+            _compute_case_area_loads(
+                lc, loads_to_process, model, nodes_map,
+                is_3d=is_3d, design_action=design_action, tolerance=tolerance,
+            ),
+        )
+        for lc, loads_to_process in matched
+    ]
+
+    total_loads_added = 0
+    created: List[str] = []
+    replaced: List[str] = []
+    for lc, loads_to_process, marked_loads in computed:
+        if marked_loads:
+            had_area = any(dl.generated_by == "area" for dl in lc.element_loads)
+            lc.element_loads = marked_loads
+            total_loads_added += len(marked_loads)
+            (replaced if had_area else created).append(str(lc.id))
+        if clear_area_loads:
+            lc.area_loads = [al for al in lc.area_loads if al not in loads_to_process]
+
+    return total_loads_added, AreaLoadDistribution(created=tuple(created), replaced=tuple(replaced))
+
+
 def distribute_area_loads_to_beams(
     model: StructuralModel,
     target_case_id: Optional[str] = None,
@@ -546,176 +718,19 @@ def distribute_area_loads_to_beams(
     clear_area_loads: bool = False,
 ) -> int:
     """
-    Scan model load cases, convert all AreaLoad definitions into DistributedLoad instances
-    on perimeter beam elements, and append them to case.element_loads.
+    Scan model load cases, convert all AreaLoad definitions into DistributedLoad instances marked with
+    ``generated_by='area'`` on perimeter beam elements, and replace prior area-generated distributed loads.
 
-    Handles:
-    - One-way slabs: distributes tributary strip w = q * (S / 2) to beams perpendicular
-      to the span axis; beams parallel to span axis receive 0 load.
-    - Two-way slabs: 45° yield-line distribution. Applies triangular equivalent load to
-      short beams and trapezoidal equivalent load to long beams.
-
-    Parameters
-    ----------
-    model : StructuralModel
-        Structural model containing nodes, elements, and load cases with area loads.
-    target_case_id : str, optional
-        If specified, only processes the load case matching this ID.
-    load_type_filter : str, optional
-        Filter by load nature ('dead', 'live', 'snow', etc.).
-    use_equivalent_uniform : bool
-        If True, converts triangular/trapezoidal distributions to equivalent uniform line loads.
-    design_action : str
-        'moment' or 'shear' for equivalent load formulation.
-    tolerance : float
-        Geometric tolerance for node and element matching.
-    clear_area_loads : bool
-        If True, clears processed area_loads from the load case.
-
-    Returns
-    -------
-    int
-        Total number of distributed beam loads generated.
+    Refuses before writing if any target pattern holds manual or other-generator loads. Returns the total
+    number of distributed beam loads written.
     """
-    nodes_map = {n.id: n for n in model.nodes}
-    is_3d = detect_model_dimensionality(model, tolerance=tolerance) == "3d"
-
-    total_loads_added = 0
-
-    for lc in model.load_cases:
-        if target_case_id is not None and str(lc.id).lower() != str(target_case_id).lower():
-            continue
-
-        raw_area_loads = getattr(lc, "area_loads", [])
-        if not raw_area_loads:
-            continue
-
-        loads_to_process: List[AreaLoad] = []
-        for al in raw_area_loads:
-            if load_type_filter and str(getattr(al, "load_type", "")).lower() != load_type_filter.lower():
-                continue
-            loads_to_process.append(al)
-
-        if not loads_to_process:
-            continue
-
-        new_element_loads: List[DistributedLoad] = []
-
-        for al in loads_to_process:
-            pressure = float(al.pressure)
-            if abs(pressure) < 1e-9:
-                continue
-
-            node_ids = getattr(al, "node_ids", [])
-            elev = getattr(al, "story_elevation", None)
-            one_way = getattr(al, "one_way", True)
-            span_axis = str(getattr(al, "span_direction_axis", "x")).lower()
-
-            if node_ids and len(node_ids) >= 3:
-                # Panel defined by explicit boundary polygon nodes
-                poly_nodes = [nodes_map[nid] for nid in node_ids if nid in nodes_map]
-                if len(poly_nodes) < 3:
-                    continue
-
-                x_coords = [n.x for n in poly_nodes]
-                y_coords = [n.y for n in poly_nodes]
-                lx = max(x_coords) - min(x_coords)
-                ly = max(y_coords) - min(y_coords)
-
-                # Find edges of polygon
-                edges: Set[Tuple[Any, Any]] = set()
-                n_count = len(node_ids)
-                for i in range(n_count):
-                    n_a = node_ids[i]
-                    n_b = node_ids[(i + 1) % n_count]
-                    edges.add((min(str(n_a), str(n_b)), max(str(n_a), str(n_b))))
-
-                # Find bounding beam elements on these edges
-                bounding_beams = []
-                for elem in model.elements:
-                    edge_key = (min(str(elem.start_node), str(elem.end_node)),
-                                max(str(elem.start_node), str(elem.end_node)))
-                    if edge_key in edges:
-                        bounding_beams.append(elem)
-
-                if not bounding_beams:
-                    continue
-
-                for elem in bounding_beams:
-                    span_len, orientation = get_beam_span_and_orientation(elem, nodes_map, is_3d=is_3d)
-
-                    if one_way:
-                        # In one-way slab:
-                        # If slab spans along X (between Y-beams):
-                        # supporting beams are orientation 'y', span is lx, trib width = lx / 2
-                        # If slab spans along Y (between X-beams):
-                        # supporting beams are orientation 'x', span is ly, trib width = ly / 2
-                        if span_axis == "x":
-                            if orientation == "y":
-                                w_line = pressure * (lx / 2.0)
-                            else:
-                                w_line = 0.0
-                        else:  # span_axis == "y"
-                            if orientation == "x":
-                                w_line = pressure * (ly / 2.0)
-                            else:
-                                w_line = 0.0
-                    else:
-                        # Two-way slab:
-                        # Short span S = min(lx, ly), Long span L = max(lx, ly)
-                        s = min(lx, ly)
-                        l = max(lx, ly)
-                        _, w_eq_short, w_eq_long = distribute_two_way_slab(
-                            pressure, s, l, design_action=design_action
-                        )
-                        # Identify whether this beam is on the short span or long span
-                        if lx <= ly:
-                            # X-beams span lx (short side) -> w_eq_short
-                            # Y-beams span ly (long side) -> w_eq_long
-                            w_line = w_eq_short if orientation == "x" else w_eq_long
-                        else:
-                            # Y-beams span ly (short side) -> w_eq_short
-                            # X-beams span lx (long side) -> w_eq_long
-                            w_line = w_eq_short if orientation == "y" else w_eq_long
-
-                    if w_line != 0.0:  # zero for a beam parallel to a one-way span or a zero span
-                        if is_3d:
-                            new_element_loads.append(
-                                DistributedLoad(
-                                    element_id=elem.id,
-                                    wx=0.0,
-                                    wy=0.0,
-                                    wz=-w_line,
-                                )
-                            )
-                        else:
-                            new_element_loads.append(
-                                DistributedLoad(
-                                    element_id=elem.id,
-                                    wx=0.0,
-                                    wy=-w_line,
-                                )
-                            )
-
-            elif elev is not None and getattr(al, "tributary_width", None) is not None:
-                # Area load with story elevation and tributary width
-                from struct_core import Story
-                trib_w = float(al.tributary_width)
-                case_proxy = apply_floor_load_to_frame(
-                    model=model,
-                    pressure=pressure,
-                    tributary_width=trib_w,
-                    target_case_id=lc.id,
-                    stories=[Story(name=f"Elev_{float(elev):g}", elevation=float(elev))],
-                    tolerance=tolerance,
-                )
-                new_element_loads.extend(case_proxy.element_loads)
-
-        if new_element_loads:
-            lc.element_loads.extend(new_element_loads)
-            total_loads_added += len(new_element_loads)
-
-        if clear_area_loads:
-            lc.area_loads = [al for al in lc.area_loads if al not in loads_to_process]
-
-    return total_loads_added
+    total, _ = distribute_area_loads_with_report(
+        model=model,
+        target_case_id=target_case_id,
+        load_type_filter=load_type_filter,
+        use_equivalent_uniform=use_equivalent_uniform,
+        design_action=design_action,
+        tolerance=tolerance,
+        clear_area_loads=clear_area_loads,
+    )
+    return total

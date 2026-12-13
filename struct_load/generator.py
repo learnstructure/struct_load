@@ -17,12 +17,15 @@ from struct_core import (
     Node,
     PointLoad,
     Project,
+    RoofThermalCondition,
+    SnowRecord,
     Story,
     StructuralModel,
     Units,
     conversion_factor,
     criteria_hash,
     get_unit_labels,
+    normalize_risk_category,
     parse_units,
 )
 
@@ -39,9 +42,12 @@ from .codes.asce7_seismic_criteria import (
     seismic_parameters,
 )
 from .codes.asce7_snow import (
+    ROOF_THERMAL_CONDITIONS,
     SnowParameters,
+    ThermalFactorResult,
     calculate_flat_roof_snow_load,
     calculate_roof_live_load,
+    calculate_thermal_factor,
 )
 from .codes.asce7_tables import (
     get_occupancy_live_load,
@@ -66,6 +72,7 @@ from .engine.geometry import (
     detect_stories,
     get_beam_elevation,
     get_beam_length,
+    horizontal_plan_extents,
     is_horizontal_beam,
     resolve_base_elevation,
     resolve_vertical_axis,
@@ -96,8 +103,9 @@ from .engine.target_patterns import (
     wind_targets,
 )
 from .engine.tributary import (
+    AreaLoadDistribution,
     apply_floor_load_to_frame,
-    distribute_area_loads_to_beams,
+    distribute_area_loads_with_report,
 )
 
 
@@ -193,7 +201,7 @@ def _resolve_elf_weights(
     storage_live_cases: Optional[List[str]],
     partition_cases: Optional[List[str]],
     snow_cases: Optional[List[str]],
-    flat_roof_snow_pressure: float,
+    flat_roof_snow_pressure: Optional[float],
     equipment_cases: Optional[List[str]],
     messages: List[str],
 ) -> Tuple[Optional[MassSourceResult], Dict[str, List[float]]]:
@@ -276,7 +284,7 @@ def _resolve_diaphragm_masses(
     storage_live_cases: Optional[List[str]],
     partition_cases: Optional[List[str]],
     snow_cases: Optional[List[str]],
-    flat_roof_snow_pressure: float,
+    flat_roof_snow_pressure: Optional[float],
     equipment_cases: Optional[List[str]],
     messages: List[str],
 ) -> Tuple[List[Tuple[Any, float]], Optional[Dict[Any, Tuple[float, float, float]]]]:
@@ -437,12 +445,11 @@ def apply_elf_seismic_loads(
         include_accidental_torsion=include_accidental_torsion, eccentricity_ratio=eccentricity_ratio,
         ax_by_shift=ax_by_shift, stories=stories, base_elevation=base_elevation, msg_log=msg_log,
     )
-    snow_p = 0.0 if flat_roof_snow_pressure is None else float(flat_roof_snow_pressure)
     ms_res, weights_by_dir = _resolve_elf_weights(
         model, active_dirs, units, elevations, base_elev,
         story_weights=story_weights, mass_source=mass_source,
         storage_live_cases=storage_live_cases, partition_cases=partition_cases,
-        snow_cases=snow_cases, flat_roof_snow_pressure=snow_p,
+        snow_cases=snow_cases, flat_roof_snow_pressure=flat_roof_snow_pressure,
         equipment_cases=equipment_cases, messages=msg_log,
     )
     norm_params = {str(k).upper().strip(): v for k, v in params_by_direction.items()}
@@ -458,7 +465,7 @@ def apply_elf_seismic_loads(
         model, nodes_map, elevations, units, base_elev, is_3d, v_axis, ms_res,
         mass_source=mass_source, storage_live_cases=storage_live_cases,
         partition_cases=partition_cases, snow_cases=snow_cases,
-        flat_roof_snow_pressure=snow_p, equipment_cases=equipment_cases, messages=msg_log,
+        flat_roof_snow_pressure=flat_roof_snow_pressure, equipment_cases=equipment_cases, messages=msg_log,
     )
     case_id_by_dir = directional_case_ids(seismic_case_id, "EQ", active_dirs)
     check_target_patterns(model, seismic_targets(case_id_by_dir, include_accidental_torsion), ignore_case=False)
@@ -548,6 +555,10 @@ class LoadGenerator:
         self.messages: List[str] = []
         # The combination IDs created, replaced, and kept by the latest generate_combinations run
         self.combination_merge: Optional[CombinationMerge] = None
+        # The pattern IDs created and replaced by the latest distribute_area_loads run
+        self.area_load_distribution: Optional[AreaLoadDistribution] = None
+        # The Table 7.3-2 / 7.3-3 thermal factor citation from the latest apply_roof_loads run (None when stated)
+        self.snow_thermal_result: Optional[ThermalFactorResult] = None
 
     @property
     def units(self) -> Optional[Units]:
@@ -750,6 +761,89 @@ class LoadGenerator:
 
         return final_dead_case, live_case
 
+    @staticmethod
+    def _resolve_roof_snow_params(
+        model_or_project: Union[StructuralModel, Project],
+        *,
+        active_units: Units,
+        ground_snow_load: Optional[float],
+        exposure_factor_ce: Optional[float],
+        thermal_condition: Optional[str],
+        roof_r_value: Optional[float],
+        thermal_factor_ct: Optional[float],
+        risk_category: Optional[str],
+    ) -> Optional[Tuple[float, float, Optional[RoofThermalCondition], Optional[float], str, Optional[ThermalFactorResult]]]:
+        """Validate and resolve roof snow inputs (no silent C_t/risk defaults; checks seismic_criteria)."""
+        if ground_snow_load is not None:
+            pg = float(ground_snow_load)
+            if not (math.isfinite(pg) and pg >= 0.0):
+                raise ValueError(f"ground_snow_load must be non-negative and finite, got {ground_snow_load!r}.")
+        stored_rc = (
+            model_or_project.seismic_criteria.risk_category
+            if isinstance(model_or_project, Project) and model_or_project.seismic_criteria is not None
+            else None
+        )
+        if risk_category is not None:
+            rc: Optional[str] = normalize_risk_category(risk_category)
+            if stored_rc is not None and rc != stored_rc:
+                raise ValueError(
+                    f"risk_category={rc!r} differs from Project.seismic_criteria.risk_category={stored_rc!r} "
+                    "(ASCE 7-22 Table 1.5-1). Omit risk_category to use the stored value, or update seismic_criteria."
+                )
+        else:
+            rc = stored_rc
+
+        if thermal_condition is not None and thermal_factor_ct is not None:
+            raise ValueError(
+                "Give thermal_condition or thermal_factor_ct, not both (ASCE 7-22 Tables 7.3-2 and 7.3-3)."
+            )
+        norm_tc: Optional[RoofThermalCondition] = None
+        if thermal_condition is not None:
+            key = str(thermal_condition).strip().lower()
+            if key not in ROOF_THERMAL_CONDITIONS:
+                raise ValueError(f"thermal_condition must be one of {ROOF_THERMAL_CONDITIONS}, got {thermal_condition!r}.")
+            norm_tc = key  # type: ignore[assignment]
+            if norm_tc != "heated_unventilated" and roof_r_value is not None:
+                raise ValueError(
+                    f"roof_r_value applies only to thermal_condition='heated_unventilated' (Table 7.3-3), "
+                    f"got {norm_tc!r}."
+                )
+        elif roof_r_value is not None:
+            raise ValueError("Omit roof_r_value when stating thermal_factor_ct directly or omitting thermal_condition.")
+
+        has_snow = ground_snow_load is not None and float(ground_snow_load) > 0.0
+        if not has_snow:
+            return None
+        if rc is None:
+            raise ValueError(
+                "risk_category is required for ASCE 7-22 Chapter 7 snow loads (Table 7.3-4) when "
+                "Project.seismic_criteria.risk_category is not set."
+            )
+        if exposure_factor_ce is None:
+            raise ValueError(
+                "exposure_factor_ce (C_e, ASCE 7-22 Table 7.3-1) is required when ground_snow_load is given."
+            )
+        ce = float(exposure_factor_ce)
+        if not (math.isfinite(ce) and ce > 0.0):
+            raise ValueError(f"exposure_factor_ce must be positive and finite, got C_e={exposure_factor_ce!r}.")
+
+        if thermal_factor_ct is not None:
+            ct = float(thermal_factor_ct)
+            if not (math.isfinite(ct) and ct > 0.0):
+                raise ValueError(f"thermal_factor_ct must be positive and finite, got C_t={thermal_factor_ct!r}.")
+            return ce, ct, None, None, rc, None
+        if norm_tc is not None:
+            t_res = calculate_thermal_factor(
+                norm_tc, pg=float(ground_snow_load), roof_r_value=roof_r_value, units=active_units
+            )
+            r_stored = None if roof_r_value is None else float(roof_r_value)
+            return ce, t_res.ct, norm_tc, r_stored, rc, t_res
+        raise ValueError(
+            "thermal_condition ('heated_unventilated' with roof_r_value, 'unheated', 'freezer', or 'greenhouse' "
+            "per ASCE 7-22 Tables 7.3-2 and 7.3-3) or an explicit thermal_factor_ct is required when "
+            "ground_snow_load is given (no default for C_t)."
+        )
+
     def apply_roof_loads(
         self,
         model_or_project: Union[StructuralModel, Project],
@@ -760,9 +854,11 @@ class LoadGenerator:
         ground_snow_load: Optional[float] = None,
         roof_live_load: Optional[float] = None,
         tributary_area: Optional[float] = None,
-        exposure_factor_ce: float = 1.0,
-        thermal_factor_ct: float = 1.0,
-        risk_category: str = "II",
+        exposure_factor_ce: Optional[float] = None,
+        thermal_condition: Optional[RoofThermalCondition] = None,
+        roof_r_value: Optional[float] = None,
+        thermal_factor_ct: Optional[float] = None,
+        risk_category: Optional[str] = None,
         snow_case_id: str = "Snow",
         roof_live_case_id: str = "RoofLive",
     ) -> Dict[str, LoadCase]:
@@ -771,23 +867,36 @@ class LoadGenerator:
 
         ``ground_snow_load`` and ``roof_live_load`` are pressures in the model's pressure unit;
         ``tributary_width`` is the loaded width of the roof beams (model length unit); ``risk_category`` selects the
-        minimum low-slope roof snow load (Table 7.3-4). Without ``roof_live_load`` the code minimum Lr applies,
-        reduced for the members' tributary area ``tributary_area`` (model area unit, Eq. 4.8-1) when it is given,
-        else unreduced (R1 = 1).
+        minimum low-slope roof snow load (Table 7.3-4) or is read from ``Project.seismic_criteria.risk_category``.
+        When ``ground_snow_load`` is positive, ``exposure_factor_ce``, ``risk_category``, and either
+        ``thermal_condition`` (with ``roof_r_value`` for ``'heated_unventilated'``, ASCE 7-22 Tables 7.3-2 and 7.3-3)
+        or an overriding ``thermal_factor_ct`` are required (no silent default for C_t) and recorded on the snow
+        pattern's ``LoadCase.snow_record``. Without ``roof_live_load`` the code minimum Lr applies, reduced for
+        ``tributary_area`` (model area unit, Eq. 4.8-1) when it is given, else unreduced (R1 = 1).
 
         ``snow_case_id`` and ``roof_live_case_id`` name the target patterns: a new ID creates a 'snow' or
         'roof_live' pattern; an existing pattern with the same ID must have that type and is replaced only
         when it holds no loads or only loads of an earlier roof run.
         """
         model = self._unwrap_model(model_or_project)
-        has_snow = ground_snow_load is not None and ground_snow_load > 0.0
+        active_units = self.get_units(model_or_project)
+        snow_params = self._resolve_roof_snow_params(
+            model_or_project,
+            active_units=active_units,
+            ground_snow_load=ground_snow_load,
+            exposure_factor_ce=exposure_factor_ce,
+            thermal_condition=thermal_condition,
+            roof_r_value=roof_r_value,
+            thermal_factor_ct=thermal_factor_ct,
+            risk_category=risk_category,
+        )
+        has_snow = snow_params is not None
         check_target_patterns(
             model,
             ([Target("snow_case_id", snow_case_id, "snow", None, "roof")] if has_snow else [])
             + [Target("roof_live_case_id", roof_live_case_id, "roof_live", None, "roof")],
             ignore_case=False,
         )
-        active_units = self.get_units(model_or_project)
         from struct_core import vertical_axis as get_vertical_axis
         v_axis = get_vertical_axis(model)
         is_3d = detect_model_dimensionality(model) == "3d"
@@ -815,14 +924,17 @@ class LoadGenerator:
                 raise ValueError("tributary_width (model length unit) is required for 2D floor load distribution.")
 
         created_cases: Dict[str, LoadCase] = {}
+        self.snow_thermal_result = None
 
         # 1. Snow Load
-        if has_snow:
+        if snow_params is not None:
+            ce, ct, norm_tc, r_stored, rc, t_res = snow_params
+            self.snow_thermal_result = t_res
             pf = calculate_flat_roof_snow_load(
-                pg=ground_snow_load,
-                ce=exposure_factor_ce,
-                ct=thermal_factor_ct,
-                risk_category=risk_category,
+                pg=float(ground_snow_load),
+                ce=ce,
+                ct=ct,
+                risk_category=rc,
                 units=active_units,
             )
             snow_case = apply_floor_load_to_frame(
@@ -836,6 +948,15 @@ class LoadGenerator:
                 stories=[roof_story],
                 direction=direction,
                 load_type="snow",
+            )
+            snow_case.snow_record = SnowRecord(
+                flat_roof_snow_load=pf,
+                ground_snow_load=float(ground_snow_load),
+                exposure_factor_ce=ce,
+                thermal_factor_ct=ct,
+                thermal_condition=norm_tc,
+                roof_r_value=r_stored,
+                risk_category=rc,
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != snow_case_id]
             model.load_cases.append(mark_generated(snow_case, "roof"))
@@ -881,9 +1002,11 @@ class LoadGenerator:
     ) -> int:
         """
         Distribute surface pressure from AreaLoads onto bounding beam elements.
+
+        Stores ``self.area_load_distribution`` (created and replaced pattern IDs).
         """
         model = self._unwrap_model(model_or_project)
-        return distribute_area_loads_to_beams(
+        count, dist = distribute_area_loads_with_report(
             model=model,
             target_case_id=target_case_id,
             load_type_filter=load_type_filter,
@@ -891,6 +1014,8 @@ class LoadGenerator:
             design_action=design_action,
             tolerance=tolerance,
         )
+        self.area_load_distribution = dist
+        return count
 
     def _story_weights_from_mass_source(
         self,
@@ -915,7 +1040,7 @@ class LoadGenerator:
         storage_live_cases: Optional[List[str]] = None,
         partition_cases: Optional[List[str]] = None,
         snow_cases: Optional[List[str]] = None,
-        flat_roof_snow_pressure: float = 0.0,
+        flat_roof_snow_pressure: Optional[float] = None,
         equipment_cases: Optional[List[str]] = None,
         include_general_live: bool = False,
         general_live_cases: Optional[List[str]] = None,
@@ -979,7 +1104,7 @@ class LoadGenerator:
         storage_live_cases: Optional[List[str]] = None,
         partition_cases: Optional[List[str]] = None,
         snow_cases: Optional[List[str]] = None,
-        flat_roof_snow_pressure: float = 0.0,
+        flat_roof_snow_pressure: Optional[float] = None,
         equipment_cases: Optional[List[str]] = None,
         include_accidental_torsion: bool = False,
         eccentricity_ratio: float = 0.05,
@@ -1107,6 +1232,7 @@ class LoadGenerator:
         ground_elevation_factor_ke: float,
         exposure_category: str = "B",
         direction: str = "X",
+        building_width: Optional[float] = None,
         wind_case_id: Optional[str] = None,
         stories: Optional[List[Story]] = None,
         base_elevation: Optional[float] = None,
@@ -1116,8 +1242,10 @@ class LoadGenerator:
         Supports directional wind ('X', 'Y', or 'both'). ``basic_wind_speed`` (the site's mapped V, in the unit of
         ``wind_speed_unit(units)``: m/s with SI lengths, mi/h otherwise), ``tributary_width`` (the loaded width of
         the frame, model length unit), ``topographic_factor_kzt`` (K_zt, §26.8.2), and ``ground_elevation_factor_ke``
-        (K_e, §26.9) are required. L/B of the leeward wall C_p (Fig. 27.3-1) is computed per direction from the plan
-        extents of the model's nodes (``wind_plan_dimensions``); a plan without extent in a direction is refused.
+        (K_e, §26.9) are required. L/B of the leeward wall C_p (Fig. 27.3-1) is computed per direction by
+        ``wind_plan_dimensions``: from the node extents on 3D plans, or with ``building_width`` (required, normal to
+        the frame's plane) on planar models; ``building_width`` is refused for 3D plans with extent in both horizontal
+        directions.
         Returns the created pattern and its ``StoryWindResult`` for one direction, or the list of patterns and the
         results by direction (``{"X": ..., "Y": ...}``) for 'both' in 3D.
         ``wind_case_id`` names the target pattern (default ``'Wind_X'`` or ``'Wind_Y'``); with
@@ -1150,7 +1278,9 @@ class LoadGenerator:
             prev_h = elev
 
         def direction_result(axis: str) -> StoryWindResult:
-            length, width = wind_plan_dimensions(model, axis, vertical_axis=v_axis)
+            length, width = wind_plan_dimensions(
+                model, axis, vertical_axis=v_axis, building_width=building_width
+            )
             params = WindParameters(
                 basic_wind_speed=basic_wind_speed,
                 kzt=topographic_factor_kzt,
@@ -1170,8 +1300,18 @@ class LoadGenerator:
             return result
 
         dir_choice = direction.upper().strip()
+        if dir_choice not in ("X", "Y", "BOTH"):
+            raise ValueError(f"Invalid direction {direction!r}. Must be 'X', 'Y', or 'both'.")
+        if dir_choice == "Y" and not is_3d:
+            raise ValueError("Y-direction wind load is not applicable to 2D models where Y is the vertical gravity axis.")
         do_x = dir_choice in ("X", "BOTH")
         do_y = dir_choice in ("Y", "BOTH") and is_3d
+        if dir_choice == "BOTH" and is_3d:
+            ext = horizontal_plan_extents(model, vertical_axis=v_axis)
+            if ext and ext["x"] > 1e-9 and ext["y"] <= 1e-9:
+                do_y = False
+            elif ext and ext["y"] > 1e-9 and ext["x"] <= 1e-9:
+                do_x = False
         case_id_by_dir = directional_case_ids(
             wind_case_id, "Wind", (["X"] if do_x else []) + (["Y"] if do_y else [])
         )
