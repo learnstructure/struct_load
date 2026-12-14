@@ -623,6 +623,17 @@ def calculate_design_response_spectrum(
     }
 
 
+def minimum_cs_eq_12_8_7(params: SeismicParameters) -> Optional[float]:
+    """Lower bound C_s = 0.5 S_1 / (R / I_e) of ASCE 7-22 Eq. (12.8-7), which applies where S_1 >= 0.6 (§12.8.1.1).
+
+    Returns None where the equation does not apply: S_1 < 0.6, or S_1 not given (mapped site data, never assumed).
+    ASCE 7-22 §12.9.1.4.2 scales response spectrum displacements with this C_s.
+    """
+    if params.s1 is None or params.s1 < 0.6:
+        return None
+    return 0.5 * params.s1 / (params.r_factor / params.importance_factor)
+
+
 def calculate_seismic_response_coefficient(
     params: SeismicParameters,
     period: float,
@@ -703,10 +714,7 @@ def calculate_seismic_response_coefficient(
 
     # Eq. (12.8-7): For structures where S1 >= 0.6g: Cs >= 0.5 * S1 / (R / Ie). S1 is mapped site
     # data; without it the bound is not evaluated (see StoryForceResult.s1_bound_evaluated).
-    if params.s1 is not None and params.s1 >= 0.6:
-        cs_min_s1 = 0.5 * params.s1 / r_ie
-    else:
-        cs_min_s1 = 0.0
+    cs_min_s1 = minimum_cs_eq_12_8_7(params) or 0.0
 
     cs_min = max(cs_min_general, cs_min_s1)
     cs = max(cs_calc, cs_min)

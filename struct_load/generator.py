@@ -376,23 +376,22 @@ def _build_elf_load_cases(
     return cases_created
 
 
-def _validate_elf_inputs(
-    model: StructuralModel,
-    params_by_direction: Dict[str, SeismicParameters],
-    *,
-    distribution: str,
-    include_accidental_torsion: bool,
-    eccentricity_ratio: Optional[float],
-    ax_by_shift: Optional[Dict[Tuple[str, int], Dict[str, float]]],
-    stories: Optional[List[Story]],
-    base_elevation: Optional[float],
-    msg_log: List[str],
-) -> Tuple[List[str], str, bool, str, float, List[Story], List[float]]:
+def _validate_elf_directions(params_by_direction: Dict[str, SeismicParameters]) -> List[str]:
     if not params_by_direction:
         raise ValueError("params_by_direction must name at least one horizontal direction ('X' or 'Y').")
     active_dirs = [str(d).upper().strip() for d in params_by_direction]
     if any(d not in ("X", "Y") for d in active_dirs):
         raise ValueError(f"Unsupported ELF direction(s) {active_dirs}; use 'X' and/or 'Y'.")
+    return active_dirs
+
+
+def _validate_elf_options(
+    *,
+    distribution: str,
+    include_accidental_torsion: bool,
+    eccentricity_ratio: Optional[float],
+    ax_by_shift: Optional[Dict[Tuple[str, int], Dict[str, float]]],
+) -> str:
     dist_choice = distribution.lower().strip()
     if dist_choice not in ("face", "uniform"):
         raise ValueError(f"Invalid distribution '{distribution}'. Must be 'face' or 'uniform'.")
@@ -400,7 +399,16 @@ def _validate_elf_inputs(
         raise ValueError("ax_by_shift requires include_accidental_torsion=True.")
     if include_accidental_torsion and eccentricity_ratio is None:
         raise ValueError("eccentricity_ratio is required when include_accidental_torsion=True (ASCE 7-22 §12.8.4.2).")
+    return dist_choice
 
+
+def _elf_geometry(
+    model: StructuralModel,
+    *,
+    stories: Optional[List[Story]],
+    base_elevation: Optional[float],
+    msg_log: List[str],
+) -> Tuple[bool, str, float, List[Story], List[float]]:
     is_3d = detect_model_dimensionality(model) == "3d"
     v_axis = resolve_vertical_axis(model, is_3d=is_3d)
     base_elev = float(base_elevation) if base_elevation is not None else resolve_base_elevation(model, messages=msg_log)
@@ -416,7 +424,75 @@ def _validate_elf_inputs(
             f"No model elevation lies above base_elevation={base_elev}; ASCE 7-22 §12.7.2 effective seismic "
             "weight W above the base is not defined for a single-elevation model."
         )
-    return active_dirs, dist_choice, is_3d, v_axis, base_elev, story_list, [float(s.elevation) for s in story_list]
+    return is_3d, v_axis, base_elev, story_list, [float(s.elevation) for s in story_list]
+
+
+@dataclass(frozen=True)
+class ElfStoryForces:
+    """The ELF story forces of ``calculate_elf_story_forces``, by direction, and what they were computed from."""
+
+    by_direction: Dict[str, StoryForceResult]
+    stories: List[Story]
+    base_elevation: float
+    is_3d: bool
+    vertical_axis: str
+    mass_source_result: Optional[MassSourceResult]
+
+    @property
+    def elevations(self) -> List[float]:
+        return [float(s.elevation) for s in self.stories]
+
+
+def calculate_elf_story_forces(
+    model: StructuralModel,
+    params_by_direction: Dict[str, SeismicParameters],
+    *,
+    units: Units,
+    stories: Optional[List[Story]] = None,
+    base_elevation: Optional[float] = None,
+    mass_source: Optional[Union[Any, str]] = None,
+    story_weights: Optional[Union[List[float], Dict[str, List[float]]]] = None,
+    custom_period: Optional[float] = None,
+    storage_live_cases: Optional[List[str]] = None,
+    partition_cases: Optional[List[str]] = None,
+    snow_cases: Optional[List[str]] = None,
+    flat_roof_snow_pressure: Optional[float] = None,
+    equipment_cases: Optional[List[str]] = None,
+    messages: Optional[List[str]] = None,
+) -> ElfStoryForces:
+    """ASCE 7-22 ELF base shear V = C_s W and story forces F_x (§12.8.1, §12.8.3) of each direction, without writing
+    load patterns: the computation of ``apply_elf_seismic_loads``, which calls this function.
+
+    The base is ``base_elevation``, else ``resolve_base_elevation``; the stories are ``stories``, else
+    ``detect_stories`` (above the base), so h_n is the height of the top story above the base. W is the sum of the
+    story weights above the base from ``story_weights``, else ``mass_source``, else the automatic §12.7.2 source.
+    ``custom_period`` is the computed period T, limited to C_u T_a (§12.8.2); None uses T_a. The response spectrum
+    scaling of §12.9.1.4 computes its V here, so that it equals the ELF V for the same W and T.
+    """
+    msg_log = messages if messages is not None else []
+    active_dirs = _validate_elf_directions(params_by_direction)
+    is_3d, v_axis, base_elev, story_list, elevations = _elf_geometry(
+        model, stories=stories, base_elevation=base_elevation, msg_log=msg_log,
+    )
+    ms_res, weights_by_dir = _resolve_elf_weights(
+        model, active_dirs, units, elevations, base_elev,
+        story_weights=story_weights, mass_source=mass_source,
+        storage_live_cases=storage_live_cases, partition_cases=partition_cases,
+        snow_cases=snow_cases, flat_roof_snow_pressure=flat_roof_snow_pressure,
+        equipment_cases=equipment_cases, messages=msg_log,
+    )
+    norm_params = {str(k).upper().strip(): v for k, v in params_by_direction.items()}
+    by_direction: Dict[str, StoryForceResult] = {
+        d: calculate_seismic_elf(
+            stories=story_list, story_weights=weights_by_dir[d], params=norm_params[d],
+            base_elevation=base_elev, units=units, custom_period=custom_period,
+        )
+        for d in active_dirs
+    }
+    return ElfStoryForces(
+        by_direction=by_direction, stories=story_list, base_elevation=base_elev, is_3d=is_3d,
+        vertical_axis=v_axis, mass_source_result=ms_res,
+    )
 
 
 def apply_elf_seismic_loads(
@@ -444,29 +520,23 @@ def apply_elf_seismic_loads(
 ) -> Tuple[List[LoadCase], Dict[str, StoryForceResult]]:
     """Single ELF load-generation path for ``LoadGenerator.apply_lateral_seismic`` and CSI importers."""
     msg_log = messages if messages is not None else []
-    active_dirs, dist_choice, is_3d, v_axis, base_elev, story_list, elevations = _validate_elf_inputs(
-        model, params_by_direction, distribution=distribution,
-        include_accidental_torsion=include_accidental_torsion, eccentricity_ratio=eccentricity_ratio,
-        ax_by_shift=ax_by_shift, stories=stories, base_elevation=base_elevation, msg_log=msg_log,
+    active_dirs = _validate_elf_directions(params_by_direction)
+    dist_choice = _validate_elf_options(
+        distribution=distribution, include_accidental_torsion=include_accidental_torsion,
+        eccentricity_ratio=eccentricity_ratio, ax_by_shift=ax_by_shift,
     )
-    ms_res, weights_by_dir = _resolve_elf_weights(
-        model, active_dirs, units, elevations, base_elev,
-        story_weights=story_weights, mass_source=mass_source,
-        storage_live_cases=storage_live_cases, partition_cases=partition_cases,
-        snow_cases=snow_cases, flat_roof_snow_pressure=flat_roof_snow_pressure,
-        equipment_cases=equipment_cases, messages=msg_log,
+    elf = calculate_elf_story_forces(
+        model, params_by_direction, units=units, stories=stories, base_elevation=base_elevation,
+        mass_source=mass_source, story_weights=story_weights, custom_period=custom_period,
+        storage_live_cases=storage_live_cases, partition_cases=partition_cases, snow_cases=snow_cases,
+        flat_roof_snow_pressure=flat_roof_snow_pressure, equipment_cases=equipment_cases, messages=msg_log,
     )
-    norm_params = {str(k).upper().strip(): v for k, v in params_by_direction.items()}
-    elf_by_dir: Dict[str, StoryForceResult] = {
-        d: calculate_seismic_elf(
-            stories=story_list, story_weights=weights_by_dir[d], params=norm_params[d],
-            base_elevation=base_elev, units=units, custom_period=custom_period,
-        )
-        for d in active_dirs
-    }
+    elf_by_dir = elf.by_direction
+    elevations = elf.elevations
     nodes_map = {n.id: n for n in model.nodes}
     diaphs_by_elev, node_tot_masses = _resolve_diaphragm_masses(
-        model, nodes_map, elevations, units, base_elev, is_3d, v_axis, ms_res,
+        model, nodes_map, elevations, units, elf.base_elevation, elf.is_3d, elf.vertical_axis,
+        elf.mass_source_result,
         mass_source=mass_source, storage_live_cases=storage_live_cases,
         partition_cases=partition_cases, snow_cases=snow_cases,
         flat_roof_snow_pressure=flat_roof_snow_pressure, equipment_cases=equipment_cases, messages=msg_log,
@@ -475,7 +545,7 @@ def apply_elf_seismic_loads(
     check_target_patterns(model, seismic_targets(case_id_by_dir, include_accidental_torsion), ignore_case=False)
     cases_created = _build_elf_load_cases(
         model, active_dirs, elevations, elf_by_dir,
-        case_id_by_dir=case_id_by_dir, v_axis=v_axis, dist_choice=dist_choice,
+        case_id_by_dir=case_id_by_dir, v_axis=elf.vertical_axis, dist_choice=dist_choice,
         nodes_map=nodes_map, diaphs_by_elev=diaphs_by_elev, node_tot_masses=node_tot_masses,
         record_builder=record_builder, messages=msg_log,
     )

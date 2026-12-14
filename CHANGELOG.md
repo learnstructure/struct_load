@@ -7,10 +7,16 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **Test fixture alignment for dimensionless `ResponseSpectrumAnalysis.spectrum_scale` (decision D14, 13 December 2026).** Updated `tests/test_rsa_accidental_torsion.py` from stored `scale_factor` to `spectrum_scale`; `check_rsa_design_scale_factor` (`codes/asce7_seismic_criteria.py`) remains for ad hoc scale-factor validation.
+
 - **Refusal messages point to `set_load_pattern_types` and current studio menus (ROADMAP §2 P1, 13 December 2026).**
   `engine/generated_combinations.py` (`_SET_PATTERN`, `_REMOVE_COMBINATION`) and `engine/mass_source.py` (C6 untyped-pattern refusal): replaced the studio-only wording and old `Model > Load Patterns…` / `Model > Load Combinations…` paths with `"Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…; Set Load Types for patterns read from a file)."` and `"Loads → Combinations → Define…"`. Tests: `tests/test_generated_combinations.py`, `tests/test_asce7_mass_source_by_type.py`.
 
 ### Added
+- **ELF story forces without load patterns, and the C_s of Eq. 12.8-7 (studio Phase 3 step C9, 14 December 2026).**
+  - `generator.py` (exported at the package root): `calculate_elf_story_forces(model, params_by_direction, *, units, stories=None, base_elevation=None, mass_source=None, story_weights=None, custom_period=None, ...)` returns `ElfStoryForces` (the `StoryForceResult` of each direction, the stories, the base elevation, and the mass source result) without writing load patterns. `apply_elf_seismic_loads` now calls it, so the ELF and the response spectrum scaling of ASCE 7-22 §12.9.1.4 share one computation of W (story weights above the base) and h_n (top story above the base, `resolve_base_elevation`). Its input checks are split into `_validate_elf_directions`, `_validate_elf_options`, and `_elf_geometry`, with the same messages and order. ELF results are unchanged.
+  - `codes/asce7_seismic.py` (exported at the package root): `minimum_cs_eq_12_8_7(params)` returns C_s = 0.5 S_1/(R/I_e) of Eq. 12.8-7 where S_1 >= 0.6, else None. `calculate_seismic_response_coefficient` uses it for its lower bound (results unchanged).
+  - Tests: `tests/test_elf_story_forces.py`.
 - **M6 review public exports and resolved load-result records (12 December 2026).**
   - `codes/asce7_tables.py` (exported at package root and `codes`): `OCCUPANCY_LIVE_LOADS` read-only `MappingProxyType` over the 13 ASCE 7-22 Table 4.3-1 occupancies (single source of truth for `struct_agent` and `struct_gui`).
   - `codes/asce7_snow.py` (exported at package root and `codes`): `MinimumSnowLoadResult`, `RoofLiveLoadResult`, and `calculate_minimum_roof_snow_load(pg, *, units, ce, ct, risk_category)` exposing ASCE 7-22 Table 7.3-4 `p_m` and whether `p_m` governs over `0.7 Ce Ct pg`; `calculate_flat_roof_snow_load` now delegates to `calculate_minimum_roof_snow_load`.

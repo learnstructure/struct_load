@@ -196,7 +196,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
     assert any(abs(s.ax_pos - s.ax_neg) > 1e-6 for s in x_summaries.values())
 
     # T7a: accidental_torsion_required=True and eccentricity_ratio=0.0 -> fail finding §12.9.1.5, ax_source=None
-    rsa_zero = ResponseSpectrumAnalysis(id="RSA_X0", direction="X", spectrum="design", eccentricity_ratio=0.0)
+    rsa_zero = ResponseSpectrumAnalysis(id="RSA_X0", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.0)
     prep_a = prepare_rsa_accidental_torsion(proj_d, rsa_zero, report_d, ax_policy="derive_from_report")
     assert prep_a.accidental_torsion_active is False
     assert prep_a.ax_source is None
@@ -227,14 +227,14 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
 
     # T7b: validate_case missing diaphragm -> ValueError naming missing IDs
     rsa_missing = ResponseSpectrumAnalysis(
-        id="RSA_X", direction="X", spectrum="design", eccentricity_ratio=0.05, diaphragm_ax={"D1": 1.5}
+        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05, diaphragm_ax={"D1": 1.5}
     )
     with pytest.raises(ValueError, match="D2.*D3"):
         prepare_rsa_accidental_torsion(proj_d, rsa_missing, report_d, ax_policy="validate_case")
 
     # validate_case with Ax below report max(Ax(+), Ax(-)) -> fail finding §12.8.4.3
     rsa_low = ResponseSpectrumAnalysis(
-        id="RSA_X", direction="X", spectrum="design", eccentricity_ratio=0.05,
+        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.0, "D3": 1.0},
     )
     prep_low = prepare_rsa_accidental_torsion(proj_d, rsa_low, report_d, ax_policy="validate_case")
@@ -243,7 +243,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
 
     # validate_case with Ax above report max(Ax(+), Ax(-)) -> allowed and reported in messages
     rsa_high = ResponseSpectrumAnalysis(
-        id="RSA_X", direction="X", spectrum="design", eccentricity_ratio=0.05,
+        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 3.0, "D2": 3.0, "D3": 3.0},
     )
     prep_high = prepare_rsa_accidental_torsion(proj_d, rsa_high, report_d, ax_policy="validate_case")
@@ -251,7 +251,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
     assert any("conservative" in m for m in prep_high.messages)
 
     # T7c: derive_from_report sets max(Ax(+), Ax(-)) per diaphragm and direction
-    rsa_derive = ResponseSpectrumAnalysis(id="RSA_X", direction="X", spectrum="design", eccentricity_ratio=0.05)
+    rsa_derive = ResponseSpectrumAnalysis(id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05)
     prep_c = prepare_rsa_accidental_torsion(proj_d, rsa_derive, report_d, ax_policy="derive_from_report")
     assert prep_c.accidental_torsion_active is True
     assert prep_c.ax_source == "elf_m2_report_max_sign"
@@ -272,7 +272,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
     assert any("SDC B" in m and "12.8.4.3" in m for m in prep_d.messages)
 
     # T7e: 2D model, 3D without rigid Z diaphragms, and vertical Z RSA -> ValueError
-    rsa_vert = ResponseSpectrumAnalysis(id="RSA_Z", direction="Z", spectrum="design", eccentricity_ratio=0.05)
+    rsa_vert = ResponseSpectrumAnalysis(id="RSA_Z", direction="Z", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05)
     with pytest.raises(ValueError, match="horizontal"):
         prepare_rsa_accidental_torsion(proj_d, rsa_vert, report_d, ax_policy="derive_from_report")
 
@@ -312,7 +312,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
         ax_amplification_required=None,
     )
     rsa_explicit = ResponseSpectrumAnalysis(
-        id="RSA_X", direction="X", spectrum="design", eccentricity_ratio=0.05,
+        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.0, "D3": 1.0},
     )
     for rep, expected_status in ((rep_undetermined, "evaluated"), (rep_not_eval, "not_evaluated")):
@@ -360,7 +360,7 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
         combination="CQC",
         damping_ratio=0.05,
         spectrum="design",
-        scale_factor=9.80665 / 8.0,
+        spectrum_scale=1.0,
         eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.0, "D3": 1.0},
     )
