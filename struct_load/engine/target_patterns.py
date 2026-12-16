@@ -5,7 +5,8 @@ made on them before any load is applied, and the marker on the loads a generator
 Rules (ROADMAP.md §2):
 - Two targets of one call with the same ID (case-insensitive) are refused.
 - A target that names an existing pattern of another load type is refused (dead loads may go into a
-  'super_dead' pattern), and so is a wind or seismic pattern of the other direction.
+  'super_dead' pattern, and superimposed dead loads into a 'dead' one), and so is a wind or seismic pattern of the
+  other direction.
 - A target that names an existing pattern holding loads this generator did not create is refused:
   replacing the pattern would delete them. Every load a generator creates carries its name in
   ``generated_by`` (struct_core ``PointLoad`` and ``DistributedLoad``), so a rerun of the same generator
@@ -20,8 +21,9 @@ from struct_core import LoadCase, LoadGeneratorName, StructuralModel, classify_l
 
 from ..codes.asce7_torsion import _canonical_eccentric_id
 
-# Existing pattern types that accept a generator's loads: dead loads may go into a superimposed dead pattern
-_ACCEPTED_TYPES: Dict[str, Tuple[str, ...]] = {"dead": ("dead", "super_dead")}
+# Existing pattern types that accept a generator's loads: dead loads may go into a superimposed dead pattern, and
+# superimposed dead loads into a dead pattern
+_ACCEPTED_TYPES: Dict[str, Tuple[str, ...]] = {"dead": ("dead", "super_dead"), "super_dead": ("super_dead", "dead")}
 
 
 class Target(NamedTuple):

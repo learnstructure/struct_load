@@ -28,7 +28,13 @@ from .geometry import (
     resolve_vertical_axis,
 )
 from .generated_combinations import _SET_PATTERN
-from .self_weight import element_mass_per_length, shell_self_weights, shell_tributary
+from .self_weight import (
+    carries_other_mass_loads,
+    carries_self_weight,
+    element_mass_per_length,
+    shell_self_weights,
+    shell_tributary,
+)
 
 # 3-point Gauss-Legendre rule on [-1, 1] (exact for polynomials up to degree 5;
 # linear load intensity * cubic Timoshenko end-reaction polynomial has degree <= 4).
@@ -1072,6 +1078,31 @@ _NOT_IN_W_REASONS: Dict[str, str] = {
 }
 
 
+# A dead-type pattern that carries only member self-weight is left out of a source with element mass
+SELF_WEIGHT_ONLY_REASON = (
+    "member self-weight only: with element mass included, its mass is the element self-mass, and listing the pattern "
+    "would count the self-weight twice in SAP2000 and ETABS (CSI Analysis Reference Manual §17.21.1)"
+)
+
+
+def self_weight_only_pattern(case: Any) -> bool:
+    """Whether the dead-type load pattern ``case`` carries member self-weight (the ``include_self_weight`` flag or
+    ``is_self_weight`` loads) and no other load that a mass source turns into mass."""
+    return carries_self_weight(case) and not carries_other_mass_loads(case)
+
+
+def mixed_self_weight_patterns(model: Union[StructuralModel, Project]) -> List[str]:
+    """IDs of the dead-type load patterns (dead, super_dead) that carry member self-weight and also other loads that
+    a mass source turns into mass. ``create_asce7_mass_source`` lists such a pattern (its other loads are part of W);
+    its self-weight then enters the mass only through the element mass."""
+    raw = model.model if isinstance(model, Project) else model
+    return [
+        str(lc.id)
+        for lc in getattr(raw, "load_cases", None) or []
+        if lc.load_type in ("dead", "super_dead") and carries_self_weight(lc) and carries_other_mass_loads(lc)
+    ]
+
+
 def _resolve_mass_source_units(
     model: Optional[Union[StructuralModel, Project]],
     raw_model: Optional[StructuralModel],
@@ -1187,7 +1218,9 @@ def create_asce7_mass_source(
 
     Factors by ``LoadCase.load_type`` (ASCE 7-22 §12.7.2):
 
-    - dead, super_dead: 1.0 (the dead load above the base).
+    - dead, super_dead: 1.0 (the dead load above the base). With ``include_element_mass=True``, a dead-type
+      pattern selected by its load type that carries only member self-weight (``self_weight_only_pattern``) is
+      left out: its mass is the element self-mass (decision D17).
     - storage_live: 0.25 (item 1, a minimum of 25 % of the floor live load in areas used for storage).
     - partition: 1.0 (item 2).
     - equipment, IDs only: 1.0 (item 3, total operating weight).
@@ -1208,9 +1241,12 @@ def create_asce7_mass_source(
     that a given list leaves out) is reported in ``messages`` with the reason, when a list is passed.
 
     Member self-weight is counted once. With ``include_element_mass=True`` the element mass comes from the
-    material density, and ``calculate_mass_source`` skips the self-weight loads (``is_self_weight``) of the dead
-    patterns; the ``include_self_weight`` flag of a pattern is not read for mass. With
-    ``include_element_mass=False`` the self-weight enters W only through materialized self-weight loads.
+    material density: a dead-type pattern that carries only self-weight is not listed (SAP2000 and ETABS would add
+    its self-weight to the element mass, CSI Analysis Reference Manual §17.21.1), and ``calculate_mass_source``
+    skips the self-weight loads (``is_self_weight``) of a listed pattern; the ``include_self_weight`` flag of a
+    pattern is not read for mass. With ``include_element_mass=False`` the self-weight enters W only through
+    materialized self-weight loads, and the dead-type patterns are all listed. ``mixed_self_weight_patterns`` names
+    the patterns that carry self-weight and other loads (listed).
 
     The permissive exceptions of §12.7.2 are not applied: (a) items 1, 3, 5, and 6 at most 5 % of the weight
     at a level, (b) floor live load in public garages and open parking structures (a garage pattern typed
@@ -1285,6 +1321,7 @@ def create_asce7_mass_source(
     gen_factor = general_live_factor if include_general_live else 0.0
 
     selected: Dict[str, List[Any]] = {arg: list(ids or []) for arg, ids in given.items()}
+    self_weight_only: set = set()
     left_out: Dict[str, List[str]] = {}
     by_id: Dict[str, Any] = {}
     named: Dict[str, List[str]] = {}
@@ -1327,6 +1364,12 @@ def create_asce7_mass_source(
         for arg, types in category_types:
             if given[arg] is None:
                 selected[arg] = [lc.id for lc in load_cases if lc.load_type in types and str(lc.id) not in named]
+        if include_element_mass and given["dead_load_case_ids"] is None:
+            self_weight_only = {str(lc.id) for lc in load_cases
+                                if str(lc.id) in {str(c) for c in selected["dead_load_case_ids"]}
+                                and self_weight_only_pattern(lc)}
+            selected["dead_load_case_ids"] = [c for c in selected["dead_load_case_ids"]
+                                              if str(c) not in self_weight_only]
 
     snow_factor, snow_included_msg, snow_reason = _resolve_snow_mass_factor(
         selected["snow_load_case_ids"], by_id, raw_model, flat_roof_snow_pressure, active_units
@@ -1365,6 +1408,8 @@ def create_asce7_mass_source(
                 reason = snow_reason if arg == "snow_load_case_ids" else live_reason
             elif cid in selected_snow:
                 reason = snow_reason
+            elif cid in self_weight_only:
+                reason = SELF_WEIGHT_ONLY_REASON
             elif lc.load_type == "live":
                 reason = live_reason
             elif lc.load_type in _NOT_IN_W_REASONS:

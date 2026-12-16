@@ -705,6 +705,7 @@ class LoadGenerator:
         partition_weight: Optional[float] = None,
         partition_case_id: str = "PartitionWeight",
         allow_partial_floor: bool = False,
+        super_dead_case_id: Optional[str] = None,
     ) -> Tuple[LoadCase, LoadCase]:
         """
         Calculate and assign realistic Dead and Live load cases to the structural model.
@@ -724,6 +725,11 @@ class LoadGenerator:
         minimum is used; elsewhere no case is made. The case is a seismic-weight case only; load
         combinations do not include it.
 
+        ``super_dead_case_id`` names the pattern of the superimposed dead load (load type 'super_dead'), created
+        or replaced as the other targets and stored as ``self.super_dead_case``; the dead pattern then carries
+        only the member self-weight. None puts the superimposed dead load in the dead pattern with the
+        self-weight (``self.super_dead_case`` is None).
+
         ``dead_case_id``, ``live_case_id``, and ``partition_case_id`` name the target patterns. A new ID
         creates a pattern of the right load type. An existing pattern (matched case-insensitively) must
         have that type (dead loads may also go into a 'super_dead' pattern, which keeps its type), and it
@@ -733,13 +739,12 @@ class LoadGenerator:
         """
         self.messages = []
         model = self._unwrap_model(model_or_project)
-        target_types = check_target_patterns(
-            model,
-            [Target("dead_case_id", dead_case_id, "dead", None, "gravity"),
-             Target("live_case_id", live_case_id, "live", None, "gravity"),
-             Target("partition_case_id", partition_case_id, "partition", None, "gravity")],
-            ignore_case=True,
-        )
+        targets = [Target("dead_case_id", dead_case_id, "dead", None, "gravity"),
+                   Target("live_case_id", live_case_id, "live", None, "gravity"),
+                   Target("partition_case_id", partition_case_id, "partition", None, "gravity")]
+        if super_dead_case_id is not None:
+            targets.append(Target("super_dead_case_id", super_dead_case_id, "super_dead", None, "gravity"))
+        target_types = check_target_patterns(model, targets, ignore_case=True)
         if include_self_weight:
             check_self_weight_target(model, dead_case_id)
         active_units = self.get_units(model_or_project)
@@ -800,22 +805,30 @@ class LoadGenerator:
             allow_partial_floor=allow_partial_floor,
         )
 
-        # 2. Dead Load: Superimposed + Self-Weight
+        # 2. Dead Load: Superimposed (in its own pattern when super_dead_case_id is given) + Self-Weight
         sdl_case = apply_floor_load_to_frame(
             model=model,
             pressure=superimposed_dead,
             tributary_width=tributary_width,
             one_way_span=one_way_span,
-            target_case_id=dead_case_id,
-            case_name="Dead Load",
+            target_case_id=super_dead_case_id or dead_case_id,
+            case_name="Superimposed Dead Load" if super_dead_case_id is not None else "Dead Load",
             direction=direction,
             two_way=use_two_way,
             allow_partial_floor=allow_partial_floor,
         )
+        super_dead_case = None
+        if super_dead_case_id is not None:
+            super_dead_case = LoadCase(
+                id=super_dead_case_id,
+                name="Superimposed Dead Load",
+                load_type=target_types[super_dead_case_id],
+                element_loads=list(sdl_case.element_loads),
+            )
 
         # Self-weight and SDL stay as separate entries so downstream consumers (e.g. mass
         # sources with include_element_mass=True) can tell member self-weight apart via is_self_weight.
-        dead_loads: List[DistributedLoad] = list(sdl_case.element_loads)
+        dead_loads: List[DistributedLoad] = [] if super_dead_case is not None else list(sdl_case.element_loads)
         if include_self_weight:
             sw_case = calculate_self_weight(
                 model=model,
@@ -825,9 +838,13 @@ class LoadGenerator:
             )
             dead_loads.extend(sw_case.element_loads)
 
+        if super_dead_case is not None:
+            dead_name = "Dead Load (Self-Weight)" if include_self_weight else "Dead Load"
+        else:
+            dead_name = "Dead Load (Self-Weight + SDL)" if include_self_weight else "Dead Load (SDL)"
         final_dead_case = LoadCase(
             id=dead_case_id,
-            name="Dead Load (Self-Weight + SDL)" if include_self_weight else "Dead Load (SDL)",
+            name=dead_name,
             load_type=target_types[dead_case_id],
             element_loads=dead_loads,
             include_self_weight=False,
@@ -851,13 +868,17 @@ class LoadGenerator:
 
         # Attach / replace in model (case-insensitive ID match)
         target_ids = {dead_case_id.lower(), live_case_id.lower(), partition_case_id.lower()}
+        if super_dead_case is not None:
+            target_ids.add(super_dead_case_id.lower())
         model.load_cases = [
             lc for lc in model.load_cases if str(lc.id).lower() not in target_ids
         ]
-        generated = [final_dead_case, live_case] + ([partition_case] if partition_case else [])
+        generated = ([final_dead_case] + ([super_dead_case] if super_dead_case else []) + [live_case]
+                     + ([partition_case] if partition_case else []))
         model.load_cases.extend(mark_generated(case, "gravity") for case in generated)
 
         self.partition_case = partition_case
+        self.super_dead_case = super_dead_case
         self.loaded_floor_area = getattr(live_case, "loaded_floor_area", {})
         self.unloaded_beams = getattr(live_case, "unloaded_beams", [])
         final_dead_case.loaded_floor_area = getattr(sdl_case, "loaded_floor_area", {})

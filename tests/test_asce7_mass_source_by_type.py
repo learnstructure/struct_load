@@ -175,12 +175,18 @@ def test_create_asce7_mass_source_reads_snow_records_uses_largest_refuses_manual
 
 
 def test_self_weight_pattern_created_by_apply_self_weight_is_dead():
-    """apply_self_weight without a target creates the self-weight pattern; it is typed dead, so W includes it."""
+    """apply_self_weight without a target creates the self-weight pattern, typed dead. It carries only member
+    self-weight, so the source with element mass does not list it (its mass is the element mass, decision D17); listed
+    by ID, or in a source without element mass, it is included."""
     model = _portal()
     model.load_cases = []
     apply_self_weight(model, units="kN, m")
     assert [(lc.id, lc.load_type) for lc in model.load_cases] == [("DEAD", "dead")]
-    assert [f.load_case_id for f in create_asce7_mass_source(model).factors] == ["DEAD"]
+    messages: list = []
+    assert [f.load_case_id for f in create_asce7_mass_source(model, messages=messages).factors] == []
+    assert "['DEAD'] (member self-weight only" in messages[0]
+    assert [f.load_case_id for f in create_asce7_mass_source(model, dead_load_case_ids=["DEAD"]).factors] == ["DEAD"]
+    assert [f.load_case_id for f in create_asce7_mass_source(model, include_element_mass=False).factors] == ["DEAD"]
 
 
 def _portal() -> StructuralModel:
@@ -224,3 +230,49 @@ def test_elf_seismic_weight_of_a_frame_with_a_dead_pattern_named_dl():
     assert any("['Apartment'] (general floor live load" in m for m in gen.messages)
     res = calculate_mass_source(model, mass_source=create_asce7_mass_source(model), base_elevation=0.0)
     assert res.total_seismic_weight["X"] == pytest.approx(W_HAND, rel=1e-9)
+
+
+def test_a_dead_pattern_with_self_weight_and_other_loads_is_listed_and_named():
+    """Decision D17: a dead-type pattern that carries the self-weight and other loads stays in W (its other loads are
+    part of it) and is named by mixed_self_weight_patterns; its self-weight still counts once (element mass)."""
+    from struct_load import mixed_self_weight_patterns, self_weight_only_pattern
+
+    model = _portal()
+    model.load_cases = []
+    apply_self_weight(model, units="kN, m")
+    dead = model.load_cases[0]
+    assert self_weight_only_pattern(dead) and mixed_self_weight_patterns(model) == []
+    dead.point_loads.append(PointLoad(node_id=2, fy=-10.0))
+    assert not self_weight_only_pattern(dead) and mixed_self_weight_patterns(model) == ["DEAD"]
+    ms = create_asce7_mass_source(model)
+    assert [(f.load_case_id, f.factor) for f in ms.factors] == [("DEAD", 1.0)]
+    with_load = calculate_mass_source(model, mass_source=ms).total_mass["X"]
+    element_only = calculate_mass_source(model, mass_source=create_asce7_mass_source(
+        model, dead_load_case_ids=[])).total_mass["X"]
+    assert with_load - element_only == pytest.approx(10.0 / 9.80665, rel=1e-12)
+
+
+def test_the_gravity_generator_puts_the_superimposed_dead_load_in_its_own_pattern():
+    """super_dead_case_id (D17): the superimposed dead load in a 'super_dead' pattern, the self-weight alone in the
+    dead pattern; the two together equal the dead pattern of a call without it."""
+    from struct_core import Project
+
+    def run(**kwargs):
+        model = _portal()
+        model.load_cases = []
+        gen = LoadGenerator(units="kN, m")
+        gen.apply_gravity_loads(Project(model=model), occupancy="office", superimposed_dead=1.5, tributary_width=5.0,
+                                **kwargs)
+        return model, gen
+
+    split, gen = run(super_dead_case_id="SDL")
+    cases = {lc.id: lc for lc in split.load_cases}
+    assert (cases["Dead"].load_type, cases["SDL"].load_type) == ("dead", "super_dead")
+    assert gen.super_dead_case is cases["SDL"]
+    assert all(dl.is_self_weight for dl in cases["Dead"].element_loads)
+    assert not any(dl.is_self_weight for dl in cases["SDL"].element_loads)
+    together, gen_one = run()
+    assert gen_one.super_dead_case is None
+    one = {lc.id: lc for lc in together.load_cases}["Dead"]
+    total = lambda lc: sum(dl.wy for dl in lc.element_loads)  # noqa: E731 - uniform loads on members of equal spans
+    assert total(cases["Dead"]) + total(cases["SDL"]) == pytest.approx(total(one), rel=1e-12)

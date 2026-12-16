@@ -296,6 +296,19 @@ def carries_self_weight(case: LoadCase) -> bool:
     )
 
 
+def carries_other_mass_loads(case: LoadCase) -> bool:
+    """Whether a load pattern carries loads other than member self-weight that a mass source turns into mass
+    (``calculate_mass_source``): point loads, distributed and element point loads that are not self-weight, shell
+    loads that are not self-weight, and area loads."""
+    return (
+        bool(case.point_loads)
+        or any(not dl.is_self_weight for dl in case.element_loads)
+        or bool(case.element_point_loads)
+        or any(not sl.is_self_weight for sl in case.shell_loads)
+        or bool(case.area_loads)
+    )
+
+
 def check_self_weight_target(model: StructuralModel, target_case_id: str) -> None:
     """Refuse self-weight on ``target_case_id`` when another pattern of the model already carries it.
 

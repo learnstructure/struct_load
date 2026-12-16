@@ -7,6 +7,25 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **A dead pattern that carries only the self-weight is not listed in the §12.7.2 source (core step C15a, decision
+  D17, 15 December 2026).** With element mass, `create_asce7_mass_source` leaves out a dead-type pattern selected by its
+  load type when it carries member self-weight (the `include_self_weight` flag or `is_self_weight` loads) and no other
+  load that becomes mass: its mass is the element self-mass, and listing it would count the self-weight twice in
+  SAP2000 and ETABS (CSI Analysis Reference Manual §17.21.1). The mass is unchanged (`calculate_mass_source` already
+  skipped those loads). It is reported among the patterns left out of W. A dead pattern named in
+  `dead_load_case_ids`, or a source without element mass, lists it as before. Test:
+  `tests/test_asce7_mass_source_by_type.py` (`test_self_weight_pattern_created_by_apply_self_weight_is_dead`).
+
+### Added
+- **The superimposed dead load in its own pattern, and the mixed dead patterns (C15a, D17).**
+  `LoadGenerator.apply_gravity_loads(super_dead_case_id=...)` puts the superimposed dead load in a pattern of load
+  type `super_dead` (`self.super_dead_case`), and the dead pattern then holds the self-weight alone; None keeps both
+  in the dead pattern. A `super_dead` target may name an existing `dead` pattern (`target_patterns._ACCEPTED_TYPES`).
+  `self_weight_only_pattern` and `mixed_self_weight_patterns` (exported) name the dead-type patterns that carry the
+  self-weight alone, and those that carry it with other mass loads; `engine/self_weight.carries_other_mass_loads`.
+  Tests: `tests/test_asce7_mass_source_by_type.py`.
+
+### Changed
 - **Test fixture alignment for dimensionless `ResponseSpectrumAnalysis.spectrum_scale` (decision D14, 13 December 2026).** Updated `tests/test_rsa_accidental_torsion.py` from stored `scale_factor` to `spectrum_scale`; `check_rsa_design_scale_factor` (`codes/asce7_seismic_criteria.py`) remains for ad hoc scale-factor validation.
 
 - **Refusal messages point to `set_load_pattern_types` and current studio menus (ROADMAP §2 P1, 13 December 2026).**

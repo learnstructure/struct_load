@@ -17,6 +17,8 @@ from .mass_source import (
     MassSourceResult,
     calculate_mass_source,
     create_asce7_mass_source,
+    mixed_self_weight_patterns,
+    self_weight_only_pattern,
 )
 from .self_weight import (
     apply_self_weight,
@@ -59,5 +61,7 @@ __all__ = [
     "apply_floor_load_to_frame",
     "calculate_mass_source",
     "create_asce7_mass_source",
+    "mixed_self_weight_patterns",
+    "self_weight_only_pattern",
     "MassSourceResult",
 ]
