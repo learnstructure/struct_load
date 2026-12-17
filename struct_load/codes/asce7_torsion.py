@@ -266,7 +266,7 @@ def build_eccentric_seismic_case(
         point_loads=point_loads,
         element_loads=[el.model_copy(deep=True) for el in (base_case.element_loads or [])],
         element_point_loads=[epl.model_copy(deep=True) for epl in (base_case.element_point_loads or [])],
-        include_self_weight=base_case.include_self_weight,
+        self_weight_multiplier=base_case.self_weight_multiplier,
         auto_load=base_case.auto_load or "ASCE 7-22",
         elf_record=elf_rec,
     )

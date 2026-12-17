@@ -82,12 +82,12 @@ def test_apply_floor_load_to_frame():
 def test_apply_self_weight_declarative():
     from struct_core import LoadCase
     model = _build_portal_frame()
-    model.load_cases = [LoadCase(id="DEAD", include_self_weight=True)]
+    model.load_cases = [LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
 
     apply_self_weight(model)
     dead_case = model.load_cases[0]
     assert len(dead_case.element_loads) == 3
-    assert dead_case.include_self_weight is False
+    assert dead_case.self_weight_multiplier == 1.0
 
 
 def test_apply_self_weight_3d_with_unit_weight():
@@ -98,7 +98,7 @@ def test_apply_self_weight_3d_with_unit_weight():
     model.nodes[1].z = 3.0
     # Set explicit unit weight (e.g. concrete 24 kN/m3)
     model.materials[0].unit_weight = 24.0
-    model.load_cases = [LoadCase(id="DEAD", include_self_weight=True)]
+    model.load_cases = [LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
 
     proj = Project(model=model, metadata=Metadata(units=Units(force="kN", length="m")))
     apply_self_weight(proj)
@@ -109,7 +109,7 @@ def test_apply_self_weight_3d_with_unit_weight():
     beam_ld = next(l for l in dead_case.element_loads if l.element_id == 2)
     assert beam_ld.wz == pytest.approx(-3.6)
     assert beam_ld.wy == 0.0
-    assert dead_case.include_self_weight is False
+    assert dead_case.self_weight_multiplier == 1.0
 
 
 def test_self_weight_needs_a_material_density():
@@ -118,3 +118,33 @@ def test_self_weight_needs_a_material_density():
     model.materials[0] = model.materials[0].model_copy(update={"unit_weight": None, "rho": 0.0})
     with pytest.raises(ValueError, match="has no density"):
         calculate_self_weight(model, load_case_id="SW", units="kN, m")
+
+
+def test_c16_materialization():
+    from struct_core import LoadCase
+
+    model = _build_portal_frame()
+    model.load_cases = [LoadCase(id="D", load_type="dead", self_weight_multiplier=0.5)]
+    apply_self_weight(model)
+    apply_self_weight(model)
+    case = model.load_cases[0]
+    assert case.self_weight_multiplier == 0.5
+    assert len(case.element_loads) == 3
+    assert case.element_loads[1].wy == pytest.approx(-0.5 * 2.4 * 0.15 * 9.80665)
+    apply_self_weight(model, target_case_id="D", self_weight_multiplier=0)
+    assert not case.element_loads and not calculate_self_weight(model, "D").element_loads
+
+
+def test_c16_gravity_refresh():
+    from struct_load import LoadGenerator
+
+    model = _build_portal_frame()
+    generator = LoadGenerator(units="kN, m")
+    inputs = dict(occupancy="office", tributary_width=5.0, superimposed_dead=1.5, include_self_weight=True)
+    dead, _ = generator.apply_gravity_loads(model, **inputs)
+    assert dead.self_weight_multiplier == 1.0
+    dead.self_weight_multiplier = 1.2
+    dead, _ = generator.apply_gravity_loads(model, **inputs)
+    beam = [dl for dl in dead.element_loads if dl.element_id == 2]
+    assert sum(dl.wy for dl in beam if dl.is_self_weight) == pytest.approx(-1.2 * 2.4 * 0.15 * 9.80665)
+    assert sum(dl.wy for dl in beam if not dl.is_self_weight) == pytest.approx(-7.5)

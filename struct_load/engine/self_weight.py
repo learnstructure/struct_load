@@ -119,7 +119,7 @@ def shell_self_weights(model: StructuralModel, units: Units) -> Dict[object, flo
     return out
 
 
-def _shell_self_weight_loads(model: StructuralModel, units: Units, direction: str) -> List[ShellLoad]:
+def _shell_self_weight_loads(model: StructuralModel, units: Units, direction: str, multiplier: float) -> List[ShellLoad]:
     """Self-weight of the shell elements as uniform shell loads, one per distinct weight per area."""
     weights = shell_self_weights(model, units)
     by_weight: Dict[float, List[object]] = {}
@@ -133,7 +133,7 @@ def _shell_self_weight_loads(model: StructuralModel, units: Units, direction: st
     if axis is None:
         raise ValueError(f"Unknown self-weight direction {direction!r}")
     sign = 1.0 if d.startswith("+") or d.endswith("+") else -1.0
-    return [ShellLoad(element_ids=eids, pressure=sign * w, direction=axis, is_self_weight=True)
+    return [ShellLoad(element_ids=eids, pressure=sign * w * multiplier, direction=axis, is_self_weight=True)
             for w, eids in by_weight.items()]
 
 
@@ -170,7 +170,7 @@ def calculate_self_weight(
     model : StructuralModel
         The structural model containing materials, sections, and elements.
     load_case_id : str
-        ID for the generated LoadCase.
+        An existing pattern supplies its multiplier. A new self-weight pattern requests full weight.
     gravity_accel : float, optional
         Acceleration due to gravity. If None, derived from active model Units.
     units : str, Units, or dict, optional
@@ -185,6 +185,18 @@ def calculate_self_weight(
     LoadCase
         A struct_core.LoadCase populated with DistributedLoad items and, for shell elements, ShellLoad items.
     """
+    pattern = next((p for p in model.load_cases if p.id == load_case_id), None)
+    multiplier = pattern.self_weight_multiplier if pattern is not None else 1.0
+    return _weight_loads(model, load_case_id, multiplier, gravity_accel, units, direction)
+
+
+def _weight_loads(model: StructuralModel, load_case_id: str, multiplier: float,
+                  gravity_accel: Optional[float], units: Optional[Union[str, Units, dict]],
+                  direction: Optional[str]) -> LoadCase:
+    """Calculate the requested pattern before changing the model."""
+    if multiplier == 0:
+        return LoadCase(id=load_case_id, load_type="dead")
+
     # 1. Resolve active Units
     if units is not None:
         active_units = parse_units(units) if isinstance(units, (str, dict)) else units
@@ -241,7 +253,7 @@ def calculate_self_weight(
         if calculate_section_area(sec) <= 0.0:
             continue
 
-        w_mag = float(element_weight_per_length(elem, sec, mat, active_units))
+        w_mag = multiplier * float(element_weight_per_length(elem, sec, mat, active_units))
         if w_mag <= 0.0:
             continue
 
@@ -263,34 +275,27 @@ def calculate_self_weight(
 
         element_loads.append(load)
 
-    shell_loads = _shell_self_weight_loads(model, active_units, direction) if model.shell_elements else []
+    shell_loads = _shell_self_weight_loads(model, active_units, direction, multiplier) if model.shell_elements else []
 
+    # These copies describe the multiplier for inspection and regeneration. Independently
+    # assigned self-weight loads carry no such provenance and remain additive.
+    for item in (*element_loads, *shell_loads):
+        item.self_weight_origin = "multiplier"
     return LoadCase(
         id=load_case_id,
         name="Dead Load (Self-Weight)",
         load_type="dead",
         element_loads=element_loads,
         shell_loads=shell_loads,
-        include_self_weight=True,
+        self_weight_multiplier=multiplier,
     )
 
 
-def _new_shell_self_weight(case: LoadCase, sw_case: LoadCase) -> List[ShellLoad]:
-    """Self-weight shell loads of ``sw_case`` for the shell elements that do not yet carry self-weight in ``case``."""
-    done = {eid for sl in case.shell_loads if sl.is_self_weight for eid in sl.element_ids}
-    out = []
-    for sl in sw_case.shell_loads:
-        eids = [eid for eid in sl.element_ids if eid not in done]
-        if eids:
-            out.append(sl.model_copy(update={"element_ids": eids}))
-    return out
-
-
 def carries_self_weight(case: LoadCase) -> bool:
-    """Whether a load pattern carries member self-weight: the ``include_self_weight`` flag, or materialized
+    """Whether a load pattern carries member self-weight: the ``self_weight_multiplier``, or materialized
     ``is_self_weight`` frame or shell loads."""
     return (
-        bool(case.include_self_weight)
+        case.self_weight_multiplier > 0
         or any(dl.is_self_weight for dl in case.element_loads)
         or any(sl.is_self_weight for sl in case.shell_loads)
     )
@@ -331,24 +336,23 @@ def apply_self_weight(
     gravity_accel: Optional[float] = None,
     units: Optional[Union[str, Units, dict]] = None,
     direction: Optional[str] = None,
+    *,
+    self_weight_multiplier: Optional[float] = None,
 ) -> Union[StructuralModel, Project]:
     """
     Materialize self-weight distributed loads for structural elements.
 
-    Scans load cases in the model. For any LoadCase where
-    `include_self_weight=True`, computes element self-weight loads, appends
-    them to `case.element_loads`, and sets `case.include_self_weight=False`
-    to ensure self-weight is never double-counted.
-
-    If no case has `include_self_weight=True`, applies self-weight to
-    `target_case_id` (defaulting to the 'DEAD' load case).
+    Store scaled loads marked is_self_weight and retain the pattern multiplier.
+    If no pattern requests self-weight, request full weight in the target pattern.
 
     Parameters
     ----------
     source : StructuralModel or Project
         The structural model or project to update.
     target_case_id : str, optional
-        Target load case ID if no case currently has include_self_weight=True. Default: "SelfWeight".
+        Target pattern if none has a positive multiplier. Default: "DEAD".
+    self_weight_multiplier : float, optional
+        Explicit scale for a named target. Zero removes its stored self-weight loads.
     gravity_accel : float, optional
         Acceleration due to gravity. Inferred from model units if None.
     units : str, Units, or dict, optional
@@ -364,6 +368,8 @@ def apply_self_weight(
     """
     # 1. Direct handling for fem3d.Structure or fem2d.Structure
     if hasattr(source, "elements") and hasattr(source, "add_load") and not hasattr(source, "load_cases"):
+        if self_weight_multiplier is not None:
+            raise ValueError("A self_weight_multiplier requires a load pattern on a model or project.")
         active_units = parse_units(units or getattr(source, "units", None) or "kN, m")
         g_accel = gravity_accel if gravity_accel is not None else active_units.gravity_acceleration
 
@@ -475,46 +481,35 @@ def apply_self_weight(
     else:
         raise TypeError(f"Expected Project, StructuralModel, or Structure, got {type(source).__name__}")
 
-    # Identify load cases requesting self-weight
-    cases_with_sw = [lc for lc in model.load_cases if getattr(lc, "include_self_weight", False)]
-    for target in [lc.id for lc in cases_with_sw] or [target_case_id or "DEAD"]:
-        check_self_weight_target(model, target)
+    if self_weight_multiplier is not None and (not target_case_id or not target_case_id.strip()):
+        raise ValueError("Specify target_case_id to set self_weight_multiplier.")
+    cases = [lc for lc in model.load_cases if lc.self_weight_multiplier > 0]
+    if target_case_id is not None or not cases:
+        target = target_case_id or "DEAD"
+        cases = [lc for lc in model.load_cases if str(lc.id).upper() == str(target).upper()]
+        if len(cases) > 1:
+            raise ValueError(f"Ambiguous target_case_id {target!r}.")
+        if not cases:
+            cases = [LoadCase(id=target, load_type="dead")]
 
-    if cases_with_sw:
-        for lc in cases_with_sw:
-            sw_case = calculate_self_weight(
-                model=model,
-                load_case_id=lc.id,
-                gravity_accel=gravity_accel,
-                units=units,
-                direction=direction,
-            )
-            already_eids = {dl.element_id for dl in lc.element_loads if getattr(dl, "is_self_weight", False)}
-            new_loads = [dl for dl in sw_case.element_loads if dl.element_id not in already_eids]
-            lc.element_loads.extend(new_loads)
-            lc.shell_loads.extend(_new_shell_self_weight(lc, sw_case))
-            lc.include_self_weight = False
-    else:
-        target_id = target_case_id or "DEAD"
-        target_case = next((lc for lc in model.load_cases if str(lc.id).upper() == str(target_id).upper()), None)
-
-        sw_case = calculate_self_weight(
-            model=model,
-            load_case_id=target_id,
-            gravity_accel=gravity_accel,
-            units=units,
-            direction=direction,
-        )
-
-        if target_case:
-            already_eids = {dl.element_id for dl in target_case.element_loads if getattr(dl, "is_self_weight", False)}
-            new_loads = [dl for dl in sw_case.element_loads if dl.element_id not in already_eids]
-            target_case.element_loads.extend(new_loads)
-            target_case.shell_loads.extend(_new_shell_self_weight(target_case, sw_case))
-            target_case.include_self_weight = False
-        else:
-            sw_case.include_self_weight = False
-            model.load_cases.append(sw_case)
+    for lc in cases:
+        scale = self_weight_multiplier
+        if scale is None:
+            scale = lc.self_weight_multiplier if lc.self_weight_multiplier > 0 else 1.0
+        # Validate before calculating or changing any loads.
+        request = LoadCase(id=lc.id, load_type=lc.load_type, self_weight_multiplier=scale)
+        if request.self_weight_multiplier > 0:
+            check_self_weight_target(model, lc.id)
+        fresh = _weight_loads(model, lc.id, request.self_weight_multiplier, gravity_accel, units, direction)
+        frames = lc.explicit_element_loads() if lc.self_weight_multiplier else [
+            dl for dl in lc.element_loads if not dl.is_self_weight]
+        shells = lc.explicit_shell_loads() if lc.self_weight_multiplier else [
+            sl for sl in lc.shell_loads if not sl.is_self_weight]
+        mark = next((dl.generated_by for dl in lc.element_loads if dl.is_self_weight and dl not in frames), None)
+        lc.self_weight_multiplier = fresh.self_weight_multiplier
+        lc.element_loads = frames + [dl.model_copy(update={"generated_by": mark}) for dl in fresh.element_loads]
+        lc.shell_loads = shells + fresh.shell_loads
+        if lc not in model.load_cases:
+            model.load_cases.append(lc)
 
     return source
-

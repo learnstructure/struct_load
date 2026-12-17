@@ -88,7 +88,7 @@ def test_generate_combinations_factors_every_dead_case():
 
     project = _build_test_frame()
     project.model.load_cases = [
-        LoadCase(id="DEAD", load_type="dead", include_self_weight=True),
+        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
         LoadCase(id="SuperDead", load_type="super_dead"),
         LoadCase(id="LIVE", load_type="live"),
     ]
@@ -105,7 +105,7 @@ def test_generate_combinations_reports_omitted_load_cases():
 
     project = _build_test_frame()
     project.model.load_cases = [
-        LoadCase(id="DEAD", load_type="dead", include_self_weight=True),
+        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
         LoadCase(id="LIVE", load_type="live"),
         LoadCase(id="PAT1", load_type="other"),
         LoadCase(id="TEMP", load_type="temperature"),
@@ -160,11 +160,11 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
         base_elevation=0.0,
         stories=[Story(name="Roof", elevation=3.5)],
         load_cases=[
-            LoadCase(id="DEAD", load_type="dead", include_self_weight=True),
+            LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
             LoadCase(
                 id="SuperDead",
                 load_type="super_dead",
-                include_self_weight=False,
+                self_weight_multiplier=0.0,
                 element_loads=[DistributedLoad(element_id="B1", wz=-10.0, is_self_weight=False)],
             ),
         ],

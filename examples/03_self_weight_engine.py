@@ -6,8 +6,7 @@ element self-weight distributed loads from cross-section geometry and material d
 1. Section area and unit self-weight computation in SI (kN/m) and US (kip/ft) units.
 2. Self-weight materialization on a 2D plane frame (gravity along -Y).
 3. Self-weight materialization on a 3D space frame (gravity along -Z).
-4. Safe load materialization workflow ensuring `include_self_weight` is set to False
-   after generation to guarantee self-weight is never double-counted.
+4. The stored loads retain their multiplier. The solver excludes the stored copy.
 """
 
 from pathlib import Path
@@ -103,15 +102,15 @@ def demo_2d_plane_frame_self_weight():
         BeamElement(id=3, type="beam", start_node=3, end_node=4, section_id=bm_sec.id),
     ])
 
-    # Initial Dead load case flagged with include_self_weight=True
+    # Initial Dead load case flagged with self_weight_multiplier=1.0
     dead_case = LoadCase(
         id="Dead",
         name="Dead Load Case",
-        include_self_weight=True,
+        load_type="dead", self_weight_multiplier=1.0,
     )
     model.load_cases.append(dead_case)
 
-    print(f"Before apply_self_weight: include_self_weight = {dead_case.include_self_weight}")
+    print(f"Before apply_self_weight: self_weight_multiplier = {dead_case.self_weight_multiplier}")
     print(f"Distributed loads in Dead case: {len(dead_case.element_loads)}")
 
     # Apply self-weight directly to the model
@@ -119,7 +118,7 @@ def demo_2d_plane_frame_self_weight():
 
     updated_case = next(lc for lc in model.load_cases if lc.id == "Dead")
     print(f"\nAfter apply_self_weight:")
-    print(f"  include_self_weight flag set to: {updated_case.include_self_weight} (preventing double counting)")
+    print(f"  self_weight_multiplier = {updated_case.self_weight_multiplier}")
     print(f"  Generated distributed loads: {len(updated_case.element_loads)}")
 
     for dl in updated_case.element_loads:

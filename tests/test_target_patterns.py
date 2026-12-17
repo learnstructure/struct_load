@@ -67,8 +67,12 @@ def test_dead_loads_replace_an_existing_superimposed_dead_pattern_and_keep_its_t
     project = _build_test_frame()
     project.model.load_cases.append(LoadCase(id="SDL", load_type="super_dead"))
     gen = LoadGenerator(units="kN, m")
+    with pytest.raises(ValueError, match="dead pattern only"):
+        gen.apply_gravity_loads(project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5,
+                                dead_case_id="SDL")
     dead, _ = gen.apply_gravity_loads(
         project, occupancy="office", tributary_width=5.0, superimposed_dead=1.5, dead_case_id="SDL",
+        include_self_weight=False,
     )
     assert dead.load_type == "super_dead"
     assert [lc.id for lc in project.model.load_cases].count("SDL") == 1
@@ -333,9 +337,9 @@ def test_a_manual_load_added_to_a_generated_pattern_blocks_the_rerun():
 def test_a_pattern_with_the_self_weight_flag_is_refused():
     """An imported SAP2000 DEAD pattern (self-weight multiplier 1) is not the generator's to replace."""
     project = _project_3d()
-    project.model.load_cases.append(LoadCase(id="DEAD", load_type="dead", include_self_weight=True))
+    project.model.load_cases.append(LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0))
     gen = LoadGenerator(units="kN, m")
-    with pytest.raises(ValueError, match=r"'DEAD'.*self-weight flag \(include_self_weight\).*for example 'Dead_gravity'"):
+    with pytest.raises(ValueError, match=r"'DEAD'.*self-weight multiplier \(self_weight_multiplier\).*for example 'Dead_gravity'"):
         gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
 
 
@@ -366,7 +370,7 @@ def test_gravity_self_weight_is_refused_when_another_pattern_carries_it():
 
 def test_gravity_self_weight_is_refused_when_another_pattern_has_the_flag():
     project = _project_3d()
-    project.model.load_cases.append(LoadCase(id="G", load_type="dead", include_self_weight=True))
+    project.model.load_cases.append(LoadCase(id="G", load_type="dead", self_weight_multiplier=1.0))
     gen = LoadGenerator(units="kN, m")
     with pytest.raises(ValueError, match=r"load pattern\(s\) \['G'\] already carry it"):
         gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
@@ -390,8 +394,8 @@ def test_apply_self_weight_is_refused_for_two_flagged_patterns():
     from struct_load import apply_self_weight
 
     project = _project_3d()
-    project.model.load_cases += [LoadCase(id="D1", load_type="dead", include_self_weight=True),
-                                 LoadCase(id="D2", load_type="dead", include_self_weight=True)]
+    project.model.load_cases += [LoadCase(id="D1", load_type="dead", self_weight_multiplier=1.0),
+                                 LoadCase(id="D2", load_type="dead", self_weight_multiplier=1.0)]
     with pytest.raises(ValueError, match=r"'D1' is refused: load pattern\(s\) \['D2'\]"):
         apply_self_weight(project)
     assert all(not lc.element_loads for lc in project.model.load_cases)

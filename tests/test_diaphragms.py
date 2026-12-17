@@ -115,7 +115,7 @@ def _asymmetric_2story_project(*, with_diaphragms: bool = True, use_dead_case_fo
             LoadCase(
                 id="DEAD",
                 load_type="dead",
-                include_self_weight=False,
+                self_weight_multiplier=0.0,
                 point_loads=dead_point_loads,
                 element_loads=dead_elem_loads,
             )

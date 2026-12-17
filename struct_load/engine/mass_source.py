@@ -30,6 +30,7 @@ from .geometry import (
 from .generated_combinations import _SET_PATTERN
 from .self_weight import (
     carries_other_mass_loads,
+    calculate_self_weight,
     carries_self_weight,
     element_mass_per_length,
     shell_self_weights,
@@ -624,6 +625,15 @@ def calculate_mass_source(
             continue
         lc = load_cases_map[cid]
 
+        # CSI Analysis Reference Manual §17.21.1. Without element mass, convert the
+        # same gravity loads as the static case, including member end releases.
+        frame_loads = lc.explicit_element_loads()
+        shell_loads = lc.explicit_shell_loads()
+        if not ms.include_element_mass and lc.self_weight_multiplier:
+            weight = calculate_self_weight(model, lc.id, gravity_accel, active_units, f"-{v_axis}")
+            frame_loads.extend(weight.element_loads)
+            shell_loads.extend(weight.shell_loads)
+
         # 4a. Point loads
         for pl in lc.point_loads:
             nid = pl.node_id
@@ -646,7 +656,7 @@ def calculate_mass_source(
         # 4b. Distributed element loads -> lumped to end nodes using the element's consistent static end
         #     reactions (matching SAP2000's load-to-mass conversion, including Timoshenko shear and end releases).
         v_idx = 2 if v_axis == "z" else 1
-        for dl in lc.element_loads:
+        for dl in frame_loads:
             eid = dl.element_id
             el_obj = elements_map.get(eid)
             if el_obj is None:
@@ -755,8 +765,8 @@ def calculate_mass_source(
             if wj_grav > 0.0:
                 _add_node_mass(el_obj.end_node, (wj_grav * c_scale) / gravity_accel)
 
-        # 4b-3. Uniform loads on shell elements (shell self-weight is already counted by include_element_mass)
-        for sl in getattr(lc, "shell_loads", []):
+        # 4b-3. Uniform loads on shell elements
+        for sl in shell_loads:
             if ms.include_element_mass and sl.is_self_weight:
                 continue
             press = abs(float(sl.pressure))
@@ -1086,7 +1096,7 @@ SELF_WEIGHT_ONLY_REASON = (
 
 
 def self_weight_only_pattern(case: Any) -> bool:
-    """Whether the dead-type load pattern ``case`` carries member self-weight (the ``include_self_weight`` flag or
+    """Whether the dead-type load pattern ``case`` carries member self-weight (the ``self_weight_multiplier`` or
     ``is_self_weight`` loads) and no other load that a mass source turns into mass."""
     return carries_self_weight(case) and not carries_other_mass_loads(case)
 
@@ -1094,7 +1104,7 @@ def self_weight_only_pattern(case: Any) -> bool:
 def mixed_self_weight_patterns(model: Union[StructuralModel, Project]) -> List[str]:
     """IDs of the dead-type load patterns (dead, super_dead) that carry member self-weight and also other loads that
     a mass source turns into mass. ``create_asce7_mass_source`` lists such a pattern (its other loads are part of W);
-    its self-weight then enters the mass only through the element mass."""
+    with element mass off, its assigned self-weight and multiplier enter through the pattern too."""
     raw = model.model if isinstance(model, Project) else model
     return [
         str(lc.id)
@@ -1243,9 +1253,8 @@ def create_asce7_mass_source(
     Member self-weight is counted once. With ``include_element_mass=True`` the element mass comes from the
     material density: a dead-type pattern that carries only self-weight is not listed (SAP2000 and ETABS would add
     its self-weight to the element mass, CSI Analysis Reference Manual §17.21.1), and ``calculate_mass_source``
-    skips the self-weight loads (``is_self_weight``) of a listed pattern; the ``include_self_weight`` flag of a
-    pattern is not read for mass. With ``include_element_mass=False`` the self-weight enters W only through
-    materialized self-weight loads, and the dead-type patterns are all listed. ``mixed_self_weight_patterns`` names
+    skips both assigned self-weight and the multiplier. With element mass off all dead patterns are listed
+    and both contributions enter through the factored gravity loads. ``mixed_self_weight_patterns`` names
     the patterns that carry self-weight and other loads (listed).
 
     The permissive exceptions of §12.7.2 are not applied: (a) items 1, 3, 5, and 6 at most 5 % of the weight

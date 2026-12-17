@@ -92,7 +92,7 @@ from .engine.mass_source import (
 )
 from .engine.self_weight import (
     calculate_section_area,
-    calculate_self_weight,
+    _weight_loads,
     check_self_weight_target,
     element_mass_per_length,
     shell_self_weights,
@@ -747,6 +747,8 @@ class LoadGenerator:
         target_types = check_target_patterns(model, targets, ignore_case=True)
         if include_self_weight:
             check_self_weight_target(model, dead_case_id)
+            if target_types[dead_case_id] != "dead":
+                raise ValueError(f"Self-weight goes into a dead pattern only; {dead_case_id!r} is not dead.")
         active_units = self.get_units(model_or_project)
         from struct_core import vertical_axis as get_vertical_axis
         v_axis = get_vertical_axis(model)
@@ -830,12 +832,12 @@ class LoadGenerator:
         # sources with include_element_mass=True) can tell member self-weight apart via is_self_weight.
         dead_loads: List[DistributedLoad] = [] if super_dead_case is not None else list(sdl_case.element_loads)
         if include_self_weight:
-            sw_case = calculate_self_weight(
-                model=model,
-                load_case_id="SW",
-                units=active_units,
-                direction=direction,
-            )
+            # A checked generator option requests full weight on a new or empty target.
+            # Preserve the scale when refreshing a previously generated pattern.
+            existing = next((p for p in model.load_cases if str(p.id).lower() == dead_case_id.lower()), None)
+            scale = (existing.self_weight_multiplier
+                     if existing is not None and existing.self_weight_multiplier > 0 else 1.0)
+            sw_case = _weight_loads(model, dead_case_id, scale, None, active_units, direction)
             dead_loads.extend(sw_case.element_loads)
 
         if super_dead_case is not None:
@@ -847,7 +849,8 @@ class LoadGenerator:
             name=dead_name,
             load_type=target_types[dead_case_id],
             element_loads=dead_loads,
-            include_self_weight=False,
+            shell_loads=sw_case.shell_loads if include_self_weight else [],
+            self_weight_multiplier=sw_case.self_weight_multiplier if include_self_weight else 0.0,
         )
 
         # 3. Partition weight for the effective seismic weight (ASCE 7-22 §12.7.2 item 2)

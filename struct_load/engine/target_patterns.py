@@ -50,8 +50,14 @@ def _foreign_loads(case: LoadCase, generator: str) -> Dict[str, int]:
         "distributed loads": sum(1 for dl in case.element_loads if dl.generated_by != generator),
         "element point loads": len(case.element_point_loads),
         "area loads": 0 if generator == "area" else len(case.area_loads),
-        "shell loads": len(case.shell_loads),
-        "self-weight flag (include_self_weight)": int(bool(case.include_self_weight)),
+        "shell loads": sum(not (generator == "gravity" and sl.is_self_weight and case.self_weight_multiplier > 0)
+                           for sl in case.shell_loads),
+        "self-weight multiplier (self_weight_multiplier)": int(
+            case.self_weight_multiplier > 0 and not (
+                generator == "gravity" and any(dl.is_self_weight and dl.generated_by == generator
+                                                for dl in case.element_loads)
+            )
+        ),
     }
     return {kind: n for kind, n in counts.items() if n}
 

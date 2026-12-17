@@ -59,7 +59,7 @@ def building() -> Project:
         ],
         supports=[Support(node_id=n[(x, y, 0.0)], ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)
                   for x in (0.0, 2.0, 4.0) for y in (0.0, 3.0)],
-        load_cases=[LoadCase(id="DEAD", load_type="dead", include_self_weight=True),
+        load_cases=[LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
                     LoadCase(id="SDL", load_type="super_dead",
                              shell_loads=[ShellLoad(element_ids=["S1", "S2"], pressure=-1.5, direction="z")])],
     )
@@ -86,7 +86,7 @@ def test_apply_self_weight_adds_shell_loads_once():
     dead = project.model.load_cases[0]
     total = sum(-sl.pressure * 12.0 for sl in dead.shell_loads)  # each pressure covers 12 m2 (two 2 x 3 elements)
     assert math.isclose(total, SLAB_W + WALL_W)
-    dead.include_self_weight = True
+    dead.self_weight_multiplier = 1.0
     apply_self_weight(project)  # a second pass must not add the shell self-weight again
     assert sum(len(sl.element_ids) for sl in dead.shell_loads) == 4
 
@@ -150,7 +150,7 @@ def test_story_seismic_weight_includes_shells():
 def test_story_seismic_weight_counts_shell_self_weight_once():
     project = building()
     apply_self_weight(project)
-    project.model.load_cases[0].include_self_weight = False
+    project.model.load_cases[0].self_weight_multiplier = 0.0
     weights = LoadGenerator().calculate_model_seismic_weight(project.model, elevations=[0.0, 3.0])
     assert math.isclose(sum(weights["X"]), SLAB_W + WALL_W + COL_W + 1.5 * 12.0, abs_tol=0.02)
     assert weights["Y"] == weights["X"]
@@ -162,3 +162,70 @@ def test_shell_load_on_missing_element_is_refused():
     ms = MassSource(include_element_mass=True, factors=[MassSourceFactor(load_case_id="SDL", factor=1.0)])
     with pytest.raises(ValueError, match="missing shell element 'NOPE'"):
         calculate_mass_source(project, ms)
+
+
+def test_c16_shell_loads_and_mass_without_elements():
+    project = building()
+    project.model.load_cases[0].self_weight_multiplier = 0.5
+    apply_self_weight(project)
+    loads = project.model.load_cases[0].shell_loads
+    assert sorted(sl.pressure for sl in loads) == pytest.approx([-3.0, -2.4])
+    ms = MassSource(include_element_mass=False, include_added_mass=False,
+                    factors=[MassSourceFactor(load_case_id=p, factor=1.0) for p in ("DEAD", "SDL")])
+    expected = 18 + 0.5 * (SLAB_W + WALL_W + COL_W)
+    assert calculate_mass_source(project, ms).total_mass == pytest.approx(dict.fromkeys("XYZ", expected / 9.80665))
+
+
+@pytest.mark.parametrize("elements", [False, True])
+@pytest.mark.parametrize("stored", [False, True])
+@pytest.mark.parametrize("scale", [0, 0.5, 1, 1.2])
+def test_listed_gravity_mass(elements, stored, scale):
+    from struct_core import DistributedLoad
+
+    project = building()
+    dead = project.model.load_cases[0]
+    dead.self_weight_multiplier = scale
+    if stored:
+        dead.element_loads.append(DistributedLoad(element_id="C1", wz=-2, is_self_weight=True))
+        dead.shell_loads.append(ShellLoad(element_ids=["S1"], pressure=-3, direction="z", is_self_weight=True))
+    ms = MassSource(include_element_mass=elements, include_added_mass=False, factors=[
+        MassSourceFactor(load_case_id="DEAD", factor=0.75), MassSourceFactor(load_case_id="SDL", factor=1)])
+    weight = SLAB_W + WALL_W + COL_W
+    assigned = 2 * 3 + 3 * 6 if stored else 0
+    expected = 18 + (weight if elements else 0.75 * (assigned + scale * weight))
+    assert calculate_mass_source(project, ms).total_mass == pytest.approx(dict.fromkeys("XYZ", expected / 9.80665))
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.2])
+def test_generated_source_omits_weight_only_dead(scale):
+    from struct_load.engine.mass_source import create_asce7_mass_source
+
+    project = building()
+    project.model.load_cases[0].self_weight_multiplier = scale
+    ms = create_asce7_mass_source(project, include_element_mass=True)
+    assert ms.id == "MS_ASCE7"
+    assert [f.load_case_id for f in ms.factors] == ["SDL"]
+
+
+def test_listed_weight_released_end_and_stored_copies():
+    """Uniform load on a propped cantilever gives 5/8 at the fixed end and 3/8 at the pin."""
+    from struct_core import DistributedLoad
+
+    project = Project(units="kN, m", model=StructuralModel(
+        dimension="3D", vertical_axis="Z",
+        nodes=[Node(id=1, x=0, y=0, z=3), Node(id=2, x=6, y=0, z=3)],
+        materials=[ConcreteMaterial(id="C", E=25e6, fc=30e3, unit_weight=24)],
+        sections=[RectangularSection(id="S", material_id="C", b=0.25, h=0.5)],
+        elements=[BeamElement(id="B", start_node=1, end_node=2, section_id="S",
+                              include_shear_deformation=False, release_j=[False] * 4 + [True, True])],
+        load_cases=[LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.2,
+                             element_loads=[DistributedLoad(element_id="B", wz=-2, is_self_weight=True)])],
+    ))
+    apply_self_weight(project)
+    restored = Project.model_validate_json(project.model_dump_json())
+    ms = MassSource(include_element_mass=False, include_added_mass=False,
+                    factors=[MassSourceFactor(load_case_id="DEAD", factor=1)])
+    result = calculate_mass_source(restored, ms)
+    mass = (1.2 * 24 * 0.25 * 0.5 + 2) * 6 / 9.80665
+    assert result.nodal_masses[1] == pytest.approx([mass * 5 / 8] * 3)
+    assert result.nodal_masses[2] == pytest.approx([mass * 3 / 8] * 3)

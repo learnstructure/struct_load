@@ -76,7 +76,7 @@ def test_units_canonical_string_inference():
 
 
 def test_apply_gravity_loads_no_double_counting():
-    """Verify materialized self-weight sets include_self_weight=False to prevent double counting."""
+    """Verify materialized self-weight retains its multiplier without double counting."""
     from struct_load import apply_self_weight
 
     project = Project(model=build_3d_frame_model(), units="kN, m")
@@ -89,12 +89,11 @@ def test_apply_gravity_loads_no_double_counting():
         include_self_weight=True,
     )
 
-    # include_self_weight must be False because self-weight is already in element_loads
-    assert dead_case.include_self_weight is False
+    assert dead_case.self_weight_multiplier == 1.0
     loads_before = len(dead_case.element_loads)
     assert loads_before > 0
 
-    # Running apply_self_weight should NOT add loads again since include_self_weight is False
+    # Running apply_self_weight should NOT add loads again
     apply_self_weight(project.model, target_case_id=dead_case.id)
     # The dead case should maintain the exact same loads
     assert len(dead_case.element_loads) == loads_before
