@@ -298,8 +298,8 @@ def test_a_pattern_with_manual_loads_is_refused_for_every_generator(generator):
         call()
     message = str(err.value)
     assert f"existing load pattern {target[0]!r}" in message
-    assert f"the {generator} generator did not create (1 point loads, 1 distributed loads)" in message
-    assert f"for example '{target[0]}_{generator}'" in message
+    assert f"the {generator} generator did not create." in message
+    assert "1 point loads, 1 distributed loads" in message and "existing_loads='replace'" in message
     assert project.model == before  # nothing applied
 
 
@@ -329,8 +329,8 @@ def test_a_manual_load_added_to_a_generated_pattern_blocks_the_rerun():
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
     live = next(lc for lc in project.model.load_cases if lc.id == "Live")
     live.point_loads.append(PointLoad(node_id=9, fz=-5.0))
-    with pytest.raises(ValueError, match=r"'Live', which holds loads that the gravity generator did not create "
-                                         r"\(1 point loads\)"):
+    with pytest.raises(ValueError, match=r"'Live' holds 1 loads the gravity generator did not create.*"
+                                         r"1 point loads"):
         gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
 
 
@@ -339,7 +339,7 @@ def test_a_pattern_with_the_self_weight_flag_is_refused():
     project = _project_3d()
     project.model.load_cases.append(LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0))
     gen = LoadGenerator(units="kN, m")
-    with pytest.raises(ValueError, match=r"'DEAD'.*self-weight multiplier \(self_weight_multiplier\).*for example 'Dead_gravity'"):
+    with pytest.raises(ValueError, match=r"'DEAD'.*existing_loads='add'.*self-weight multiplier \(self_weight_multiplier\)"):
         gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
 
 

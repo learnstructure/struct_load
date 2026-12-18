@@ -7,6 +7,7 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **Generator targets (C17, D20, 17 December 2026).** Gravity, roof, ELF, wind and area distribution accept existing_loads. Replace reports deletions by pattern and kind. Add retains other loads, refuses duplicate self-weight and refreshes only the generator’s own loads.
 - **Self-weight multiplier (C16, 17 December 2026).** Scale frame and shell self-weight by the pattern multiplier. Gravity generation keeps the multiplier and marks the stored copies. With element mass off, each source factor applies to all assigned gravity loads and the pattern multiplier. With element mass on, both forms of self-weight are excluded from the listed loads.
 - **A dead pattern that carries only the self-weight is not listed in the §12.7.2 source (core step C15a, decision
   D17, 15 December 2026).** With element mass, `create_asce7_mass_source` leaves out a dead-type pattern selected by its

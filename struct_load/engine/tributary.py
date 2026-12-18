@@ -7,7 +7,7 @@ Supports both 2D plane frames (gravity along -Y) and 3D space frames (gravity al
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Dict, List, Optional, Sequence, Set, Tuple, Union
 from struct_core import (
     AreaLoad,
@@ -546,6 +546,7 @@ class AreaLoadDistribution:
 
     created: Tuple[str, ...] = ()
     replaced: Tuple[str, ...] = ()
+    deleted_loads: dict = field(default_factory=dict)
 
     @property
     def pattern_ids(self) -> Tuple[str, ...]:
@@ -655,6 +656,7 @@ def distribute_area_loads_with_report(
     design_action: str = "moment",
     tolerance: float = 0.05,
     clear_area_loads: bool = False,
+    existing_loads: Optional[str] = None,
 ) -> Tuple[int, AreaLoadDistribution]:
     """Distribute ``AreaLoad`` pressures onto bounding beams, replacing only prior ``'area'`` loads.
 
@@ -682,7 +684,7 @@ def distribute_area_loads_with_report(
         if loads_to_process:
             matched.append((lc, loads_to_process))
 
-    check_area_target_patterns(model, [lc for lc, _ in matched])
+    plan = check_area_target_patterns(model, [lc for lc, _ in matched], existing_loads=existing_loads)
 
     computed = [
         (
@@ -702,13 +704,13 @@ def distribute_area_loads_with_report(
     for lc, loads_to_process, marked_loads in computed:
         if marked_loads:
             had_area = any(dl.generated_by == "area" for dl in lc.element_loads)
-            lc.element_loads = marked_loads
+            plan.distribute(lc, marked_loads)
             total_loads_added += len(marked_loads)
             (replaced if had_area else created).append(str(lc.id))
         if clear_area_loads:
             lc.area_loads = [al for al in lc.area_loads if al not in loads_to_process]
 
-    return total_loads_added, AreaLoadDistribution(created=tuple(created), replaced=tuple(replaced))
+    return total_loads_added, AreaLoadDistribution(created=tuple(created), replaced=tuple(replaced), deleted_loads=plan.deleted)
 
 
 def distribute_area_loads_to_beams(
@@ -718,6 +720,7 @@ def distribute_area_loads_to_beams(
     design_action: str = "moment",
     tolerance: float = 0.05,
     clear_area_loads: bool = False,
+    existing_loads: Optional[str] = None,
 ) -> int:
     """
     Scan model load cases and convert AreaLoad panels into uniform beam line loads marked
@@ -729,6 +732,7 @@ def distribute_area_loads_to_beams(
     number of distributed beam loads written.
     """
     total, _ = distribute_area_loads_with_report(
+        existing_loads=existing_loads,
         model=model,
         target_case_id=target_case_id,
         load_type_filter=load_type_filter,

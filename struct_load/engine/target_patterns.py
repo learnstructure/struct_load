@@ -7,8 +7,7 @@ Rules (ROADMAP.md §2):
 - A target that names an existing pattern of another load type is refused (dead loads may go into a
   'super_dead' pattern, and superimposed dead loads into a 'dead' one), and so is a wind or seismic pattern of the
   other direction.
-- A target that names an existing pattern holding loads this generator did not create is refused:
-  replacing the pattern would delete them. Every load a generator creates carries its name in
+- A target that names an existing pattern holding loads this generator did not create requires explicit replace or add. Every load a generator creates carries its name in
   ``generated_by`` (struct_core ``PointLoad`` and ``DistributedLoad``), so a rerun of the same generator
   may replace its own loads.
 """
@@ -20,6 +19,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 from struct_core import LoadCase, LoadGeneratorName, StructuralModel, classify_load_case
 
 from ..codes.asce7_torsion import _canonical_eccentric_id
+from .self_weight import carries_self_weight
 
 # Existing pattern types that accept a generator's loads: dead loads may go into a superimposed dead pattern, and
 # superimposed dead loads into a dead pattern
@@ -43,61 +43,112 @@ def mark_generated(case: LoadCase, generator: LoadGeneratorName) -> LoadCase:
     return case
 
 
-def _foreign_loads(case: LoadCase, generator: str) -> Dict[str, int]:
-    """Loads of ``case`` that ``generator`` did not create, counted by kind."""
+def _owns_weight(case: LoadCase, generator: str) -> bool:
+    return generator == "gravity" and any(
+        d.is_self_weight and d.generated_by == generator for d in case.element_loads)
+
+
+def _foreign_loads(case: LoadCase, generator: str) -> LoadCase:
+    """Select once for the refusal, deletion counts and retained loads. Panels feed area distribution."""
+    own_weight = _owns_weight(case, generator)
+    return case.model_copy(update={
+        "point_loads": [p for p in case.point_loads if p.generated_by != generator],
+        "element_loads": [d for d in case.element_loads if d.generated_by != generator],
+        "area_loads": [] if generator == "area" else case.area_loads,
+        "shell_loads": [d for d in case.shell_loads if not (
+            own_weight and d.is_self_weight and d.self_weight_origin and case.self_weight_multiplier > 0)],
+        "self_weight_multiplier": 0.0 if own_weight else case.self_weight_multiplier,
+    })
+
+
+def _counts(case: LoadCase) -> Dict[str, int]:
     counts = {
-        "point loads": sum(1 for pl in case.point_loads if pl.generated_by != generator),
-        "distributed loads": sum(1 for dl in case.element_loads if dl.generated_by != generator),
+        "point loads": len(case.point_loads),
+        "distributed loads": len(case.element_loads),
         "element point loads": len(case.element_point_loads),
-        "area loads": 0 if generator == "area" else len(case.area_loads),
-        "shell loads": sum(not (generator == "gravity" and sl.is_self_weight and case.self_weight_multiplier > 0)
-                           for sl in case.shell_loads),
-        "self-weight multiplier (self_weight_multiplier)": int(
-            case.self_weight_multiplier > 0 and not (
-                generator == "gravity" and any(dl.is_self_weight and dl.generated_by == generator
-                                                for dl in case.element_loads)
-            )
-        ),
+        "area loads": len(case.area_loads),
+        "shell loads": len(case.shell_loads),
+        "self-weight multiplier (self_weight_multiplier)": int(case.self_weight_multiplier > 0),
     }
     return {kind: n for kind, n in counts.items() if n}
 
 
-def _free_id(model: StructuralModel, case_id: str, generator: str) -> str:
-    """A pattern ID not used in the model, to suggest instead of ``case_id``."""
-    used = {str(lc.id).lower() for lc in model.load_cases}
-    candidate = f"{case_id}_{generator}"
-    n = 2
-    while candidate.lower() in used:
-        candidate = f"{case_id}_{generator}_{n}"
-        n += 1
-    return candidate
+class OtherLoads(ValueError):
+    """Structured refusal for the studio and the generator tools."""
+
+    def __init__(self, case, generator, counts):
+        self.counts = counts
+        self.count = sum(counts.values())
+        kinds = ", ".join(f"{n} {kind}" for kind, n in counts.items())
+        super().__init__(
+            f"The existing load pattern {case.id!r} holds {self.count} loads the {generator} generator did not create. "
+            "Pass existing_loads='replace' to delete them, or existing_loads='add' to keep them "
+            f"(check they do not describe the same load), or choose another pattern ID. Other loads: {kinds}."
+        )
 
 
-def _foreign_kinds_text(foreign: Dict[str, int]) -> str:
-    return ", ".join(
-        f"{n} {kind}" if not kind.startswith("self-weight") else kind for kind, n in foreign.items()
-    )
+class TargetPlan:
+    """Capture foreign loads before writing. Merge only after generating and tagging the new loads."""
+
+    def __init__(self, existing_loads):
+        if existing_loads not in (None, "replace", "add"):
+            raise ValueError("existing_loads must be 'replace' or 'add' when supplied.")
+        self.choice = existing_loads
+        self.types = {}
+        self.deleted = {}
+        self.kept = {}
+
+    def check(self, case, generator, cid, *, self_weight=None):
+        foreign = _foreign_loads(case, generator)
+        counts = _counts(foreign)
+        if not counts:
+            return
+        if self.choice is None:
+            raise OtherLoads(case, generator, counts)
+        if self.choice == "replace":
+            self.deleted[str(case.id)] = counts
+            return
+        if self_weight and carries_self_weight(foreign):
+            raise ValueError(f"Load pattern {case.id!r} already carries self-weight. Adding another self-weight "
+                             "would double count it. Disable generated self-weight or choose replace.")
+        self.kept[cid] = foreign
+
+    def merge(self, case):
+        old = self.kept.get(str(case.id))
+        if old is not None:
+            case.point_loads.extend(old.point_loads)
+            case.element_loads.extend(old.element_loads)
+            case.element_point_loads.extend(old.element_point_loads)
+            case.area_loads.extend(old.area_loads)
+            case.shell_loads.extend(old.shell_loads)
+            if old.self_weight_multiplier:
+                case.self_weight_multiplier = old.self_weight_multiplier
+        return case
+
+    def distribute(self, case, loads):
+        # Panel definitions are inputs, never part of the deleted loads.
+        new = LoadCase(id=case.id, element_loads=loads)
+        self.merge(new)
+        for field in ("point_loads", "element_loads", "element_point_loads", "shell_loads", "self_weight_multiplier"):
+            setattr(case, field, getattr(new, field))
 
 
-def check_area_target_patterns(model: StructuralModel, cases: Sequence[LoadCase]) -> None:
-    """Refuse distributing area loads into any pattern that holds manual or other-generator loads (before writing)."""
-    for lc in cases:
-        foreign = _foreign_loads(lc, "area")
-        if foreign:
-            raise ValueError(
-                f"Load pattern {lc.id!r} holds loads that the area generator did not create "
-                f"({_foreign_kinds_text(foreign)}); replacing the pattern's distributed loads would delete or "
-                f"overwrite them. Move the area loads to a separate pattern "
-                f"(e.g. {_free_id(model, str(lc.id), 'area')!r}) or clear the non-area loads."
-            )
+def check_area_target_patterns(model: StructuralModel, cases: Sequence[LoadCase], *,
+                               existing_loads: Optional[str] = None) -> TargetPlan:
+    plan = TargetPlan(existing_loads)
+    for case in cases:
+        plan.check(case, "area", str(case.id))
+    return plan
 
 
-def check_target_patterns(model: StructuralModel, targets: List[Target], *, ignore_case: bool) -> Dict[str, str]:
+def check_target_patterns(model: StructuralModel, targets: List[Target], *, ignore_case: bool,
+                          existing_loads: Optional[str] = None, self_weight_id: Optional[str] = None) -> TargetPlan:
     """Check the target patterns of one generator request before any load is applied (module rules).
 
-    ``ignore_case`` matches existing patterns as the caller replaces them. Returns the load type of
+    ``ignore_case`` matches existing patterns as the caller replaces them. Returns a plan with the load type of
     each target pattern: the generator's type for a new pattern, the existing type otherwise.
     """
+    plan = TargetPlan(existing_loads)
     seen: Dict[str, Target] = {}
     for t in targets:
         key = str(t.case_id).lower()
@@ -112,17 +163,17 @@ def check_target_patterns(model: StructuralModel, targets: List[Target], *, igno
         return str(lc_id).lower() if ignore_case else str(lc_id)
 
     existing = {match(lc.id): lc for lc in model.load_cases}
-    types: Dict[str, str] = {}
     for t in targets:
         lc = existing.get(match(t.case_id))
         if lc is None:
-            types[t.case_id] = t.load_type
+            plan.types[t.case_id] = t.load_type
             continue
-        types[t.case_id] = _check_existing(model, lc, t)
-    return types
+        plan.types[t.case_id] = _check_existing(lc, t)
+        plan.check(lc, t.generator, t.case_id, self_weight=t.case_id == self_weight_id)
+    return plan
 
 
-def _check_existing(model: StructuralModel, lc: LoadCase, t: Target) -> str:
+def _check_existing(lc: LoadCase, t: Target) -> str:
     """Refuse replacing the existing pattern ``lc`` with the loads of target ``t``; return its load type."""
     found = classify_load_case(lc, allow_unknown=True)
     accepted = _ACCEPTED_TYPES.get(t.load_type, (t.load_type,))
@@ -137,13 +188,6 @@ def _check_existing(model: StructuralModel, lc: LoadCase, t: Target) -> str:
         raise ValueError(
             f"{t.argument}={t.case_id!r} names the existing load pattern {lc.id!r}, which holds the "
             f"{held}-direction {found} loads; give the {t.direction}-direction loads another ID."
-        )
-    foreign = _foreign_loads(lc, t.generator)
-    if foreign:
-        raise ValueError(
-            f"{t.argument}={t.case_id!r} names the existing load pattern {lc.id!r}, which holds loads that the "
-            f"{t.generator} generator did not create ({_foreign_kinds_text(foreign)}); replacing the pattern would "
-            f"delete them. Give a new pattern ID, for example {_free_id(model, t.case_id, t.generator)!r}."
         )
     return found
 

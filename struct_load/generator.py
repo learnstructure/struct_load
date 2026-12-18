@@ -101,6 +101,7 @@ from .engine.self_weight import (
 from .engine.target_patterns import (
     Target,
     check_target_patterns,
+    _owns_weight,
     directional_case_ids,
     mark_generated,
     seismic_targets,
@@ -517,6 +518,8 @@ def apply_elf_seismic_loads(
     ax_by_shift: Optional[Dict[Tuple[str, int], Dict[str, float]]] = None,
     record_builder: Optional[Any] = None,
     messages: Optional[List[str]] = None,
+    existing_loads: Optional[str] = None,
+    deleted_loads: Optional[dict] = None,
 ) -> Tuple[List[LoadCase], Dict[str, StoryForceResult]]:
     """Single ELF load-generation path for ``LoadGenerator.apply_lateral_seismic`` and CSI importers."""
     msg_log = messages if messages is not None else []
@@ -542,7 +545,8 @@ def apply_elf_seismic_loads(
         flat_roof_snow_pressure=flat_roof_snow_pressure, equipment_cases=equipment_cases, messages=msg_log,
     )
     case_id_by_dir = directional_case_ids(seismic_case_id, "EQ", active_dirs)
-    check_target_patterns(model, seismic_targets(case_id_by_dir, include_accidental_torsion), ignore_case=False)
+    plan = check_target_patterns(model, seismic_targets(case_id_by_dir, include_accidental_torsion),
+                                 ignore_case=False, existing_loads=existing_loads)
     cases_created = _build_elf_load_cases(
         model, active_dirs, elevations, elf_by_dir,
         case_id_by_dir=case_id_by_dir, v_axis=elf.vertical_axis, dist_choice=dist_choice,
@@ -561,6 +565,12 @@ def apply_elf_seismic_loads(
         model.load_cases = [lc for lc in model.load_cases if lc.id not in ecc_ids]
         model.load_cases.extend(ecc_cases)
         cases_created.extend(ecc_cases)
+    for case in cases_created:
+        plan.merge(case)
+    if deleted_loads is not None:
+        deleted_loads.update(plan.deleted)
+    if messages is not None and plan.deleted:
+        messages.append(f"Deleted loads by pattern: {plan.deleted}")
     return cases_created, elf_by_dir
 
 
@@ -706,6 +716,7 @@ class LoadGenerator:
         partition_case_id: str = "PartitionWeight",
         allow_partial_floor: bool = False,
         super_dead_case_id: Optional[str] = None,
+        existing_loads: Optional[str] = None,
     ) -> Tuple[LoadCase, LoadCase]:
         """
         Calculate and assign realistic Dead and Live load cases to the structural model.
@@ -732,8 +743,8 @@ class LoadGenerator:
 
         ``dead_case_id``, ``live_case_id``, and ``partition_case_id`` name the target patterns. A new ID
         creates a pattern of the right load type. An existing pattern (matched case-insensitively) must
-        have that type (dead loads may also go into a 'super_dead' pattern, which keeps its type), and it
-        is replaced only when it holds no loads or only loads of an earlier gravity run. Two targets with
+        have that type (dead loads may also go into a 'super_dead' pattern, which keeps its type).
+        Other loads require existing_loads="add" or "replace". Two targets with
         the same ID are refused, and so is self-weight when another pattern already carries it. The
         partition case created, if any, is ``self.partition_case``.
         """
@@ -744,7 +755,10 @@ class LoadGenerator:
                    Target("partition_case_id", partition_case_id, "partition", None, "gravity")]
         if super_dead_case_id is not None:
             targets.append(Target("super_dead_case_id", super_dead_case_id, "super_dead", None, "gravity"))
-        target_types = check_target_patterns(model, targets, ignore_case=True)
+        plan = check_target_patterns(model, targets, ignore_case=True, existing_loads=existing_loads,
+                                     self_weight_id=dead_case_id if include_self_weight else None)
+        self.deleted_loads = plan.deleted
+        target_types = plan.types
         if include_self_weight:
             check_self_weight_target(model, dead_case_id)
             if target_types[dead_case_id] != "dead":
@@ -836,7 +850,8 @@ class LoadGenerator:
             # Preserve the scale when refreshing a previously generated pattern.
             existing = next((p for p in model.load_cases if str(p.id).lower() == dead_case_id.lower()), None)
             scale = (existing.self_weight_multiplier
-                     if existing is not None and existing.self_weight_multiplier > 0 else 1.0)
+                     if existing is not None and _owns_weight(existing, "gravity")
+                     and existing.self_weight_multiplier > 0 else 1.0)
             sw_case = _weight_loads(model, dead_case_id, scale, None, active_units, direction)
             dead_loads.extend(sw_case.element_loads)
 
@@ -878,7 +893,9 @@ class LoadGenerator:
         ]
         generated = ([final_dead_case] + ([super_dead_case] if super_dead_case else []) + [live_case]
                      + ([partition_case] if partition_case else []))
-        model.load_cases.extend(mark_generated(case, "gravity") for case in generated)
+        model.load_cases.extend(plan.merge(mark_generated(case, "gravity")) for case in generated)
+        if partition_case is None and partition_case_id in plan.kept:
+            model.load_cases.append(plan.kept[partition_case_id])
 
         self.partition_case = partition_case
         self.super_dead_case = super_dead_case
@@ -989,6 +1006,7 @@ class LoadGenerator:
         risk_category: Optional[str] = None,
         snow_case_id: str = "Snow",
         roof_live_case_id: str = "RoofLive",
+        existing_loads: Optional[str] = None,
     ) -> Dict[str, LoadCase]:
         """
         Calculate and assign ASCE 7-22 Snow and/or Roof Live load cases to roof level beams.
@@ -1003,8 +1021,8 @@ class LoadGenerator:
         ``tributary_area`` (model area unit, Eq. 4.8-1) when it is given, else unreduced (R1 = 1).
 
         ``snow_case_id`` and ``roof_live_case_id`` name the target patterns: a new ID creates a 'snow' or
-        'roof_live' pattern; an existing pattern with the same ID must have that type and is replaced only
-        when it holds no loads or only loads of an earlier roof run.
+        'roof_live' pattern; an existing pattern with the same ID must have that type and requires
+        existing_loads="add" or "replace" if it holds other loads.
         """
         model = self._unwrap_model(model_or_project)
         active_units = self.get_units(model_or_project)
@@ -1019,12 +1037,13 @@ class LoadGenerator:
             risk_category=risk_category,
         )
         has_snow = snow_params is not None
-        check_target_patterns(
+        plan = check_target_patterns(
             model,
             ([Target("snow_case_id", snow_case_id, "snow", None, "roof")] if has_snow else [])
             + [Target("roof_live_case_id", roof_live_case_id, "roof_live", None, "roof")],
-            ignore_case=False,
+            ignore_case=False, existing_loads=existing_loads,
         )
+        self.deleted_loads = plan.deleted
         from struct_core import vertical_axis as get_vertical_axis
         v_axis = get_vertical_axis(model)
         is_3d = detect_model_dimensionality(model) == "3d"
@@ -1091,7 +1110,7 @@ class LoadGenerator:
                 risk_category=rc,
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != snow_case_id]
-            model.load_cases.append(mark_generated(snow_case, "roof"))
+            model.load_cases.append(plan.merge(mark_generated(snow_case, "roof")))
             created_cases["snow"] = snow_case
 
         # 2. Roof Live Load
@@ -1132,7 +1151,7 @@ class LoadGenerator:
             load_type="roof_live",
         )
         model.load_cases = [lc for lc in model.load_cases if lc.id != roof_live_case_id]
-        model.load_cases.append(mark_generated(roof_live_case, "roof"))
+        model.load_cases.append(plan.merge(mark_generated(roof_live_case, "roof")))
         created_cases["roof_live"] = roof_live_case
 
         return created_cases
@@ -1144,6 +1163,7 @@ class LoadGenerator:
         load_type_filter: Optional[str] = None,
         design_action: str = "moment",
         tolerance: float = 0.05,
+        existing_loads: Optional[str] = None,
     ) -> int:
         """
         Distribute surface pressure from AreaLoads onto bounding beam elements.
@@ -1155,12 +1175,14 @@ class LoadGenerator:
         """
         model = self._unwrap_model(model_or_project)
         count, dist = distribute_area_loads_with_report(
+            existing_loads=existing_loads,
             model=model,
             target_case_id=target_case_id,
             load_type_filter=load_type_filter,
             design_action=design_action,
             tolerance=tolerance,
         )
+        self.deleted_loads = dist.deleted_loads
         self.area_load_distribution = dist
         return count
 
@@ -1256,6 +1278,7 @@ class LoadGenerator:
         include_accidental_torsion: bool = False,
         eccentricity_ratio: float = 0.05,
         ax_by_shift: Optional[Dict[Tuple[str, int], Dict[str, float]]] = None,
+        existing_loads: Optional[str] = None,
     ) -> Tuple[Union[LoadCase, List[LoadCase]], Union[StoryForceResult, Dict[str, StoryForceResult]]]:
         """
         Apply ASCE 7-22 Equivalent Lateral Force (ELF) seismic loads to floor joints using ``Project.seismic_criteria``.
@@ -1341,9 +1364,11 @@ class LoadGenerator:
                 criteria_hash=criteria_hash(criteria, axis_dir),
             )
 
+        self.deleted_loads = {}
         cases_created, elf_by_dir = apply_elf_seismic_loads(
             model,
             params_by_dir,
+            existing_loads=existing_loads, deleted_loads=self.deleted_loads,
             units=active_units,
             distribution=distribution,
             include_accidental_torsion=include_accidental_torsion,
@@ -1383,6 +1408,7 @@ class LoadGenerator:
         wind_case_id: Optional[str] = None,
         stories: Optional[List[Story]] = None,
         base_elevation: Optional[float] = None,
+        existing_loads: Optional[str] = None,
     ) -> Tuple[Union[LoadCase, List[LoadCase]], Union[StoryWindResult, Dict[str, StoryWindResult]]]:
         """
         Apply ASCE 7 wind lateral forces to the building frame.
@@ -1398,7 +1424,7 @@ class LoadGenerator:
         ``wind_case_id`` names the target pattern (default ``'Wind_X'`` or ``'Wind_Y'``); with
         ``direction='both'`` it gets the suffixes ``'_X'`` and ``'_Y'``, as ``seismic_case_id`` does in
         ``apply_lateral_seismic``. An existing pattern with a target ID must be a wind pattern of the same
-        direction, and it is replaced only when it holds no loads or only loads of an earlier wind run.
+        direction. Other loads require existing_loads="add" or "replace".
         """
         model = self._unwrap_model(model_or_project)
         active_units = self.get_units(model_or_project)
@@ -1462,7 +1488,8 @@ class LoadGenerator:
         case_id_by_dir = directional_case_ids(
             wind_case_id, "Wind", (["X"] if do_x else []) + (["Y"] if do_y else [])
         )
-        check_target_patterns(model, wind_targets(case_id_by_dir), ignore_case=False)
+        plan = check_target_patterns(model, wind_targets(case_id_by_dir), ignore_case=False, existing_loads=existing_loads)
+        self.deleted_loads = plan.deleted
         result_by_dir = {axis: direction_result(axis) for axis in case_id_by_dir}
 
         cases_created: List[LoadCase] = []
@@ -1489,7 +1516,7 @@ class LoadGenerator:
                 point_loads=point_loads_x,
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != case_id]
-            model.load_cases.append(mark_generated(case_x, "wind"))
+            model.load_cases.append(plan.merge(mark_generated(case_x, "wind")))
             cases_created.append(case_x)
 
         if do_y:
@@ -1514,7 +1541,7 @@ class LoadGenerator:
                 point_loads=point_loads_y,
             )
             model.load_cases = [lc for lc in model.load_cases if lc.id != case_id]
-            model.load_cases.append(mark_generated(case_y, "wind"))
+            model.load_cases.append(plan.merge(mark_generated(case_y, "wind")))
             cases_created.append(case_y)
 
         if len(cases_created) == 1:
@@ -1529,6 +1556,7 @@ class LoadGenerator:
         seismic_case_id: Optional[str],
         wind_case_id: Optional[str],
         include_accidental_torsion: bool,
+        existing_loads: Optional[str] = None,
     ) -> None:
         """Check the seismic and wind target patterns of one request together, before either is applied.
 
@@ -1547,7 +1575,7 @@ class LoadGenerator:
         seismic_ids = directional_case_ids(seismic_case_id, "EQ", dirs)
         wind_ids = directional_case_ids(wind_case_id, "Wind", dirs)
         check_target_patterns(
-            model, seismic_targets(seismic_ids, include_accidental_torsion) + wind_targets(wind_ids), ignore_case=False
+            model, seismic_targets(seismic_ids, include_accidental_torsion) + wind_targets(wind_ids), ignore_case=False, existing_loads=existing_loads
         )
 
     @staticmethod
