@@ -66,6 +66,7 @@ from .codes.asce7_wind import (
 )
 from .engine.generated_combinations import (
     CombinationMerge,
+    check_generated_combination_types,
     check_combination_patterns,
     combination_term,
     lateral_axis,
@@ -1639,14 +1640,16 @@ class LoadGenerator:
         replaced, and kept; ``self.messages`` reports the kept and replaced ones.
         """
         model = self._unwrap_model(model_or_project)
+        self.messages = []
+        self.combination_merge = None
+        check_generated_combination_types(model)
         check_combination_patterns(model, need_directions=True)
 
         ordered_cases = list(model.load_cases)
 
         # Categorize load cases by their stated load type; record every omitted case in self.messages
-        self.messages = []
-        self.combination_merge = None
         dead_ids: List[Any] = []
+        fluid_ids: List[str] = []
         live_ids: List[Any] = []
         roof_live_id: Optional[Any] = None
         snow_id: Optional[Any] = None
@@ -1685,6 +1688,8 @@ class LoadGenerator:
 
             if term == "D":
                 dead_ids.append(lc.id)
+            elif term == "F":
+                fluid_ids.append(str(lc.id))
             elif term == "L":
                 live_ids.append(lc.id)
             elif term == "Lr":
@@ -1778,8 +1783,8 @@ class LoadGenerator:
                             )
             elif cat == "partition":
                 self.messages.append(
-                    f"Load case {lc.id!r} (type 'partition') was left out of the generated combinations: "
-                    f"partition weight enters the seismic mass source only (ASCE 7-22 §12.7.2), not load combinations."
+                    f"Pattern {lc.id!r} (partition): mass only (ASCE 7-22 §12.7.2); "
+                    "the §4.3.2 partition allowance belongs in the live load."
                 )
             else:
                 self.messages.append(
@@ -1813,6 +1818,7 @@ class LoadGenerator:
 
         combs = generate_asce7_combinations(
             dead_case_id=dead_ids,
+            fluid_case_ids=fluid_ids,
             live_case_id=live_ids if live_ids else None,
             wind_case_id=wind_x_id,
             wind_y_case_id=wind_y_id,

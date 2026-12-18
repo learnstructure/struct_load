@@ -288,6 +288,7 @@ def generate_asce7_combinations(
     seismic_x_torsion_id: Optional[str] = None,
     seismic_y_torsion_id: Optional[str] = None,
     vertical_seismic_effect: Optional[Literal["asce7", "omit"]] = None,
+    fluid_case_ids: Optional[Sequence[str]] = None,
 ) -> List[LoadCombination]:
     """
     Generate code-compliant factored load combinations per ASCE 7-22 Sections 2.3 and 2.4
@@ -319,6 +320,8 @@ def generate_asce7_combinations(
         ID of Dead load case (self-weight + superimposed).
     live_case_id : str, optional
         ID of Live load case.
+    fluid_case_ids : sequence of str, optional
+        Patterns of F (§2.2, p. 7). Groundwater pressure belongs to H.
     wind_case_id, wind_y_case_id : str, optional
         IDs of the lateral wind cases along X and Y.
     seismic_case_id, seismic_y_case_id : str, optional
@@ -366,7 +369,7 @@ def generate_asce7_combinations(
     dead_ids: List[str] = [str(dead_case_id)] if isinstance(dead_case_id, str) else [str(d) for d in dead_case_id]
     live_ids: List[str] = ([str(live_case_id)] if isinstance(live_case_id, str) else [str(l) for l in live_case_id]) if live_case_id else []
 
-    def add(cid: str, name: str, weights: Dict[str, float]) -> None:
+    def add(cid: str, name: str, weights: Dict[str, float], *, fluid_factor: float) -> None:
         if cid in seen_ids:
             raise ValueError(f"Duplicate Load Combination ID generated: '{cid}'")
         seen_ids.add(cid)
@@ -380,6 +383,13 @@ def generate_asce7_combinations(
                     expanded[lid] = factor
             elif case_id is not None:
                 expanded[case_id] = factor
+
+        # §§2.3.1, 2.3.6, 2.4.1, 2.4.5 (pp. 7–9): F takes the basic D coefficient
+        # except in wind uplift 5a/7a. E_v modifies only D (§12.4.2.2, p. 122).
+        if fluid_case_ids and fluid_factor:
+            for fid in fluid_case_ids:
+                expanded[fid] = fluid_factor
+            name += f" + {_fmt(fluid_factor)}F"
 
         factors = [
             LoadCaseFactor(load_case_id=case_id, factor=round(float(factor), 6))
@@ -443,7 +453,7 @@ def generate_asce7_combinations(
 
     if method == "LRFD":
         # 1a. 1.4D
-        add("COMB_1.4D", "1.4D", {D: 1.4})
+        add("COMB_1.4D", "1.4D", {D: 1.4}, fluid_factor=1.4)
 
         # 2a. 1.2D + 1.6L + (0.5Lr or 0.3S)
         companions = [(cid, 0.5 if kind == "Lr" else 0.3) for cid, kind in roof_options] or [(None, 0.0)]
@@ -457,7 +467,7 @@ def generate_asce7_combinations(
                 w[roof_id] = f_roof
                 name += f" + {_fmt(f_roof)}{roof_id}"
             if L or roof_id:
-                add("COMB_" + name.replace(" ", ""), name, w)
+                add("COMB_" + name.replace(" ", ""), name, w, fluid_factor=1.2)
 
         # 3a. 1.2D + (1.6Lr or 1.0S) + (L or 0.5W)
         for roof_id, kind in roof_options:
@@ -465,10 +475,10 @@ def generate_asce7_combinations(
             base = {D: 1.2, roof_id: f_roof}
             name = f"1.2D + {_fmt(f_roof)}{roof_id}"
             if L:
-                add("COMB_" + (name + " + 1.0L").replace(" ", ""), name + " + 1.0L", {**base, L: 1.0})
+                add("COMB_" + (name + " + 1.0L").replace(" ", ""), name + " + 1.0L", {**base, L: 1.0}, fluid_factor=1.2)
             for vec in wind_vectors:
                 tag = _lateral_tag(wind_ids, vec, 0.5, wind_label)
-                add("COMB_" + (name + tag).replace(" ", ""), f"{name} {tag}", {**base, **lateral(wind_ids, vec, 0.5)})
+                add("COMB_" + (name + tag).replace(" ", ""), f"{name} {tag}", {**base, **lateral(wind_ids, vec, 0.5)}, fluid_factor=1.2)
 
         # 4a. 1.2D + 1.0W + L + (0.5Lr or 0.3S);  5a. 0.9D + 1.0W
         companions = [(cid, 0.5 if kind == "Lr" else 0.3) for cid, kind in roof_options] or [(None, 0.0)]
@@ -483,8 +493,8 @@ def generate_asce7_combinations(
                 if roof_id:
                     w[roof_id] = f_roof
                     name += f" + {_fmt(f_roof)}{roof_id}"
-                add("COMB_" + (name + tag).replace(" ", ""), f"{name} {tag}", w)
-            add("COMB_0.9D" + tag, f"0.9D {tag}", {D: 0.9, **lateral(wind_ids, vec, 1.0)})
+                add("COMB_" + (name + tag).replace(" ", ""), f"{name} {tag}", w, fluid_factor=1.2)
+            add("COMB_0.9D" + tag, f"0.9D {tag}", {D: 0.9, **lateral(wind_ids, vec, 1.0)}, fluid_factor=0.0)
 
         # 6. (1.2 + 0.2SDS)D + Eh + L + 0.15S;  7. (0.9 - 0.2SDS)D + Eh
         if seismic_terms:
@@ -502,31 +512,32 @@ def generate_asce7_combinations(
                 if snow_case_id:
                     w[snow_case_id] = 0.15
                     name += f" + 0.15{snow_case_id}"
-                add("COMB_" + name.replace(" ", "") + tag, f"{name} {tag}", w)
-                add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {D: d_sub, **lateral(term_ids, vec, scales)})
+                add("COMB_" + name.replace(" ", "") + tag, f"{name} {tag}", w, fluid_factor=1.2)
+                add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {D: d_sub, **lateral(term_ids, vec, scales)}, fluid_factor=0.9)
 
     else:  # ASD
         # 1a. D;  2a. D + L
-        add("ASD_D", "D", {D: 1.0})
+        add("ASD_D", "D", {D: 1.0}, fluid_factor=1.0)
         if L:
-            add("ASD_D+L", "D + L", {D: 1.0, L: 1.0})
+            add("ASD_D+L", "D + L", {D: 1.0, L: 1.0}, fluid_factor=1.0)
 
         # 3a. D + (Lr or 0.7S);  4a. D + 0.75L + 0.75(Lr or 0.7S)
         for roof_id, kind in roof_options:
             f_roof = 1.0 if kind == "Lr" else 0.7
-            add(f"ASD_D+{_fmt(f_roof)}{roof_id}", f"D + {_fmt(f_roof)}{roof_id}", {D: 1.0, roof_id: f_roof})
+            add(f"ASD_D+{_fmt(f_roof)}{roof_id}", f"D + {_fmt(f_roof)}{roof_id}", {D: 1.0, roof_id: f_roof}, fluid_factor=1.0)
             if L:
                 f_r = 0.75 * f_roof
                 add(
                     f"ASD_D+0.75L+{_fmt(f_r)}{roof_id}",
                     f"D + 0.75L + {_fmt(f_r)}{roof_id}",
                     {D: 1.0, L: 0.75, roof_id: f_r},
+                    fluid_factor=1.0,
                 )
 
         # 5a. D + 0.6W;  6a. D + 0.75L + 0.75(0.6W) + 0.75(Lr or 0.7S);  7a. 0.6D + 0.6W
         for vec in wind_vectors:
             tag = _lateral_tag(wind_ids, vec, 0.6, wind_label)
-            add(f"ASD_D{tag}", f"D {tag}", {D: 1.0, **lateral(wind_ids, vec, 0.6)})
+            add(f"ASD_D{tag}", f"D {tag}", {D: 1.0, **lateral(wind_ids, vec, 0.6)}, fluid_factor=1.0)
             tag_75 = _lateral_tag(wind_ids, vec, 0.45, wind_label)
             companions = [(cid, 0.75 * (1.0 if kind == "Lr" else 0.7)) for cid, kind in roof_options] or [(None, 0.0)]
             for roof_id, f_roof in companions:
@@ -539,8 +550,8 @@ def generate_asce7_combinations(
                     w[roof_id] = f_roof
                     name += f" + {_fmt(f_roof)}{roof_id}"
                 if L or roof_id:
-                    add("ASD_" + name.replace(" ", "") + tag_75, f"{name} {tag_75}", w)
-            add(f"ASD_0.6D{tag}", f"0.6D {tag}", {D: 0.6, **lateral(wind_ids, vec, 0.6)})
+                    add("ASD_" + name.replace(" ", "") + tag_75, f"{name} {tag_75}", w, fluid_factor=1.0)
+            add(f"ASD_0.6D{tag}", f"0.6D {tag}", {D: 0.6, **lateral(wind_ids, vec, 0.6)}, fluid_factor=0.0)
 
         # 8. (1.0 + 0.14SDS)D + 0.7Eh;  9. (1.0 + 0.105SDS)D + 0.525Eh + 0.75L + 0.1S;
         # 10. (0.6 - 0.14SDS)D + 0.7Eh
@@ -551,7 +562,7 @@ def generate_asce7_combinations(
                 scales_70 = [0.7 * e_factors[d] for d in term_dirs]
                 scales_525 = [0.525 * e_factors[d] for d in term_dirs]
                 tag_70 = _lateral_tag(term_ids, vec, scales_70, e_label)
-                add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {D: d8, **lateral(term_ids, vec, scales_70)})
+                add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {D: d8, **lateral(term_ids, vec, scales_70)}, fluid_factor=1.0)
                 tag_525 = _lateral_tag(term_ids, vec, scales_525, e_label)
                 w = {D: d9, **lateral(term_ids, vec, scales_525)}
                 name = f"{_fmt(d9)}D"
@@ -561,7 +572,7 @@ def generate_asce7_combinations(
                 if snow_case_id:
                     w[snow_case_id] = 0.1
                     name += f" + 0.1{snow_case_id}"
-                add("ASD_" + name.replace(" ", "") + tag_525, f"{name} {tag_525}", w)
-                add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {D: d10, **lateral(term_ids, vec, scales_70)})
+                add("ASD_" + name.replace(" ", "") + tag_525, f"{name} {tag_525}", w, fluid_factor=1.0)
+                add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {D: d10, **lateral(term_ids, vec, scales_70)}, fluid_factor=0.6)
 
     return combs

@@ -7,6 +7,11 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **Combination coverage (C26, 18 December 2026).** Generate fluid terms for strength and ASD
+  combinations under ASCE 7-22 §§2.3.1, 2.3.6, 2.4.1 and 2.4.5. The vertical seismic effect
+  applies to D alone. Refuse soil, temperature and other patterns by ID before replacing any
+  combinations. Report partition weight as mass only. Expose `patterns_outside_combinations`
+  and the same loaded-pattern test used by the service check.
 - **Combination terms (C22, 18 December 2026).** Exposed the generator's inline classification as
   `combination_term(lc)` for design and analysis. Generated combinations are unchanged.
 - **Generator targets (C17, D20, 17 December 2026).** Gravity, roof, ELF, wind and area distribution accept existing_loads. Replace reports deletions by pattern and kind. Add retains other loads, refuses duplicate self-weight and refreshes only the generator’s own loads.

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
 from struct_core import LoadCase, LoadCombination, StructuralModel
+from .target_patterns import _counts
 
 _SET_PATTERN = (
     "Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…; Set Load Types for patterns read "
@@ -42,6 +43,51 @@ class CombinationMerge:
     kept: List[str]
 
 
+@dataclass(frozen=True)
+class CombinationCoverage:
+    """Loaded pattern IDs outside every combination, in model order."""
+
+    missing: List[str]
+    mass_only: List[str]
+
+
+def pattern_carries_loads(case: LoadCase) -> bool:
+    """All assigned load collections, positive self-weight and recorded automatic loads."""
+    return bool(_counts(case) or case.elf_record is not None or case.snow_record is not None or case.auto_load)
+
+
+def patterns_outside_combinations(model: StructuralModel) -> CombinationCoverage:
+    """Scan every stored combination, including children. Their union covers all nesting depths
+    without recursive expansion or cancellation between different combinations."""
+    report = CombinationCoverage([], [])
+    if not model.load_combinations:
+        return report
+    covered = {str(f.load_case_id) for combo in model.load_combinations for f in combo.factors if f.factor != 0}
+    for case in model.load_cases:
+        if str(case.id) in covered:
+            continue
+        if pattern_carries_loads(case):
+            target = report.mass_only if case.load_type == "partition" else report.missing
+            target.append(str(case.id))
+    return report
+
+
+def check_generated_combination_types(model: StructuralModel) -> None:
+    """Refuse every pattern needing an engineering decision before generating any factors."""
+    reasons = {
+        "soil": "ASCE 7-22 §§2.3.1, 2.3.6, 2.4.1 and 2.4.5 (pp. 7–9). Determine whether H adds to or "
+                "resists each load effect and whether it is permanent. Define the combinations manually.",
+        "temperature": "ASCE 7-22 §§2.3.4 and 2.4.4 (pp. 7–9). Assess adverse effects and concurrence "
+                       "of T and define the combinations and factors manually.",
+        "other": "ASCE 7-22 §2.3.5 (p. 8) gives no automatic factor. Assign the correct load type or "
+                 "define combinations manually with the required approval for nonspecified loads.",
+    }
+    problems = [f"Pattern {c.id!r} ({c.load_type}): {reasons[c.load_type]}"
+                for c in model.load_cases if c.load_type in reasons]
+    if problems:
+        raise ValueError(" ".join(problems))
+
+
 def combination_term(lc: LoadCase) -> Optional[str]:
     """ASCE 7-22 §2.3/§2.4 term, or None for types omitted by the generator.
 
@@ -53,7 +99,7 @@ def combination_term(lc: LoadCase) -> Optional[str]:
         return "D"
     if lc.load_type in ("live", "storage_live"):
         return "L"
-    return {"roof_live": "Lr", "snow": "S", "wind": "W", "seismic": "E"}.get(lc.load_type)
+    return {"roof_live": "Lr", "snow": "S", "wind": "W", "seismic": "E", "fluid": "F"}.get(lc.load_type)
 
 
 def lateral_axis(lc: LoadCase) -> Optional[str]:

@@ -16,6 +16,84 @@ from helpers import make_seismic_criteria
 from struct_load.generator import LoadGenerator
 
 
+@pytest.mark.parametrize("method", ["LRFD", "ASD"])
+def test_c26_fluid(method):
+    from struct_core import LoadCase
+    p = _build_test_frame()
+    p.model.load_cases = [LoadCase(id="D", load_type="dead"), LoadCase(id="Tank", load_type="fluid"),
+                          LoadCase(id="Pipe", load_type="fluid"), LoadCase(id="L", load_type="live"),
+                          LoadCase(id="W", load_type="wind", direction="x")]
+    combos = LoadGenerator(units="kN, m").generate_combinations(p, design_method=method)
+    for combo in combos:
+        factors = {f.load_case_id: f.factor for f in combo.factors}
+        # ASCE 7-22 pp. 7–9. No F in 5a (strength) or 7a (ASD).
+        if factors["D"] < 1:
+            assert "Tank" not in factors and "Pipe" not in factors
+        else:
+            assert factors["Tank"] == factors["Pipe"] == factors["D"]
+
+
+@pytest.mark.parametrize("method,expected", [
+    ("LRFD", {1.4: 1.2, 0.7: 0.9}), ("ASD", {1.14: 1., 1.105: 1., 0.46: 0.6}),
+])
+def test_c26_seismic_fluid(method, expected):
+    from struct_load import generate_asce7_combinations
+    combos = generate_asce7_combinations(dead_case_id="D", seismic_case_id="EQ", sds=1., rho=1.,
+                                         fluid_case_ids=["Tank"], design_method=method)
+    # §12.4.2.2, p. 122: E_v = 0.2D here. Only D takes the vertical seismic term.
+    rows = [{f.load_case_id: f.factor for f in c.factors} for c in combos]
+    assert {r["D"]: r["Tank"] for r in rows if "EQ" in r} == expected
+
+
+@pytest.mark.parametrize("method", ["LRFD", "ASD"])
+@pytest.mark.parametrize("kind,clause", [("soil", "2.3.1"), ("temperature", "2.3.4"), ("other", "2.3.5")])
+def test_c26_refusal(method, kind, clause):
+    from struct_core import LoadCase
+    p = _build_test_frame()
+    p.model.load_cases = [LoadCase(id="D", load_type="dead"), LoadCase(id="TankWall", load_type=kind)]
+    gen = LoadGenerator(units="kN, m")
+    with pytest.raises(ValueError) as error:
+        gen.generate_combinations(p, design_method=method)
+    assert "TankWall" in str(error.value) and clause in str(error.value)
+    assert not p.model.load_combinations
+
+
+def test_c26_partition():
+    from struct_core import LoadCase
+    p = _build_test_frame()
+    p.model.load_cases = [LoadCase(id="D", load_type="dead"), LoadCase(id="Walls", load_type="partition")]
+    gen = LoadGenerator(units="kN, m")
+    combos = gen.generate_combinations(p)
+    assert all(f.load_case_id != "Walls" for c in combos for f in c.factors)
+    assert "Walls" in gen.messages[0]
+    assert "mass only (ASCE 7-22 §12.7.2); the §4.3.2 partition allowance belongs in the live load" in gen.messages[0]
+
+
+def test_c26_coverage():
+    from struct_core import (AreaLoad, DistributedLoad, ElementPointLoad, LoadCase, LoadCaseFactor,
+                             LoadCombination, PointLoad, ShellLoad)
+    from struct_load import patterns_outside_combinations
+    m = _build_test_frame().model
+    loads = [PointLoad(node_id=2, fy=-1., generated_by="gravity")]
+    m.load_cases = [LoadCase(id="A", load_type="live", point_loads=loads),
+                    LoadCase(id="Empty", load_type="live"),
+                    LoadCase(id="Walls", load_type="partition", point_loads=loads),
+                    LoadCase(id="Weight", load_type="dead", self_weight_multiplier=1.),
+                    LoadCase(id="New", load_type="live", point_loads=loads),
+                    LoadCase(id="Beam", element_loads=[DistributedLoad(element_id=2, wy=-2.)]),
+                    LoadCase(id="Point", element_point_loads=[ElementPointLoad(element_id=2, fy=-1.)]),
+                    LoadCase(id="Panel", area_loads=[AreaLoad(pressure=1., load_type="live", node_ids=[1, 2, 3, 4])]),
+                    LoadCase(id="Shell", shell_loads=[ShellLoad(element_ids=["S1"], pressure=-1., direction="z")]),
+                    LoadCase(id="Auto", load_type="wind", direction="x", auto_load="ASCE 7-22")]
+    assert not patterns_outside_combinations(m).missing
+    m.load_combinations = [LoadCombination(id="Outer", factors=[LoadCaseFactor(load_case_id="Inner")]),
+                           LoadCombination(id="Inner", factors=[LoadCaseFactor(load_case_id="A"),
+                                                                LoadCaseFactor(load_case_id="New", factor=0.)])]
+    report = patterns_outside_combinations(m)
+    assert report.missing == ["Weight", "New", "Beam", "Point", "Panel", "Shell", "Auto"]
+    assert report.mass_only == ["Walls"]
+
+
 def test_c22_combination_terms():
     from struct_core import LoadCase
     from struct_core.structural_model.loads import VALID_LOAD_TYPES
@@ -23,7 +101,7 @@ def test_c22_combination_terms():
 
     expected = {"dead": "D", "super_dead": "D", "live": "L", "storage_live": "L",
                 "roof_live": "Lr", "snow": "S", "wind": "W", "seismic": "E",
-                "partition": None, "soil": None, "fluid": None, "temperature": None, "other": None}
+                "partition": None, "soil": None, "fluid": "F", "temperature": None, "other": None}
     assert set(expected) == set(VALID_LOAD_TYPES)
     for kind, term in expected.items():
         assert combination_term(LoadCase(id="Dead", load_type=kind)) == term
@@ -114,7 +192,7 @@ def test_generate_combinations_factors_every_dead_case():
 
 
 def test_generate_combinations_reports_omitted_load_cases():
-    """Load cases left out of generated combinations (other, temperature, soil, fluid, partition, or duplicates) are
+    """Load cases left out of generated combinations (partition or duplicates) are
     reported in LoadGenerator.messages with their ID, type, and reason."""
     from struct_core import LoadCase
 
@@ -122,9 +200,6 @@ def test_generate_combinations_reports_omitted_load_cases():
     project.model.load_cases = [
         LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
         LoadCase(id="LIVE", load_type="live"),
-        LoadCase(id="PAT1", load_type="other"),
-        LoadCase(id="TEMP", load_type="temperature"),
-        LoadCase(id="SOIL", load_type="soil"),
         LoadCase(id="FLUID", load_type="fluid"),
         LoadCase(id="PartitionWeight", load_type="partition"),
         LoadCase(id="WX1", load_type="wind", direction="X"),
@@ -133,13 +208,9 @@ def test_generate_combinations_reports_omitted_load_cases():
     gen = LoadGenerator(units="kN, m")
     combs = gen.generate_combinations(project)
     assert len(combs) > 0
-    assert len(gen.messages) == 6
+    assert len(gen.messages) == 2
     text = "\n".join(gen.messages)
     for case_id, kind in (
-        ("PAT1", "other"),
-        ("TEMP", "temperature"),
-        ("SOIL", "soil"),
-        ("FLUID", "fluid"),
         ("PartitionWeight", "partition"),
         ("WX2", "wind"),
     ):

@@ -93,6 +93,10 @@ from .codes.asce7_wind import (
 )
 from .engine.generated_combinations import (
     CombinationMerge,
+    CombinationCoverage,
+    check_generated_combination_types,
+    patterns_outside_combinations,
+    pattern_carries_loads,
     check_combination_patterns,
     combination_term,
     undirected_lateral_patterns,
@@ -171,6 +175,10 @@ __all__ = [
     "CombinationMerge",
     "check_combination_patterns",
     "combination_term",
+    "CombinationCoverage",
+    "check_generated_combination_types",
+    "patterns_outside_combinations",
+    "pattern_carries_loads",
     "undirected_lateral_patterns",
     "untyped_patterns",
     # Diaphragm eligibility
