@@ -16,6 +16,21 @@ from helpers import make_seismic_criteria
 from struct_load.generator import LoadGenerator
 
 
+def test_c22_combination_terms():
+    from struct_core import LoadCase
+    from struct_core.structural_model.loads import VALID_LOAD_TYPES
+    from struct_load import combination_term
+
+    expected = {"dead": "D", "super_dead": "D", "live": "L", "storage_live": "L",
+                "roof_live": "Lr", "snow": "S", "wind": "W", "seismic": "E",
+                "partition": None, "soil": None, "fluid": None, "temperature": None, "other": None}
+    assert set(expected) == set(VALID_LOAD_TYPES)
+    for kind, term in expected.items():
+        assert combination_term(LoadCase(id="Dead", load_type=kind)) == term
+    with pytest.raises(ValueError, match="Live"):
+        combination_term(LoadCase(id="Live"))
+
+
 def _build_test_frame():
     nodes = [
         Node(id=1, x=0.0, y=0.0),

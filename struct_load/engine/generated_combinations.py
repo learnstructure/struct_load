@@ -42,6 +42,20 @@ class CombinationMerge:
     kept: List[str]
 
 
+def combination_term(lc: LoadCase) -> Optional[str]:
+    """ASCE 7-22 §2.3/§2.4 term, or None for types omitted by the generator.
+
+    The §4.3.2 allowance is in L. The separate §12.7.2 partition weight is for mass only.
+    """
+    if lc.load_type is None:
+        raise ValueError(f"ASCE 7-22 §2.3 / §2.4: load pattern {lc.id!r} needs a load_type. {_SET_PATTERN}")
+    if lc.load_type in ("dead", "super_dead"):
+        return "D"
+    if lc.load_type in ("live", "storage_live"):
+        return "L"
+    return {"roof_live": "Lr", "snow": "S", "wind": "W", "seismic": "E"}.get(lc.load_type)
+
+
 def lateral_axis(lc: LoadCase) -> Optional[str]:
     """'X' or 'Y' from the pattern's ``direction`` (sign ignored); None when it states no horizontal direction."""
     if lc.direction is None:

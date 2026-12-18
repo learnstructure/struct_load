@@ -67,6 +67,7 @@ from .codes.asce7_wind import (
 from .engine.generated_combinations import (
     CombinationMerge,
     check_combination_patterns,
+    combination_term,
     lateral_axis,
     merge_generated_combinations,
     merge_messages,
@@ -1680,12 +1681,13 @@ class LoadGenerator:
 
         for lc in ordered_cases:
             cat = lc.load_type
+            term = combination_term(lc)
 
-            if cat in ("dead", "super_dead"):
+            if term == "D":
                 dead_ids.append(lc.id)
-            elif cat in ("live", "storage_live"):
+            elif term == "L":
                 live_ids.append(lc.id)
-            elif cat == "roof_live":
+            elif term == "Lr":
                 if roof_live_id is None:
                     roof_live_id = lc.id
                 else:
@@ -1693,7 +1695,7 @@ class LoadGenerator:
                         f"Load case {lc.id!r} (type 'roof_live') was left out of the generated combinations: "
                         f"only one roof_live case is supported (already using {roof_live_id!r})."
                     )
-            elif cat == "snow":
+            elif term == "S":
                 if snow_id is None:
                     snow_id = lc.id
                 else:
@@ -1701,7 +1703,7 @@ class LoadGenerator:
                         f"Load case {lc.id!r} (type 'snow') was left out of the generated combinations: "
                         f"only one snow case is supported (already using {snow_id!r})."
                     )
-            elif cat == "wind":
+            elif term == "W":
                 is_y = lateral_axis(lc) == "Y"
                 if is_y:
                     if wind_y_id is None:
@@ -1719,7 +1721,7 @@ class LoadGenerator:
                             f"Load case {lc.id!r} (type 'wind') was left out of the generated combinations: "
                             f"only one wind case per direction is supported (already using {wind_x_id!r} for X)."
                         )
-            elif cat == "seismic":
+            elif term == "E":
                 ecc_ratio = getattr(lc, "eccentricity_ratio", None)
                 ecc_axis = getattr(lc, "eccentricity_axis", None)
                 ecc_sign = getattr(lc, "eccentricity_sign", None)
