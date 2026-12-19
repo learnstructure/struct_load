@@ -8,6 +8,12 @@ A building code load determination and management package for the [Structural En
 
 ---
 
+## Frame stiffness modifiers
+
+Frame line weight uses gross area × unit weight × section `weight` × member `weight`.
+Element mass uses the analogous `mass` product. The axial `A` factor affects neither quantity.
+The load-to-mass calculation also uses effective bending and shear properties.
+
 ## Features
 
 - **2D & 3D Dimension & Coordinate Awareness**:

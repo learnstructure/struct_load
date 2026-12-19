@@ -7,6 +7,8 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **C28, 19 December 2026.** Self-weight, member mass and shear flexibility for load-to-mass conversion now use
+  the product of section and frame factors. Tests check line weight and total mass independently.
 - **Combination coverage (C26, 18 December 2026).** Generate fluid terms for strength and ASD
   combinations under ASCE 7-22 §§2.3.1, 2.3.6, 2.4.1 and 2.4.5. The vertical seismic effect
   applies to D alone. Refuse soil, temperature and other patterns by ID before replacing any

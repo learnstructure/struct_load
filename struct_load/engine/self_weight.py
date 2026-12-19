@@ -40,8 +40,9 @@ def material_weight_density(material: object, units: Units) -> float:
     raise ValueError(f"Material {name!r} has no density (unit_weight or rho); its self-weight cannot be computed.")
 
 
-def _modifier(element: object, key: str) -> float:
-    mods = getattr(element, "stiffness_modifiers", None) or {}
+def _modifier(section: object, element: object, key: str) -> float:
+    from struct_core import effective_stiffness_modifiers
+    mods = effective_stiffness_modifiers(section, element) or {}
     return float(mods.get(key, 1.0))
 
 
@@ -49,7 +50,7 @@ def element_weight_per_length(element: object, section: object, material: object
     """Self-weight per unit length of a frame element: unit weight x section area x the element's ``weight``
     modifier. The ``A`` modifier is not applied: as in SAP2000 and ETABS, it changes the axial stiffness only, and the
     weight and mass have their own modifiers (checked against SAP2000 27.1, struct_link tests)."""
-    return material_weight_density(material, units) * calculate_section_area(section) * _modifier(element, "weight")
+    return material_weight_density(material, units) * calculate_section_area(section) * _modifier(section, element, "weight")
 
 
 def element_mass_per_length(element: object, section: object, material: object, units: Units,
@@ -57,7 +58,7 @@ def element_mass_per_length(element: object, section: object, material: object, 
     """Self-mass per unit length of a frame element (consistent mass units): unit weight x section area / g x the
     element's ``mass`` modifier (the ``A`` modifier is not applied; see :func:`element_weight_per_length`)."""
     return (material_weight_density(material, units) * calculate_section_area(section) / gravity_accel
-            * _modifier(element, "mass"))
+            * _modifier(section, element, "mass"))
 
 
 def _solver_weight_density(material: object, gravity_accel: float) -> float:

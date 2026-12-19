@@ -143,7 +143,8 @@ def _member_shear_and_releases(
         As2 = float(getattr(sec, "As2", 0.0) or 0.0)
         As3 = float(getattr(sec, "As3", 0.0) or 0.0)
 
-    mods = getattr(elem, "stiffness_modifiers", None) or {}
+    from struct_core import effective_stiffness_modifiers
+    mods = effective_stiffness_modifiers(sec, elem) or {}
     I3 *= float(mods.get("I3", 1.0))
     I2 *= float(mods.get("I2", 1.0))
     As2 *= float(mods.get("As2", 1.0))
