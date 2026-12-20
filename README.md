@@ -8,6 +8,16 @@ A building code load determination and management package for the [Structural En
 
 ---
 
+## Explicit RSA combinations
+
+`LoadGenerator.generate_combinations` detects design-level horizontal `ResponseSpectrumAnalysis`
+cases in `model.analysis_cases` and emits visible ASCE 7-22 §§2.3.6 / 2.4.5 and §12.5.1.2(a)
+100–30 combinations directly inside `model.load_combinations` (tagged `generated_by="combinations"`,
+named with explicit RSA case IDs via `generate_asce7_seismic_combinations`). ELF combinations are
+retained alongside RSA combinations without name collisions, and an RSA case ID colliding with a
+static pattern ID is refused. `patterns_outside_combinations` counts static patterns referenced in
+RSA combinations as covered and never reports RSA IDs as missing load patterns.
+
 ## Frame stiffness modifiers
 
 Frame line weight uses gross area × unit weight × section `weight` × member `weight`.

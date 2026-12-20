@@ -57,12 +57,24 @@ def pattern_carries_loads(case: LoadCase) -> bool:
 
 
 def patterns_outside_combinations(model: StructuralModel) -> CombinationCoverage:
-    """Scan every stored combination, including children. Their union covers all nesting depths
-    without recursive expansion or cancellation between different combinations."""
+    """Scan every stored combination, including children and combinations referencing
+    ``ResponseSpectrumAnalysis`` cases. Static load patterns referenced alongside RSA IDs count
+    as covered; RSA IDs are not load patterns and are never reported as missing."""
     report = CombinationCoverage([], [])
     if not model.load_combinations:
         return report
-    covered = {str(f.load_case_id) for combo in model.load_combinations for f in combo.factors if f.factor != 0}
+    load_case_ids = {str(case.id) for case in model.load_cases}
+    rsa_case_ids = {
+        str(ac.id)
+        for ac in (getattr(model, "analysis_cases", None) or [])
+        if getattr(ac, "type", None) == "response_spectrum"
+    }
+    covered = {
+        str(f.load_case_id)
+        for combo in model.load_combinations
+        for f in combo.factors
+        if f.factor != 0 and (str(f.load_case_id) in load_case_ids or str(f.load_case_id) not in rsa_case_ids)
+    }
     for case in model.load_cases:
         if str(case.id) in covered:
             continue

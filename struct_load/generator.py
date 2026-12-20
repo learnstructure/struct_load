@@ -30,7 +30,7 @@ from struct_core import (
     parse_units,
 )
 
-from .codes.asce7_combinations import _resolve_ev, generate_asce7_combinations
+from .codes.asce7_combinations import _resolve_ev, generate_asce7_combinations, generate_asce7_seismic_combinations
 from .codes.asce7_torsion import build_eccentric_seismic_cases
 from .codes.asce7_seismic import (
     SeismicParameters,
@@ -1799,10 +1799,44 @@ class LoadGenerator:
                 "load_type 'dead' or 'super_dead'."
             )
 
+        # Detect design-level horizontal ResponseSpectrumAnalysis cases in model.analysis_cases
+        load_case_id_strs = {str(lc.id) for lc in ordered_cases}
+        rsa_x_id: Optional[str] = None
+        rsa_y_id: Optional[str] = None
+        for ac in getattr(model, "analysis_cases", None) or []:
+            if getattr(ac, "type", None) != "response_spectrum" or not getattr(ac, "design_level", False):
+                continue
+            ac_dir = str(getattr(ac, "direction", "")).strip().upper()
+            if ac_dir not in ("X", "Y"):
+                continue
+            ac_id = str(ac.id)
+            if ac_id in load_case_id_strs:
+                raise ValueError(
+                    f"ResponseSpectrumAnalysis {ac_id!r} shares its ID with a static load pattern; "
+                    "rename one before generating load combinations."
+                )
+            if ac_dir == "Y":
+                if rsa_y_id is None:
+                    rsa_y_id = ac_id
+                else:
+                    self.messages.append(
+                        f"Design-level ResponseSpectrumAnalysis {ac_id!r} (direction 'Y') was left out of the "
+                        f"generated combinations: only one RSA case per direction is supported (already using {rsa_y_id!r})."
+                    )
+            else:
+                if rsa_x_id is None:
+                    rsa_x_id = ac_id
+                else:
+                    self.messages.append(
+                        f"Design-level ResponseSpectrumAnalysis {ac_id!r} (direction 'X') was left out of the "
+                        f"generated combinations: only one RSA case per direction is supported (already using {rsa_x_id!r})."
+                    )
+
         use_ecc_x = eq_x_ecc_ids if include_eccentric_seismic else []
         use_ecc_y = eq_y_ecc_ids if include_eccentric_seismic else []
-        active_dirs = ([("x")] if (eq_x_id is not None or use_ecc_x) else []) + (
-            [("y")] if (eq_y_id is not None or use_ecc_y) else []
+        active_dirs = sorted(
+            ({d for d, present in (("x", eq_x_id is not None or use_ecc_x or rsa_x_id is not None),
+                                    ("y", eq_y_id is not None or use_ecc_y or rsa_y_id is not None)) if present})
         )
         sds_val: Optional[float] = None
         rho_val: Optional[Dict[str, float]] = None
@@ -1838,6 +1872,34 @@ class LoadGenerator:
             seismic_y_eccentric_ids=use_ecc_y or None,
             vertical_seismic_effect=vse_val,
         )
+
+        if rsa_x_id is not None or rsa_y_id is not None:
+            rsa_combs = generate_asce7_seismic_combinations(
+                dead_case_id=dead_ids,
+                fluid_case_ids=fluid_ids,
+                live_case_id=live_ids if live_ids else None,
+                seismic_case_id=rsa_x_id,
+                seismic_y_case_id=rsa_y_id,
+                snow_case_id=snow_id,
+                orthogonal_combinations=orthogonal_seismic,
+                design_method=design_method,
+                sds=sds_val,
+                rho=rho_val,
+                include_overstrength=include_overstrength,
+                omega_0=omega_val,
+                seismic_design_category=sdc_val,
+                reduce_live_in_seismic=reduce_live_in_seismic,
+                vertical_seismic_effect=vse_val,
+            )
+            existing_ids = {str(c.id).lower(): str(c.id) for c in combs}
+            for rc in rsa_combs:
+                if str(rc.id).lower() in existing_ids:
+                    raise ValueError(
+                        f"Generated RSA combination ID {rc.id!r} collides with static/ELF combination ID "
+                        f"{existing_ids[str(rc.id).lower()]!r}."
+                    )
+                existing_ids[str(rc.id).lower()] = str(rc.id)
+                combs.append(rc)
 
         self.combination_merge = merge_generated_combinations(model, combs)
         self.messages.extend(merge_messages(self.combination_merge))

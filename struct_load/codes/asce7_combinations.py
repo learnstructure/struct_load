@@ -266,6 +266,143 @@ def _build_seismic_terms(
     return terms
 
 
+def _append_seismic_combinations(
+    add: Any,
+    *,
+    method: str,
+    dead_key: str,
+    live_key: Optional[str],
+    snow_case_id: Optional[str],
+    seismic_terms: Sequence[Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[float, ...]]],
+    e_label: Optional[str],
+    ev: float,
+    e_factors: Mapping[str, float],
+    reduce_live_in_seismic: bool,
+    lateral_fn: Any,
+) -> None:
+    """Append ASCE 7-22 §2.3.6 (LRFD 6–7, p. 8) or §2.4.5 (ASD 8–10, p. 9) seismic combinations."""
+    if method == "LRFD":
+        f_live = 0.5 if reduce_live_in_seismic else 1.0
+        d_add, d_sub = round(1.2 + ev, 4), round(0.9 - ev, 4)
+        for term_ids, term_dirs, vec in seismic_terms:
+            scales = [e_factors[d] for d in term_dirs]
+            tag = _lateral_tag(term_ids, vec, scales, e_label)
+            w = {dead_key: d_add, **lateral_fn(term_ids, vec, scales)}
+            name = f"{_fmt(d_add)}D"
+            if live_key:
+                w[live_key] = f_live
+                name += f" + {_fmt(f_live)}L"
+            if snow_case_id:
+                w[snow_case_id] = 0.15
+                name += f" + 0.15{snow_case_id}"
+            add("COMB_" + name.replace(" ", "") + tag, f"{name} {tag}", w, fluid_factor=1.2)
+            add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {dead_key: d_sub, **lateral_fn(term_ids, vec, scales)}, fluid_factor=0.9)
+    else:
+        d8, d9, d10 = round(1.0 + 0.7 * ev, 4), round(1.0 + 0.525 * ev, 4), round(0.6 - 0.7 * ev, 4)
+        for term_ids, term_dirs, vec in seismic_terms:
+            scales_70 = [0.7 * e_factors[d] for d in term_dirs]
+            scales_525 = [0.525 * e_factors[d] for d in term_dirs]
+            tag_70 = _lateral_tag(term_ids, vec, scales_70, e_label)
+            add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {dead_key: d8, **lateral_fn(term_ids, vec, scales_70)}, fluid_factor=1.0)
+            tag_525 = _lateral_tag(term_ids, vec, scales_525, e_label)
+            w = {dead_key: d9, **lateral_fn(term_ids, vec, scales_525)}
+            name = f"{_fmt(d9)}D"
+            if live_key:
+                w[live_key] = 0.75
+                name += " + 0.75L"
+            if snow_case_id:
+                w[snow_case_id] = 0.1
+                name += f" + 0.1{snow_case_id}"
+            add("ASD_" + name.replace(" ", "") + tag_525, f"{name} {tag_525}", w, fluid_factor=1.0)
+            add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {dead_key: d10, **lateral_fn(term_ids, vec, scales_70)}, fluid_factor=0.6)
+
+
+def generate_asce7_seismic_combinations(
+    *,
+    dead_case_id: Union[str, Sequence[str]],
+    live_case_id: Optional[Union[str, Sequence[str]]],
+    seismic_case_id: Optional[str],
+    seismic_y_case_id: Optional[str],
+    snow_case_id: Optional[str],
+    orthogonal_combinations: bool,
+    design_method: str,
+    sds: Optional[float],
+    rho: Optional[Union[float, Mapping[str, float]]],
+    include_overstrength: bool,
+    omega_0: Optional[Union[float, Mapping[str, float]]],
+    seismic_design_category: Optional[str],
+    reduce_live_in_seismic: bool,
+    vertical_seismic_effect: Optional[Literal["asce7", "omit"]],
+    fluid_case_ids: Optional[Sequence[str]],
+) -> List[LoadCombination]:
+    """Generate only the seismic ASCE 7-22 combinations (§2.3.6 / §2.4.5, §12.5.1.2(a)), always naming
+    each seismic case by its explicit ID (e.g. ``RSX``, ``RSY``) so RSA combinations never collide with
+    ELF combinations labeled ``E``."""
+    if include_overstrength and omega_0 is None:
+        raise ValueError("omega_0 (Table 12.2-1) is required when include_overstrength=True.")
+    seismic_terms = _build_seismic_terms(seismic_case_id, seismic_y_case_id, (), (), orthogonal_combinations)
+    if not seismic_terms:
+        return []
+    method = design_method.upper()
+    dead_ids = [str(dead_case_id)] if isinstance(dead_case_id, str) else [str(d) for d in dead_case_id]
+    live_ids = ([str(live_case_id)] if isinstance(live_case_id, str) else [str(l) for l in live_case_id]) if live_case_id else []
+    active_dirs = [d for _, term_dirs, _ in seismic_terms for d in term_dirs]
+    ev, _ = _resolve_ev(sds, seismic_design_category, vertical_seismic_effect)
+    e_factors = (
+        _resolve_directional_factor("omega_0", omega_0, active_dirs, "ASCE 7-22 §12.4.3 / Table 12.2-1")
+        if include_overstrength
+        else _resolve_directional_factor("rho", rho, active_dirs, "ASCE 7-22 §12.3.4 / §12.4.2.1")
+    )
+    combs: List[LoadCombination] = []
+    seen_ids: set[str] = set()
+
+    def add(cid: str, name: str, weights: Dict[str, float], *, fluid_factor: float) -> None:
+        if cid in seen_ids:
+            raise ValueError(f"Duplicate Load Combination ID generated: '{cid}'")
+        seen_ids.add(cid)
+        expanded: Dict[str, float] = {}
+        for case_id, factor in weights.items():
+            if case_id == "__DEAD__":
+                for did in dead_ids:
+                    expanded[did] = factor
+            elif case_id == "__LIVE__":
+                for lid in live_ids:
+                    expanded[lid] = factor
+            elif case_id is not None:
+                expanded[case_id] = factor
+        if fluid_case_ids and fluid_factor:
+            for fid in fluid_case_ids:
+                expanded[fid] = fluid_factor
+            name += f" + {_fmt(fluid_factor)}F"
+        factors = [
+            LoadCaseFactor(load_case_id=case_id, factor=round(float(factor), 6))
+            for case_id, factor in expanded.items()
+            if case_id is not None and abs(factor) > 1e-6
+        ]
+        kind_val = "service" if method == "ASD" else "strength"
+        combs.append(LoadCombination(id=cid, name=name, factors=factors, kind=kind_val, method=method,
+                                     generated_by=COMBINATION_GENERATOR))
+
+    def lateral(case_ids: Sequence[str], vector: Tuple[float, ...], scales: Union[float, Sequence[float]]) -> Dict[str, float]:
+        scale_seq = [float(scales)] * len(case_ids) if isinstance(scales, (int, float)) else list(scales)
+        return {cid: f * sc for cid, f, sc in zip(case_ids, vector, scale_seq) if abs(f) > 1e-12}
+
+    _append_seismic_combinations(
+        add,
+        method=method,
+        dead_key="__DEAD__",
+        live_key="__LIVE__" if live_ids else None,
+        snow_case_id=snow_case_id,
+        seismic_terms=seismic_terms,
+        e_label=None,
+        ev=ev,
+        e_factors=e_factors,
+        reduce_live_in_seismic=reduce_live_in_seismic,
+        lateral_fn=lateral,
+    )
+    return combs
+
+
 def generate_asce7_combinations(
     dead_case_id: Union[str, Sequence[str]] = "Dead",
     live_case_id: Optional[Union[str, Sequence[str]]] = "Live",
@@ -499,21 +636,19 @@ def generate_asce7_combinations(
         # 6. (1.2 + 0.2SDS)D + Eh + L + 0.15S;  7. (0.9 - 0.2SDS)D + Eh
         if seismic_terms:
             e_label: Optional[str] = ("Em" if include_overstrength else "E") if single_seismic_case else None
-            f_live = 0.5 if reduce_live_in_seismic else 1.0
-            d_add, d_sub = round(1.2 + ev, 4), round(0.9 - ev, 4)
-            for term_ids, term_dirs, vec in seismic_terms:
-                scales = [e_factors[d] for d in term_dirs]
-                tag = _lateral_tag(term_ids, vec, scales, e_label)
-                w = {D: d_add, **lateral(term_ids, vec, scales)}
-                name = f"{_fmt(d_add)}D"
-                if L:
-                    w[L] = f_live
-                    name += f" + {_fmt(f_live)}L"
-                if snow_case_id:
-                    w[snow_case_id] = 0.15
-                    name += f" + 0.15{snow_case_id}"
-                add("COMB_" + name.replace(" ", "") + tag, f"{name} {tag}", w, fluid_factor=1.2)
-                add(f"COMB_{_fmt(d_sub)}D{tag}", f"{_fmt(d_sub)}D {tag}", {D: d_sub, **lateral(term_ids, vec, scales)}, fluid_factor=0.9)
+            _append_seismic_combinations(
+                add,
+                method=method,
+                dead_key=D,
+                live_key=L,
+                snow_case_id=snow_case_id,
+                seismic_terms=seismic_terms,
+                e_label=e_label,
+                ev=ev,
+                e_factors=e_factors,
+                reduce_live_in_seismic=reduce_live_in_seismic,
+                lateral_fn=lateral,
+            )
 
     else:  # ASD
         # 1a. D;  2a. D + L
@@ -557,22 +692,18 @@ def generate_asce7_combinations(
         # 10. (0.6 - 0.14SDS)D + 0.7Eh
         if seismic_terms:
             e_label = ("Em" if include_overstrength else "E") if single_seismic_case else None
-            d8, d9, d10 = round(1.0 + 0.7 * ev, 4), round(1.0 + 0.525 * ev, 4), round(0.6 - 0.7 * ev, 4)
-            for term_ids, term_dirs, vec in seismic_terms:
-                scales_70 = [0.7 * e_factors[d] for d in term_dirs]
-                scales_525 = [0.525 * e_factors[d] for d in term_dirs]
-                tag_70 = _lateral_tag(term_ids, vec, scales_70, e_label)
-                add(f"ASD_{_fmt(d8)}D{tag_70}", f"{_fmt(d8)}D {tag_70}", {D: d8, **lateral(term_ids, vec, scales_70)}, fluid_factor=1.0)
-                tag_525 = _lateral_tag(term_ids, vec, scales_525, e_label)
-                w = {D: d9, **lateral(term_ids, vec, scales_525)}
-                name = f"{_fmt(d9)}D"
-                if L:
-                    w[L] = 0.75
-                    name += " + 0.75L"
-                if snow_case_id:
-                    w[snow_case_id] = 0.1
-                    name += f" + 0.1{snow_case_id}"
-                add("ASD_" + name.replace(" ", "") + tag_525, f"{name} {tag_525}", w, fluid_factor=1.0)
-                add(f"ASD_{_fmt(d10)}D{tag_70}", f"{_fmt(d10)}D {tag_70}", {D: d10, **lateral(term_ids, vec, scales_70)}, fluid_factor=0.6)
+            _append_seismic_combinations(
+                add,
+                method=method,
+                dead_key=D,
+                live_key=L,
+                snow_case_id=snow_case_id,
+                seismic_terms=seismic_terms,
+                e_label=e_label,
+                ev=ev,
+                e_factors=e_factors,
+                reduce_live_in_seismic=reduce_live_in_seismic,
+                lateral_fn=lateral,
+            )
 
     return combs

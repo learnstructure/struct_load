@@ -7,6 +7,14 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 ## [Unreleased]
 
 ### Changed
+- **C29, 19 December 2026 (Decision D23 part 1).** `LoadGenerator.generate_combinations` detects
+  design-level horizontal `ResponseSpectrumAnalysis` cases in `model.analysis_cases` and emits visible
+  ASCE 7-22 §§2.3.6 / 2.4.5 and §12.5.1.2(a) 100–30 RSA combinations directly inside
+  `model.load_combinations` (tagged `generated_by="combinations"`, explicit RSA case IDs via shared
+  `generate_asce7_seismic_combinations` / `_append_seismic_combinations`, keeping ELF combinations without
+  collisions, refusing RSA IDs colliding with static pattern IDs). `patterns_outside_combinations`
+  handles RSA references cleanly (static patterns referenced alongside RSA IDs count as covered; RSA IDs
+  are never misreported as missing load patterns). Test: `tests/test_rsa_combinations.py`.
 - **C28, 19 December 2026.** Self-weight, member mass and shear flexibility for load-to-mass conversion now use
   the product of section and frame factors. Tests check line weight and total mass independently.
 - **Combination coverage (C26, 18 December 2026).** Generate fluid terms for strength and ASD
