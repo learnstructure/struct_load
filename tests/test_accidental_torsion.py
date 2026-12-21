@@ -558,16 +558,21 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
         units=Units(force="kN", length="m"),
         seismic_criteria=criteria_arb,
     )
-    assert len(gen.generate_combinations(p_cent, design_method="LRFD")) == 25
-    assert len(gen.generate_combinations(p_cent, design_method="LRFD", include_eccentric_seismic=True)) == 25
-    assert len(gen.generate_combinations(p_cent, design_method="LRFD", include_eccentric_seismic=False)) == 25
+    # 25 LRFD linear_add combinations + 1 ENV_STRENGTH envelope (C32)
+    c_none = gen.generate_combinations(p_cent, design_method="LRFD")
+    c_true = gen.generate_combinations(p_cent, design_method="LRFD", include_eccentric_seismic=True)
+    c_false = gen.generate_combinations(p_cent, design_method="LRFD", include_eccentric_seismic=False)
+    for cs in (c_none, c_true, c_false):
+        assert len([c for c in cs if c.combination_type == "linear_add"]) == 25
+        assert [c.id for c in cs if c.combination_type == "envelope"] == ["ENV_STRENGTH"]
 
     combs = gen.generate_combinations(
         p_arb, design_method="LRFD", orthogonal_seismic=True, include_eccentric_seismic=True
     )
-    # 1.4D + 2 seismic rules * 32 sets = 65 LRFD combinations
-    assert len(combs) == 65
-    seis_c = [c for c in combs if len(c.factors) == 3]  # D + major + minor
+    # 1.4D + 2 seismic rules * 32 sets = 65 LRFD linear_add combinations + 1 ENV_STRENGTH envelope
+    assert len([c for c in combs if c.combination_type == "linear_add"]) == 65
+    assert [c.id for c in combs if c.combination_type == "envelope"] == ["ENV_STRENGTH"]
+    seis_c = [c for c in combs if c.combination_type == "linear_add" and len(c.factors) == 3]  # D + major + minor
     assert len(seis_c) == 64  # 32 for 1.2D+..., 32 for 0.9D+...
 
     ecc_set = {"GAMMA", "DELTA", "EPSILON", "ZETA"}
@@ -792,7 +797,6 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     assert any(f.status == "fail" and "12.8.4.2.1" in f.clause for f in rep_off.findings)
     assert any(f.status == "fail" and "12.8.4.3" in f.clause for f in rep_off.findings)
     dr_off = DesignResult(
-        analysis_case_id="ENV",
         element_results={"C1": ElementDesignResult(element_id="C1", governing_dcr=0.72, passed=True)},
         torsion_report=rep_off,
     )
@@ -813,7 +817,6 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     assert rep_auto_omit_ax.findings[0].clause == "ASCE 7-22 §12.8.4.3"
     assert rep_auto_omit_ax.findings[0].status == "fail"
     dr_omit_ax = DesignResult(
-        analysis_case_id="ENV",
         element_results={"C1": ElementDesignResult(element_id="C1", governing_dcr=0.68, passed=True)},
         torsion_report=rep_auto_omit_ax,
     )
@@ -884,7 +887,6 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     assert rep_rho_135.findings[0].clause == "ASCE 7-22 §12.3.4.2"
     assert rep_rho_135.findings[0].status == "not_determined"
     dr_rho_135 = DesignResult(
-        analysis_case_id="ENV",
         element_results={"C1": ElementDesignResult(element_id="C1", governing_dcr=0.72, passed=True)},
         torsion_report=rep_rho_135,
     )
@@ -905,7 +907,6 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     assert rep_rho.tir_gt_1_4_both_directions_at_any_level is True
     assert any(f.status == "fail" and "12.3.4.2.1" in f.clause for f in rep_rho.findings)
     dr_rho_fail = DesignResult(
-        analysis_case_id="ENV",
         element_results={"C1": ElementDesignResult(element_id="C1", governing_dcr=0.72, passed=True)},
         torsion_report=rep_rho,
     )
@@ -930,7 +931,9 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     combs_proj = LoadGenerator(units=Units(force="kN", length="m")).generate_combinations(
         proj, include_eccentric_seismic=True
     )
-    assert any("1.4D" in c.id for c in combs_proj) and len(combs_proj) == 65
+    from struct_load import STRENGTH_ENVELOPE_ID
+    assert any("1.4D" in c.id for c in combs_proj) and len(combs_proj) == 66
+    assert [c.id for c in combs_proj if c.combination_type == "envelope"] == [STRENGTH_ENVELOPE_ID]
 
     # Mixed rho (rho_x=1.3, rho_y=1.0) with TIR > 1.4 in both directions fails §12.3.4.2.1
     crit_mixed = criteria.model_copy(update={

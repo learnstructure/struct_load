@@ -94,6 +94,7 @@ from .codes.asce7_wind import (
 from .engine.generated_combinations import (
     CombinationMerge,
     CombinationCoverage,
+    STRENGTH_ENVELOPE_ID,
     check_generated_combination_types,
     patterns_outside_combinations,
     pattern_carries_loads,
@@ -173,6 +174,7 @@ __all__ = [
     "EV_SDC_B_MESSAGE",
     "generate_asce7_combinations",
     "CombinationMerge",
+    "STRENGTH_ENVELOPE_ID",
     "check_combination_patterns",
     "combination_term",
     "CombinationCoverage",

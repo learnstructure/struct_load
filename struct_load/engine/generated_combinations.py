@@ -22,6 +22,8 @@ from typing import List, Optional, Sequence, Tuple
 from struct_core import LoadCase, LoadCombination, StructuralModel
 from .target_patterns import _counts
 
+STRENGTH_ENVELOPE_ID = "ENV_STRENGTH"
+
 _SET_PATTERN = (
     "Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…; Set Load Types for patterns read "
     "from a file)."

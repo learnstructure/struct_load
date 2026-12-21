@@ -25,6 +25,8 @@ def test_c26_fluid(method):
                           LoadCase(id="W", load_type="wind", direction="x")]
     combos = LoadGenerator(units="kN, m").generate_combinations(p, design_method=method)
     for combo in combos:
+        if combo.combination_type != "linear_add":
+            continue
         factors = {f.load_case_id: f.factor for f in combo.factors}
         # ASCE 7-22 pp. 7–9. No F in 5a (strength) or 7a (ASD).
         if factors["D"] < 1:

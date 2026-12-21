@@ -38,7 +38,8 @@ def test_manual_combination_survives_and_rerun_replaces_only_generated():
     ids = [str(c.id) for c in project.model.load_combinations]
     assert ids[0] == "SERV1" and project.model.load_combinations[0].generated_by is None
     assert all(c.generated_by == "combinations" for c in first)
-    assert [_factors(c) for c in first] == [{"DEAD": 1.4}]  # §2.3.1 combination 1 only: no live pattern yet
+    assert [_factors(c) for c in first if c.combination_type == "linear_add"] == [{"DEAD": 1.4}]  # §2.3.1 combination 1 only
+    assert [c.id for c in first if c.combination_type == "envelope"] == ["ENV_STRENGTH"]
     assert gen.combination_merge.kept == ["SERV1"]
     assert gen.combination_merge.replaced == []
     assert any("SERV1" in m and "Kept 1" in m for m in gen.messages)
@@ -46,7 +47,7 @@ def test_manual_combination_survives_and_rerun_replaces_only_generated():
     # Second run with a live pattern: the earlier generated combination is replaced, the manual one kept as it was
     project.model.load_cases.append(LoadCase(id="LIVE", load_type="live"))
     second = gen.generate_combinations(project)
-    assert gen.combination_merge.replaced == [str(first[0].id)]
+    assert gen.combination_merge.replaced == [str(c.id) for c in first]
     assert gen.combination_merge.kept == ["SERV1"]
     assert gen.combination_merge.created == [str(c.id) for c in second]
     combos = project.model.load_combinations
@@ -55,7 +56,7 @@ def test_manual_combination_survives_and_rerun_replaces_only_generated():
     assert {"DEAD": 1.4} in [_factors(c) for c in combos[1:]]
     assert {"DEAD": 1.2, "LIVE": 1.6} in [_factors(c) for c in combos[1:]]
     assert len(combos) == 1 + len(second)  # no generated combination is left twice
-    assert any("Replaced 1" in m and str(first[0].id) in m for m in gen.messages)
+    assert any("Replaced 2" in m and str(first[0].id) in m for m in gen.messages)
 
 
 @pytest.mark.parametrize("manual_id", ["COMB_1.4D", "comb_1.4d"])

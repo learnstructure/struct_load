@@ -6,6 +6,12 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Added — C32, 20 December 2026 (D25 stage 2)
+
+- Exported `STRENGTH_ENVELOPE_ID = "ENV_STRENGTH"` from `struct_load.engine.generated_combinations` and `struct_load` (C32 correction B4).
+- `LoadGenerator.generate_combinations` appends `STRENGTH_ENVELOPE_ID` (`combination_type="envelope"`, `kind="strength"`, `method="LRFD"`, `generated_by=COMBINATION_GENERATOR`) for LRFD when strength `linear_add` combinations are generated (omitted for ASD). Tests: `tests/test_c32.py`.
+- **C32 correction (B3):** Removed removed `analysis_case_id="ENV"` kwargs from `DesignResult(...)` in `tests/test_accidental_torsion.py` (lines 799, 820, 891, 912) and updated the line 934 generated combination count from 65 to 66 (65 `linear_add` + `STRENGTH_ENVELOPE_ID`).
+
 ### Changed
 - **C29, 19 December 2026 (Decision D23 part 1).** `LoadGenerator.generate_combinations` detects
   design-level horizontal `ResponseSpectrumAnalysis` cases in `model.analysis_cases` and emits visible

@@ -30,7 +30,7 @@ from struct_core import (
     parse_units,
 )
 
-from .codes.asce7_combinations import _resolve_ev, generate_asce7_combinations, generate_asce7_seismic_combinations
+from .codes.asce7_combinations import COMBINATION_GENERATOR, _resolve_ev, generate_asce7_combinations, generate_asce7_seismic_combinations
 from .codes.asce7_torsion import build_eccentric_seismic_cases
 from .codes.asce7_seismic import (
     SeismicParameters,
@@ -66,6 +66,7 @@ from .codes.asce7_wind import (
 )
 from .engine.generated_combinations import (
     CombinationMerge,
+    STRENGTH_ENVELOPE_ID,
     check_generated_combination_types,
     check_combination_patterns,
     combination_term,
@@ -1900,6 +1901,31 @@ class LoadGenerator:
                     )
                 existing_ids[str(rc.id).lower()] = str(rc.id)
                 combs.append(rc)
+
+        if design_method.upper() == "LRFD":
+            lrfd_strength = [
+                c for c in combs
+                if c.kind == "strength" and c.method == "LRFD" and c.combination_type == "linear_add"
+            ]
+            if lrfd_strength:
+                env_id = STRENGTH_ENVELOPE_ID
+                existing_ids = {str(c.id).lower(): str(c.id) for c in combs}
+                if env_id.lower() in existing_ids:
+                    raise ValueError(
+                        f"Generated envelope combination ID {env_id!r} collides with combination ID "
+                        f"{existing_ids[env_id.lower()]!r}."
+                    )
+                combs.append(
+                    LoadCombination(
+                        id=env_id,
+                        name="Strength Envelope (LRFD)",
+                        combination_type="envelope",
+                        factors=[LoadCaseFactor(load_case_id=c.id, factor=1.0) for c in lrfd_strength],
+                        kind="strength",
+                        method="LRFD",
+                        generated_by=COMBINATION_GENERATOR,
+                    )
+                )
 
         self.combination_merge = merge_generated_combinations(model, combs)
         self.messages.extend(merge_messages(self.combination_merge))

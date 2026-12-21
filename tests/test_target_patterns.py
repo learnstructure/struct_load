@@ -49,10 +49,12 @@ def test_gravity_loads_go_into_custom_patterns_and_combinations_use_them():
     assert _types(project) == {"SDL": "dead", "LL": "live", "PW": "partition"}
     assert live.element_loads and gen.partition_case.element_loads
 
-    factor_sets = _factor_sets(gen.generate_combinations(project))
+    combs = gen.generate_combinations(project)
+    factor_sets = _factor_sets([c for c in combs if c.combination_type == "linear_add"])
     assert {"SDL": 1.4} in factor_sets  # 1a
     assert {"SDL": 1.2, "LL": 1.6} in factor_sets  # 2a
     assert all(set(f) <= {"SDL", "LL"} for f in factor_sets)
+    assert [c.id for c in combs if c.combination_type == "envelope"] == ["ENV_STRENGTH"]
 
 
 def test_gravity_default_ids_when_omitted():
