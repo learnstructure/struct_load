@@ -73,7 +73,7 @@ def test_tributary_1d_and_two_way():
 def test_apply_floor_load_to_frame():
     model = _build_portal_frame()
     # Apply 2.0 kPa floor load with 5 m tributary width -> 10 kN/m on beam 2
-    lc = apply_floor_load_to_frame(model, pressure=2.0, tributary_width=5.0, target_case_id="LL", load_type="live")
+    lc = apply_floor_load_to_frame(model, pressure=2.0, tributary_width=5.0, target_case_id="LL", load_type="live").pattern
     assert lc.id == "LL"
     assert len(lc.element_loads) == 1  # Only the horizontal beam 2
     assert lc.element_loads[0].element_id == 2

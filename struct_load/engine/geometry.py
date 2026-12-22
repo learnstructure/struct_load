@@ -84,7 +84,7 @@ def resolve_vertical_axis(model: StructuralModel, *, is_3d: Optional[bool] = Non
     from struct_core import vertical_axis as get_vertical_axis
 
     if getattr(model, "vertical_axis", None):
-        return str(model.vertical_axis).lower()
+        return str(model.vertical_axis)
     if is_3d is None:
         is_3d = detect_model_dimensionality(model) == "3d"
     return "z" if is_3d else get_vertical_axis(model)

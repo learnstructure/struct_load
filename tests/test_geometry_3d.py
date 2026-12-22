@@ -52,14 +52,14 @@ def test_detect_dimensionality_coplanar_shells_and_diaphragms_are_3d():
 
     diaphragm_model = StructuralModel(
         nodes=[Node(id=i, x=n.x, y=n.y, z=3.5) for i, n in enumerate(nodes_xy, start=1)],
-        diaphragms=[Diaphragm(id="D1", node_ids=[1, 2, 3, 4], axis="Z")],
+        diaphragms=[Diaphragm(id="D1", node_ids=[1, 2, 3, 4], axis="z")],
     )
     assert detect_model_dimensionality(diaphragm_model) == "3d"
     assert detect_stories(diaphragm_model) == []
 
     plain_xy = StructuralModel(nodes=nodes_xy, elements=[])
     plain_xz = StructuralModel(
-        vertical_axis="Z",
+        vertical_axis="z",
         nodes=[
             Node(id=1, x=0.0, y=0.0, z=0.0),
             Node(id=2, x=6.0, y=0.0, z=0.0),

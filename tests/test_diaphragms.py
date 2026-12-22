@@ -91,15 +91,15 @@ def _asymmetric_2story_project(*, with_diaphragms: bool = True, use_dead_case_fo
 
     diaphragms = (
         [
-            Diaphragm(id="D1", name="Floor_1", node_ids=[101, 102, 111, 112], axis="Z"),
-            Diaphragm(id="D2", name="Roof", node_ids=[201, 202, 211, 212], axis="Z"),
+            Diaphragm(id="D1", name="Floor_1", node_ids=[101, 102, 111, 112], axis="z"),
+            Diaphragm(id="D2", name="Roof", node_ids=[201, 202, 211, 212], axis="z"),
         ]
         if with_diaphragms
         else []
     )
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=nodes,
         supports=supports,
@@ -168,7 +168,7 @@ def test_mass_source_diaphragm_summary_matches_fem3d_master_and_preserves_nodal_
         np.testing.assert_allclose(summary.center_of_mass, meta["master_coords"], rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize("axis", ["X", "Y"])
+@pytest.mark.parametrize("axis", ["x", "y"])
 @pytest.mark.parametrize("lateral_only", [False, True])
 def test_diaphragm_mass_summary_x_y_axes_and_lateral_only(axis: str, lateral_only: bool):
     # Create an X- or Y-normal single-plane frame with added nodal mass + inertia and compare against fem3d T^T M T
@@ -178,20 +178,20 @@ def test_diaphragm_mass_summary_x_y_axes_and_lateral_only(axis: str, lateral_onl
                   added_mass=NodalMass(ux=1000.0 * i, uy=1000.0 * i, uz=1000.0 * i,
                                        rx=250.0 * i, ry=250.0 * i, rz=250.0 * i) if i >= 5 else NodalMass())
              for i, x, y, z in coords]
-    if axis == "X":
+    if axis == "x":
         # Nodes 2, 3, 6, 7 lie at x = 5.0
         d_nids = [2, 3, 6, 7]
         sup = [Support.fixed_3d(1), Support.fixed_3d(4)]
         nodes[1].added_mass = NodalMass(ux=5000.0, uy=5000.0, uz=5000.0)
         nodes[2].added_mass = NodalMass(ux=2000.0, uy=2000.0, uz=2000.0)
-    else:  # "Y": nodes 3, 4, 7, 8 lie at y = 4.0
+    else:  # "y": nodes 3, 4, 7, 8 lie at y = 4.0
         d_nids = [3, 4, 7, 8]
         sup = [Support.fixed_3d(1), Support.fixed_3d(2)]
         nodes[3].added_mass = NodalMass(ux=6000.0, uy=6000.0, uz=6000.0)
 
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=nodes,
         supports=sup,
@@ -310,7 +310,8 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
             proj_master.model.get_diaphragm(did).node_ids.append(cm_nid)
             f_val = elf_res[dir_label].story_forces[k]
             cm_loads.append(PointLoad(node_id=cm_nid, fx=f_val if dir_label == "x" else 0.0, fy=f_val if dir_label == "y" else 0.0))
-        proj_master.model.load_patterns.append(LoadPattern(id="EQ_MASTER", load_type="seismic", point_loads=cm_loads))
+        proj_master.model.load_patterns.append(LoadPattern(id="EQ_MASTER", load_type="seismic", direction=dir_label,
+                                                           point_loads=cm_loads))
 
         s_master = model_from_core(proj_master, pattern_id="EQ_MASTER", mass_source=ms, include_self_weight=False)
         disp_master, reac_master = s_master.solve()

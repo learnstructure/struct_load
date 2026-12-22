@@ -98,16 +98,12 @@ def test_a_pattern_cannot_exist_without_a_load_type():
 
 
 @pytest.mark.parametrize("lateral", [
-    LoadPattern(id="EQ_Y", load_type="seismic"),
-    LoadPattern(id="Wind_Y", load_type="wind"),
-    LoadPattern(id="EQ_Y_ECC", load_type="seismic", eccentricity_ratio=0.05, eccentricity_axis="x", eccentricity_sign=1),
+    dict(id="EQ_Y", load_type="seismic"),
+    dict(id="Wind_Y", load_type="wind"),
+    dict(id="EQ_Y_ECC", load_type="seismic", eccentricity_ratio=0.05, eccentricity_axis="x", eccentricity_sign=1),
 ])
-def test_wind_or_seismic_pattern_without_direction_is_refused(lateral):
-    project = _typed_project(LoadPattern(id="DEAD", load_type="dead"), lateral)
-    project.seismic_criteria = make_seismic_criteria()
-    with pytest.raises(ValueError, match=f"without a direction 'x' or 'y': \\['{lateral.id} ") as exc:
-        LoadGenerator(units="kN, m").generate_combinations(project, include_eccentric_seismic=True)
-    msg = str(exc.value)
-    assert "set_load_pattern_types" in msg and "Loads → Load Patterns…" in msg
-    assert "Model > Load Patterns" not in msg
-    assert project.model.load_combinations == []
+def test_wind_or_seismic_pattern_without_direction_cannot_exist(lateral):
+    """D27 S3b: the LoadPattern schema holds the direction rule, so no direction-less wind or seismic pattern
+    reaches the combination generator."""
+    with pytest.raises(ValueError, match="needs its direction, 'x' or 'y'"):
+        LoadPattern(**lateral)

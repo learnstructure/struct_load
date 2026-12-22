@@ -111,7 +111,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
   - Supports seismic overstrength $E_{mh} = \Omega_0 Q_E$ (Section 12.4.3); `omega_0` (Table 12.2-1) is required with `include_overstrength=True`.
   - Enforces SDC B vertical seismic effect exemption ($E_v = 0$ per Section 12.4.2.2 Exception 2(a)).
   - Includes ASCE 7-22 Section 12.5.1.2(a) orthogonal seismic combinations ($1.0 E_X \pm 0.3 E_Y$ and $0.3 E_X \pm 1.0 E_Y$).
-  - `LoadGenerator.generate_combinations` reads each pattern's `load_type` and the `direction` (`x` or `y`) of each wind and seismic pattern. It never guesses them from the pattern ID or name: the load type is required by struct_core, and a wind or seismic pattern without a direction is refused (`check_combination_patterns`).
+  - `LoadGenerator.generate_combinations` reads each pattern's `load_type` and the `direction` (`x` or `y`) of each wind and seismic pattern. It never guesses them from the pattern ID or name: struct_core's `LoadPattern` requires the load type, and the direction of every wind or seismic pattern (and none on other patterns). The model's pattern/case ID rule (`check_pattern_and_case_ids`) is checked before the combinations are built.
   - Every combination it creates carries `generated_by="combinations"`. A rerun replaces only those and keeps every other combination of the model (defined by the engineer, imported from SAP2000 or ETABS, or saved before the marker existed). A new combination whose ID equals a kept one, compared without letter case, is refused before the model changes. `generator.combination_merge` (`CombinationMerge`) holds the IDs created, replaced, and kept, and `generator.messages` reports the kept and replaced ones.
 
 ---

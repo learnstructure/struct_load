@@ -329,7 +329,7 @@ def test_element_mass_and_weight_modifiers_act_as_in_sap2000():
     def model(mods):
         return StructuralModel(
             dimension="3D",
-            vertical_axis="Z",
+            vertical_axis="z",
             nodes=[Node(id="A", x=0.0, y=0.0, z=0.0), Node(id="B", x=4.0, y=0.0, z=0.0)],
             materials=[ElasticMaterial(id="C", E=25e6, unit_weight=24.0)],
             sections=[RectangularSection(id="R", material_id="C", b=0.3, h=0.5)],
@@ -363,7 +363,7 @@ def test_nodal_added_mass_converted_to_consistent_units():
 
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
                                                                   added_mass=NodalMass(ux=10_000.0, uy=10_000.0, uz=10_000.0))],
@@ -390,7 +390,7 @@ def test_asymmetric_member_loads_lumped_by_consistent_end_reactions():
     def _run(shear: bool, rel_i=None, rel_j=None, dl=None, epl=None):
         model = StructuralModel(
             dimension="3D",
-            vertical_axis="Z",
+            vertical_axis="z",
 
             nodes=[Node(id="1", x=0.0, y=0.0, z=3.5), Node(id="2", x=6.0, y=0.0, z=3.5)],
             supports=[Support.fixed_3d("1"), Support.fixed_3d("2")],
@@ -460,7 +460,7 @@ def test_explicit_zero_density_material_allowed_while_missing_density_refused():
 
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
                                                                   added_mass=NodalMass(ux=5000.0, uy=5000.0, uz=5000.0))],

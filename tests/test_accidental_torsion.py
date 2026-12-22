@@ -143,7 +143,7 @@ def _build_one_story_frame(
         materials=[mat],
         supports=supports,
         stories=[Story(name="Roof", elevation=h)],
-        diaphragms=[Diaphragm(id="D1", name="RoofDiaph", node_ids=top_ids, axis="Z", rigidity="rigid")],
+        diaphragms=[Diaphragm(id="D1", name="RoofDiaph", node_ids=top_ids, axis="z", rigidity="rigid")],
         mass_sources=[MassSource(id="MS1", include_element_mass=False, include_added_mass=True)],
         base_elevation=0.0,
     )
@@ -441,8 +441,8 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
         supports=supports,
         stories=[Story(name="Level1", elevation=4.0), Story(name="Level2", elevation=7.5)],
         diaphragms=[
-            Diaphragm(id="D1", name="Level1", node_ids=d1_nids, axis="Z", rigidity="rigid"),
-            Diaphragm(id="D2", name="Level2", node_ids=d2_nids, axis="Z", rigidity="rigid"),
+            Diaphragm(id="D1", name="Level1", node_ids=d1_nids, axis="z", rigidity="rigid"),
+            Diaphragm(id="D2", name="Level2", node_ids=d2_nids, axis="z", rigidity="rigid"),
         ],
         mass_sources=[MassSource(id="MS1", include_element_mass=False, include_added_mass=True)],
         base_elevation=0.0,
@@ -496,7 +496,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
     # Regenerating with Ax > 1.0 refuses second-pass Ax evaluation (Ax is never iterated)
     ax_map = extract_ax_by_shift(rep)
     amp_cases = build_eccentric_seismic_cases(model, [base_x], ax_by_case_and_diaphragm=ax_map)
-    assert any(bool(c.elf_record is not None and c.elf_record.ax_amplified) for c in amp_cases)
+    assert any(c.ax_amplified for c in amp_cases)
     model_amp = model.model_copy(update={"load_patterns": amp_cases})
     res_amp = _solve_fem3d(model_amp, [c.id for c in amp_cases])
     with pytest.raises(ValueError, match="never iterated|Ax = 1.0|Ax=1.0"):
@@ -984,9 +984,9 @@ def test_two_towers_on_common_podium_vertical_drift_reference() -> None:
         materials=[mat],
         supports=supports,
         diaphragms=[
-            Diaphragm(id="D_POD", node_ids=[f"{t}_1" for t, _, _ in pod_plan], axis="Z", rigidity="rigid"),
-            Diaphragm(id="D_B1", node_ids=["P3_B", "P4_B", "P7_B", "P8_B"], axis="Z", rigidity="rigid"),
-            Diaphragm(id="D_A1", node_ids=["P1_A", "P2_A", "P5_A", "P6_A"], axis="Z", rigidity="rigid"),
+            Diaphragm(id="D_POD", node_ids=[f"{t}_1" for t, _, _ in pod_plan], axis="z", rigidity="rigid"),
+            Diaphragm(id="D_B1", node_ids=["P3_B", "P4_B", "P7_B", "P8_B"], axis="z", rigidity="rigid"),
+            Diaphragm(id="D_A1", node_ids=["P1_A", "P2_A", "P5_A", "P6_A"], axis="z", rigidity="rigid"),
         ],
         base_elevation=0.0,
     )
@@ -1055,7 +1055,7 @@ def test_undiaphragmed_lower_level_drift_uses_joint_displacements_and_overhang_r
         sections=[sec],
         materials=[mat],
         supports=supports,
-        diaphragms=[Diaphragm(id="D2", node_ids=[f"{t}_2" for t, _, _ in coords], axis="Z", rigidity="rigid")],
+        diaphragms=[Diaphragm(id="D2", node_ids=[f"{t}_2" for t, _, _ in coords], axis="z", rigidity="rigid")],
         base_elevation=0.0,
     )
     base_x = LoadPattern(
@@ -1167,8 +1167,8 @@ def _build_two_story_frame_for_split_test(*, split_midheight: bool, with_beams: 
         materials=[mat],
         supports=supports,
         diaphragms=[
-            Diaphragm(id="D1", node_ids=[f"{t}1" for t, _, _ in plan], axis="Z", rigidity="rigid"),
-            Diaphragm(id="D2", node_ids=[f"{t}2" for t, _, _ in plan], axis="Z", rigidity="rigid"),
+            Diaphragm(id="D1", node_ids=[f"{t}1" for t, _, _ in plan], axis="z", rigidity="rigid"),
+            Diaphragm(id="D2", node_ids=[f"{t}2" for t, _, _ in plan], axis="z", rigidity="rigid"),
         ],
         base_elevation=0.0,
     )
@@ -1298,8 +1298,8 @@ def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() ->
         materials=[mat],
         supports=supports,
         diaphragms=[
-            Diaphragm(id="D1", node_ids=[f"{t}1" for t, _, _ in plan], axis="Z", rigidity="rigid"),
-            Diaphragm(id="D3", node_ids=[f"{t}3" for t, _, _ in plan], axis="Z", rigidity="rigid"),
+            Diaphragm(id="D1", node_ids=[f"{t}1" for t, _, _ in plan], axis="z", rigidity="rigid"),
+            Diaphragm(id="D3", node_ids=[f"{t}3" for t, _, _ in plan], axis="z", rigidity="rigid"),
         ],
         base_elevation=0.0,
     )

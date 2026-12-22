@@ -24,8 +24,6 @@ from .target_patterns import _counts
 
 STRENGTH_ENVELOPE_ID = "ENV_STRENGTH"
 
-_SET_PATTERN = "Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…)."
-
 _REMOVE_COMBINATION = (
     "Delete them in the studio (Loads → Combinations → Define…, Delete), or give them other names in SAP2000 or "
     "ETABS and import the model again, then rerun. The agent has no tool that removes or renames a combination."
@@ -109,37 +107,6 @@ def combination_term(lc: LoadPattern) -> Optional[str]:
     if lc.load_type in ("live", "storage_live"):
         return "L"
     return {"roof_live": "Lr", "snow": "S", "wind": "W", "seismic": "E", "fluid": "F"}.get(lc.load_type)
-
-
-def undirected_lateral_patterns(model: StructuralModel) -> List[str]:
-    """IDs of the wind and seismic patterns of ``model`` without a direction 'x' or 'y'."""
-    return [str(lc.id) for lc in model.load_patterns if lc.load_type in ("wind", "seismic") and lc.direction is None]
-
-
-def _pattern_problems(model: StructuralModel, *, need_directions: bool) -> List[str]:
-    """The pattern data the combinations need and ``model`` does not state: (with ``need_directions``) wind or seismic
-    patterns without a direction 'x' or 'y'. Empty when none."""
-    by_id = {str(lc.id): lc for lc in model.load_patterns}
-    undirected = [
-        f"{cid} ({by_id[cid].load_type}, direction {by_id[cid].direction!r})"
-        for cid in (undirected_lateral_patterns(model) if need_directions else [])
-    ]
-    problems = []
-    if undirected:
-        problems.append(f"wind or seismic load patterns without a direction 'x' or 'y': {undirected}")
-    return problems
-
-
-def check_combination_patterns(model: StructuralModel, *, need_directions: bool) -> None:
-    """Refuse (with ``need_directions``) wind or seismic patterns whose direction is not stated, before anything
-    changes. All such patterns are listed in one message."""
-    problems = _pattern_problems(model, need_directions=need_directions)
-    if problems:
-        raise ValueError(
-            "ASCE 7-22 §2.3 / §2.4 load combinations read each pattern's load type and the direction of each wind "
-            f"or seismic pattern, and do not guess them from the pattern ID or name; {'; '.join(problems)}. "
-            f"{_SET_PATTERN}"
-        )
 
 
 def merge_generated_combinations(model: StructuralModel, combinations: Sequence[LoadCombination]) -> CombinationMerge:

@@ -55,7 +55,7 @@ def test_apply_floor_load_3d_frame():
         pressure=3.0,
         one_way_span="y",
         target_case_id="FloorLive",
-    load_type="live")
+    load_type="live").pattern
     assert len(case.element_loads) == 4  # 2 beams on story 1 + 2 beams on story 2
     for el in case.element_loads:
         assert el.wx == 0.0
@@ -110,18 +110,18 @@ def test_3d_floor_load_equilibrium_one_way_and_two_way():
     total_expected = 120.0 * q
 
     # 1. One-way span along Y
-    case_y = apply_floor_load_to_frame(model, pressure=q, one_way_span="y", load_type="live")
+    case_y = apply_floor_load_to_frame(model, pressure=q, one_way_span="y", load_type="live").pattern
     elem_dict = {e.id: e for e in elements}
     tot_y = sum(abs(l.wz) * beam_len(elem_dict[l.element_id]) for l in case_y.element_loads)
     assert tot_y == pytest.approx(total_expected, rel=1e-3)
 
     # 2. One-way span along X
-    case_x = apply_floor_load_to_frame(model, pressure=q, one_way_span="x", load_type="live")
+    case_x = apply_floor_load_to_frame(model, pressure=q, one_way_span="x", load_type="live").pattern
     tot_x = sum(abs(l.wz) * beam_len(elem_dict[l.element_id]) for l in case_x.element_loads)
     assert tot_x == pytest.approx(total_expected, rel=1e-3)
 
     # 3. Two-way
-    case_2w = apply_floor_load_to_frame(model, pressure=q, two_way=True, load_type="live")
+    case_2w = apply_floor_load_to_frame(model, pressure=q, two_way=True, load_type="live").pattern
     tot_2w = sum(abs(l.wz) * beam_len(elem_dict[l.element_id]) for l in case_2w.element_loads)
     assert tot_2w == pytest.approx(total_expected, rel=1e-3)
 
@@ -271,7 +271,8 @@ def test_h2_open_floor_panel_detection_and_allow_partial():
         apply_floor_load_to_frame(model, pressure=q, two_way=True, allow_partial_floor=False, load_type="live")
 
     # 2. With allow_partial_floor=True, it succeeds, loads 93.6 kN on beams, and reports the areas
-    case = apply_floor_load_to_frame(model, pressure=q, two_way=True, allow_partial_floor=True, load_type="live")
+    case_dist = apply_floor_load_to_frame(model, pressure=q, two_way=True, allow_partial_floor=True, load_type="live")
+    case = case_dist.pattern
     nodes_map = {n.id: n for n in nodes}
     def blen(elem):
         ns, ne = nodes_map[elem.start_node], nodes_map[elem.end_node]
@@ -279,6 +280,6 @@ def test_h2_open_floor_panel_detection_and_allow_partial():
     elem_dict = {e.id: e for e in elements}
     total_load = sum(abs(l.wz) * blen(elem_dict[l.element_id]) for l in case.element_loads)
     assert total_load == pytest.approx(93.6, rel=1e-3)
-    assert case.loaded_floor_area == {3.5: 30.0}
+    assert case_dist.loaded_floor_area == {3.5: 30.0}
     # Beams B_bot2 and B_right border no closed panel
-    assert set(case.unloaded_beams) == {'B_bot2', 'B_right'}
+    assert set(case_dist.unloaded_beams) == {'B_bot2', 'B_right'}

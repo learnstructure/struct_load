@@ -36,7 +36,8 @@ TYPED = [
 
 
 def _patterns(types, units="kN, m"):
-    return StructuralModel( load_patterns=[LoadPattern(id=cid, load_type=t) for cid, t in types])
+    return StructuralModel(load_patterns=[LoadPattern(id=cid, load_type=t, direction="x" if t in ("wind", "seismic") else None)
+                                          for cid, t in types])
 
 
 def test_patterns_are_selected_by_load_type_not_by_id():
@@ -223,8 +224,8 @@ def test_elf_seismic_weight_of_a_frame_with_a_dead_pattern_named_dl():
     assert any(dl.is_self_weight for dl in model.load_patterns[0].element_loads)
     project = Project(units="kN, m", model=model, seismic_criteria=make_seismic_criteria(directions=("x",)))
     gen = LoadGenerator()
-    case, _ = gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="x")
-    assert case.elf_record.seismic_weight == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN
+    case, elf = gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="x")
+    assert elf.total_weight == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN
     assert any("['Apartment'] (general floor live load" in m for m in gen.messages)
     res = calculate_mass_source(model, units="kN, m", mass_source=create_asce7_mass_source(model, units="kN, m"), base_elevation=0.0)
     assert res.total_seismic_weight["x"] == pytest.approx(W_HAND, rel=1e-9)

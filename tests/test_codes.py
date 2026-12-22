@@ -530,7 +530,7 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
         for i in (5, 6)
     ]
     supps = [Support.fixed_3d(i) for i in range(1, 7)]
-    diaph = Diaphragm(id="D1", name="Roof", node_ids=[11, 12, 13, 14, 15, 16], axis="Z")
+    diaph = Diaphragm(id="D1", name="Roof", node_ids=[11, 12, 13, 14, 15, 16], axis="z")
     lc = LoadPattern(
         id="EQ_X_ECC_NEGY",
         load_type="seismic",
@@ -543,7 +543,7 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
     )
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         base_elevation=0.0,
         stories=[Story(name="Roof", elevation=3.5)],

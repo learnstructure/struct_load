@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Dict, List, Optional, Set, Tuple, Union
 from struct_core import (
     DistributedLoad,
+    ELF_GENERATOR_SOURCE,
     ElfRecord,
     LoadPattern,
     CombinationFactor,
@@ -23,6 +24,7 @@ from struct_core import (
     Story,
     StructuralModel,
     Units,
+    check_pattern_and_case_ids,
     conversion_factor,
     SeismicDesignParameters,
     get_unit_labels,
@@ -68,7 +70,6 @@ from .engine.generated_combinations import (
     CombinationMerge,
     STRENGTH_ENVELOPE_ID,
     check_generated_combination_types,
-    check_combination_patterns,
     combination_term,
     merge_generated_combinations,
     merge_messages,
@@ -296,7 +297,7 @@ def _resolve_diaphragm_masses(
     diaphs_by_elev: List[Tuple[Any, float]] = []
     if is_3d and v_axis == "z":
         for d in getattr(model, "diaphragms", None) or []:
-            if getattr(d, "axis", "Z") != "Z":
+            if d.axis != "z":
                 continue
             zs_d = [float(getattr(nodes_map[nid], "z", 0.0)) for nid in d.node_ids if nid in nodes_map]
             if zs_d:
@@ -797,7 +798,7 @@ class LoadGenerator:
         self.gravity_partition_weight = partition_res
         partition_weight = partition_res.value
 
-        live_case = apply_floor_load_to_frame(
+        live_distribution = apply_floor_load_to_frame(
             model=model,
             pressure=ll_pressure,
             tributary_width=tributary_width,
@@ -809,6 +810,7 @@ class LoadGenerator:
             load_type="live",
             allow_partial_floor=allow_partial_floor,
         )
+        live_case = live_distribution.pattern
 
         # 2. Dead Load: Superimposed (in its own pattern when super_dead_case_id is given) + Self-Weight
         sdl_case = apply_floor_load_to_frame(
@@ -822,7 +824,7 @@ class LoadGenerator:
             two_way=use_two_way,
             load_type="super_dead" if super_dead_case_id is not None else "dead",
             allow_partial_floor=allow_partial_floor,
-        )
+        ).pattern
         super_dead_case = None
         if super_dead_case_id is not None:
             super_dead_case = LoadPattern(
@@ -872,7 +874,7 @@ class LoadGenerator:
                 two_way=use_two_way,
                 load_type="partition",
                 allow_partial_floor=allow_partial_floor,
-            )
+            ).pattern
 
         # Attach / replace in model (case-insensitive ID match)
         target_ids = {dead_case_id.lower(), live_case_id.lower(), partition_case_id.lower()}
@@ -889,10 +891,9 @@ class LoadGenerator:
 
         self.partition_case = partition_case
         self.super_dead_case = super_dead_case
-        self.loaded_floor_area = getattr(live_case, "loaded_floor_area", {})
-        self.unloaded_beams = getattr(live_case, "unloaded_beams", [])
-        final_dead_case.loaded_floor_area = getattr(sdl_case, "loaded_floor_area", {})
-        final_dead_case.unloaded_beams = getattr(sdl_case, "unloaded_beams", [])
+        # Outputs of the floor distribution (3D two-way), reported by the tool; not stored on a pattern (D27 S3b)
+        self.loaded_floor_area = live_distribution.loaded_floor_area
+        self.unloaded_beams = live_distribution.unloaded_beams
 
         return final_dead_case, live_case
 
@@ -1089,7 +1090,7 @@ class LoadGenerator:
                 stories=[roof_story],
                 direction=direction,
                 load_type="snow",
-            )
+            ).pattern
             snow_case.snow_record = SnowRecord(
                 flat_roof_snow_load=pf,
                 ground_snow_load=float(ground_snow_load),
@@ -1139,7 +1140,7 @@ class LoadGenerator:
             stories=[roof_story],
             direction=direction,
             load_type="roof_live",
-        )
+        ).pattern
         model.load_patterns = [lc for lc in model.load_patterns if lc.id != roof_live_case_id]
         model.load_patterns.append(plan.merge(mark_generated(roof_live_case, "roof")))
         created_cases["roof_live"] = roof_live_case
@@ -1334,15 +1335,9 @@ class LoadGenerator:
         params_by_dir = {d: seismic_parameters(parameters[d]) for d in active_dirs}
 
         def _make_record(axis_dir: str, elf_dir: StoryForceResult) -> ElfRecord:
-            return ElfRecord(
-                direction=axis_dir,
-                source="struct_load",
-                method=int(elf_dir.method_used),
-                period_used=float(elf_dir.t_used if elf_dir.t_used is not None else elf_dir.ta),
-                cs_used=float(elf_dir.cs),
-                seismic_weight=float(elf_dir.total_weight),
-                base_shear=float(elf_dir.base_shear),
-            )
+            # The definition only: what the run computes (T, C_s, W, V) is returned in the StoryForceResult and
+            # stored by the analysis run on the pattern's result (AnalysisResult.elf_summary, D27 decision 10)
+            return ElfRecord(direction=axis_dir, source=ELF_GENERATOR_SOURCE)
 
         self.deleted_loads = {}
         cases_created, elf_by_dir = apply_elf_seismic_loads(
@@ -1619,7 +1614,6 @@ class LoadGenerator:
         self.messages = []
         self.combination_merge = None
         check_generated_combination_types(model)
-        check_combination_patterns(model, need_directions=True)
 
         ordered_cases = list(model.load_patterns)
 
@@ -1776,7 +1770,7 @@ class LoadGenerator:
             )
 
         # Detect design-level horizontal ResponseSpectrumAnalysis cases in model.analysis_cases
-        pattern_id_strs = {str(lc.id) for lc in ordered_cases}
+        check_pattern_and_case_ids(model)
         rsa_x_id: Optional[str] = None
         rsa_y_id: Optional[str] = None
         for ac in getattr(model, "analysis_cases", None) or []:
@@ -1786,11 +1780,6 @@ class LoadGenerator:
             if ac_dir not in ("x", "y"):
                 continue
             ac_id = str(ac.id)
-            if ac_id in pattern_id_strs:
-                raise ValueError(
-                    f"ResponseSpectrumAnalysis {ac_id!r} shares its ID with a static load pattern; "
-                    "rename one before generating load combinations."
-                )
             if ac_dir == "y":
                 if rsa_y_id is None:
                     rsa_y_id = ac_id

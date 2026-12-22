@@ -112,7 +112,7 @@ def _two_story_3d_building() -> StructuralModel:
     supports = [Support.fixed_3d(nids[(x, y, 0.0)]) for x in (0.0, 6.0) for y in (0.0, 4.0)]
     return StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=nodes,
         supports=supports,
@@ -218,7 +218,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
     """
     model = StructuralModel(
         dimension="2D",
-        vertical_axis="Y",
+        vertical_axis="y",
 
         nodes=[
             Node(id="1", x=0.0, y=0.0),
@@ -283,7 +283,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
             calculate_mass_source(bad_model, units="kN, m", mass_source=ms)
 
 
-@pytest.mark.parametrize("d_axis", ["Z", "X"])
+@pytest.mark.parametrize("d_axis", ["z", "x"])
 def test_lateral_only_totals_nodal_lumped_masses_shells_and_diaphragms(d_axis: str):
     """D5 in struct_load: lateral_only=True zeroes UZ, RX, RY across nodal_masses,
     nodal_lumped_masses (including element half-masses), shells, total_mass['z'], and
@@ -291,7 +291,7 @@ def test_lateral_only_totals_nodal_lumped_masses_shells_and_diaphragms(d_axis: s
     """
     model = _two_story_3d_building()
     nmap = {(n.x, n.y, n.z): n.id for n in model.nodes}
-    if d_axis == "Z":
+    if d_axis == "z":
         d_nids = [nmap[(0.0, 0.0, 3.5)], nmap[(6.0, 0.0, 3.5)], nmap[(6.0, 4.0, 3.5)], nmap[(0.0, 4.0, 3.5)]]
     else:  # X-normal wall plane at x=6.0 using only unrestrained nodes at z=3.5 & 7.0
         d_nids = [nmap[(6.0, 0.0, 3.5)], nmap[(6.0, 4.0, 3.5)], nmap[(6.0, 0.0, 7.0)], nmap[(6.0, 4.0, 7.0)]]
@@ -335,7 +335,7 @@ def test_lateral_only_2d_zeroes_uy_half_masses_and_preserves_wx():
     """In 2D with lateral_only=True, UY is zeroed across nodal_lumped_masses including element half-masses."""
     model = StructuralModel(
         dimension="2D",
-        vertical_axis="Y",
+        vertical_axis="y",
 
         nodes=[
             Node(id="1", x=0.0, y=0.0),
@@ -422,14 +422,14 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
     d2 = [nids[(x, y, 8.0)] for x, y, _, _ in s2_masses]
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=nodes,
         supports=[Support.fixed_3d(nids[(x, y, 0.0)]) for x, y, _, _ in s1_masses],
         materials=[massless],
         sections=[sec],
         elements=elements,
-        diaphragms=[Diaphragm(id="D1", node_ids=d1, axis="Z"), Diaphragm(id="D2", node_ids=d2, axis="Z")],
+        diaphragms=[Diaphragm(id="D1", node_ids=d1, axis="z"), Diaphragm(id="D2", node_ids=d2, axis="z")],
         base_elevation=0.0,
         stories=[Story(name="S1", elevation=4.0), Story(name="S2", elevation=8.0)],
     )
@@ -555,7 +555,7 @@ def test_single_elevation_fallback_reports_message_and_elf_refuses():
     # 1. Single-elevation 2D horizontal beam at y=0
     flat_2d = StructuralModel(
         dimension="2D",
-        vertical_axis="Y",
+        vertical_axis="y",
 
         nodes=[
             Node(id="1", x=0.0, y=0.0),

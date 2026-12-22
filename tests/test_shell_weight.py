@@ -212,7 +212,7 @@ def test_listed_weight_released_end_and_stored_copies():
     from struct_core import DistributedLoad
 
     project = Project(units="kN, m", model=StructuralModel(
-        dimension="3D", vertical_axis="Z",
+        dimension="3D", vertical_axis="z",
         nodes=[Node(id=1, x=0, y=0, z=3), Node(id=2, x=6, y=0, z=3)],
         materials=[ConcreteMaterial(id="C", E=25e6, fc=30e3, unit_weight=24)],
         sections=[RectangularSection(id="S", material_id="C", b=0.25, h=0.5)],

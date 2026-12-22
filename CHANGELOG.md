@@ -6,6 +6,23 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed — D27 S3b, 22 December 2026 (generator outputs, design preferences, axis casing; schema stays 3.0.0)
+
+- `apply_floor_load_to_frame` returns `FloorLoadDistribution` (`pattern`, `loaded_floor_area`, `unloaded_beams`);
+  the pattern holds no output. `LoadGenerator.apply_gravity_loads` keeps reporting `loaded_floor_area` and
+  `unloaded_beams` of the live pattern as generator attributes, and no longer writes them onto the dead pattern.
+- `apply_lateral_seismic` writes an `ElfRecord` with the definition only; the run values stay in the returned
+  `StoryForceResult`. `build_eccentric_seismic_case` stores the applied A_x on the eccentric pattern
+  (`LoadPattern.ax_by_diaphragm`); the torsional irregularity screen reads `LoadPattern.ax_amplified`.
+- `generate_combinations` calls struct_core's `check_pattern_and_case_ids` instead of its own copy of the rule.
+  `check_combination_patterns` and `undirected_lateral_patterns` are removed: the `LoadPattern` schema refuses a
+  wind or seismic pattern without a direction.
+- Diaphragm axes read in lower case (`'z'`) in the generator, the torsion screen and the mass source summary;
+  `vertical_axis` is no longer lower-cased on read.
+- Tests: `tests/test_d27_s3b_outputs.py`; tests updated (`FloorLoadDistribution.pattern`, lower-case axes, directions
+  on lateral patterns, run values from the `StoryForceResult`). `tests/fixtures/equal_mass_baseline.json` regenerated
+  by `scratch/d27s3b/baseline.py` (`ECC_LAT`, with forces on X and Y, is an `other` pattern).
+
 ### Changed — D27 S3a, 21 December 2026 (seismic parameters and spectrum functions; schema stays 3.0.0)
 
 - `seismic_parameters(parameters, **run_options)` builds `SeismicParameters` from a seismic definition's

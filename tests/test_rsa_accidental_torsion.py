@@ -163,7 +163,7 @@ def _build_p3_elf_torsion_fixture(
                     include_shear_deformation=False,
                 )
             )
-        diaphragms.append(Diaphragm(id=f"D{s_idx}", node_ids=d_nids, axis="Z"))
+        diaphragms.append(Diaphragm(id=f"D{s_idx}", node_ids=d_nids, axis="z"))
         f_s = story_forces[s_idx - 1]
         eq_x_loads.append(PointLoad(node_id=d_nids[0], fx=f_s))
         eq_y_loads.append(PointLoad(node_id=d_nids[0], fy=f_s))
@@ -172,7 +172,7 @@ def _build_p3_elf_torsion_fixture(
     eq_y = LoadPattern(id="EQ_Y", load_type="seismic", direction="y", point_loads=eq_y_loads)
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
         base_elevation=0.0,
         stories=stories,
         nodes=nodes,
@@ -286,12 +286,12 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
         prepare_rsa_accidental_torsion(proj_d, rsa_vert, report_d, ax_policy="derive_from_report")
 
     model_no_diaph = proj_d.model.model_copy(update={"diaphragms": []})
-    with pytest.raises(ValueError, match="rigid axis='Z'"):
+    with pytest.raises(ValueError, match="rigid axis='z'"):
         prepare_rsa_accidental_torsion(model_no_diaph, rsa_derive, report_d, ax_policy="derive_from_report")
 
     model_2d = StructuralModel(
         dimension="2D",
-        vertical_axis="Y",
+        vertical_axis="y",
         nodes=[Node(id=1, x=0.0, y=0.0, z=0.0), Node(id=2, x=0.0, y=3.5, z=0.0)],
         supports=[Support.fixed(1)],
     )

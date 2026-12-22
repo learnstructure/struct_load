@@ -350,6 +350,17 @@ def _distribute_3d_one_way(
     return beam_loads
 
 
+@dataclass(frozen=True)
+class FloorLoadDistribution:
+    """What ``apply_floor_load_to_frame`` builds: the floor load pattern and, for a 3D two-way distribution, the loaded
+    floor panel area per story elevation and the floor beams that border no closed panel. The two reported values
+    are outputs of the distribution (D27 decision 10), not part of the pattern."""
+
+    pattern: LoadPattern
+    loaded_floor_area: Dict[float, float] = field(default_factory=dict)
+    unloaded_beams: List[Union[int, str]] = field(default_factory=list)
+
+
 def apply_floor_load_to_frame(
     model: StructuralModel,
     pressure: float,
@@ -364,7 +375,7 @@ def apply_floor_load_to_frame(
     *,
     load_type: LoadType,
     allow_partial_floor: bool = False,
-) -> LoadPattern:
+) -> FloorLoadDistribution:
     """
     Distribute uniform floor pressure across horizontal beam elements at specified floor levels.
     Automatically senses whether model is 2D or 3D:
@@ -398,8 +409,9 @@ def apply_floor_load_to_frame(
 
     Returns
     -------
-    LoadPattern
-        Configured struct_core.LoadPattern with DistributedLoad elements.
+    FloorLoadDistribution
+        The struct_core.LoadPattern with its DistributedLoad elements (``pattern``) and, for a 3D two-way
+        distribution, the loaded floor area per story elevation and the unloaded floor beams.
     """
     from struct_core import vertical_axis as get_vertical_axis
 
@@ -445,9 +457,7 @@ def apply_floor_load_to_frame(
                 load_type=load_type,
                 element_loads=element_loads,
             )
-            lc.loaded_floor_area = loaded_areas
-            lc.unloaded_beams = unloaded
-            return lc
+            return FloorLoadDistribution(lc, dict(loaded_areas), list(unloaded))
         else:
             if tributary_width is not None and one_way_span is None:
                 raise ValueError(
@@ -472,12 +482,12 @@ def apply_floor_load_to_frame(
                         wz=-float(w_val),
                     )
                 )
-            return LoadPattern(
+            return FloorLoadDistribution(LoadPattern(
                 id=target_case_id,
                 name=case_name or f"Floor Load ({target_case_id})",
                 load_type=load_type,
                 element_loads=element_loads,
-            )
+            ))
 
     if tributary_width is None:
         raise ValueError("tributary_width (model length unit) is required for 2D floor load distribution.")
@@ -516,13 +526,12 @@ def apply_floor_load_to_frame(
             )
         )
 
-
-    return LoadPattern(
+    return FloorLoadDistribution(LoadPattern(
         id=target_case_id,
         name=case_name or f"Floor Load ({target_case_id})",
         load_type=load_type,
         element_loads=element_loads,
-    )
+    ))
 
 
 from .target_patterns import check_area_target_patterns
@@ -633,7 +642,7 @@ def _compute_case_area_loads(
                 load_type=lc.load_type,
                 stories=[Story(name=f"Elev_{float(elev):g}", elevation=float(elev))],
                 tolerance=tolerance,
-            )
+            ).pattern
             new_element_loads.extend(case_proxy.element_loads)
     return [dl.model_copy(update={"generated_by": "area"}) for dl in new_element_loads]
 

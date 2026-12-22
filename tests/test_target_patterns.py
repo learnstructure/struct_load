@@ -260,8 +260,8 @@ def _with_diaphragms(project: Project) -> Project:
     from struct_core import Diaphragm
 
     project.model.diaphragms = [
-        Diaphragm(id="D1", node_ids=[5, 6, 7, 8], axis="Z", rigidity="rigid"),
-        Diaphragm(id="D2", node_ids=[9, 10, 11, 12], axis="Z", rigidity="rigid"),
+        Diaphragm(id="D1", node_ids=[5, 6, 7, 8], axis="z", rigidity="rigid"),
+        Diaphragm(id="D2", node_ids=[9, 10, 11, 12], axis="z", rigidity="rigid"),
     ]
     return project
 

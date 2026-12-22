@@ -227,7 +227,7 @@ def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missin
     sec = RectangularSection(id="S", material_id="M", b=1.0, h=1.0)
     elems = [BeamElement(id=f"C{i}", start_node=i, end_node=i + 4, section_id="S") for i in (1, 2, 3, 4)]
     model = StructuralModel(
-        dimension="3D", vertical_axis="Z",
+        dimension="3D", vertical_axis="z",
         nodes=nodes, elements=elems, materials=[mat], sections=[sec],
         supports=[Support.fixed_3d(i) for i in (1, 2, 3, 4)],
         base_elevation=0.0, stories=[Story(name="Roof", elevation=hn_ft)],
@@ -246,9 +246,9 @@ def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missin
 
     cx, cy = cases
     assert cx.elf_record.direction == "x" and cy.elf_record.direction == "y"
-    assert cx.elf_record.base_shear == pytest.approx(125.0, rel=1e-4)
-    assert cy.elf_record.base_shear == pytest.approx(200.0, rel=1e-4)
     assert cx.elf_record.source == "struct_load"
+    # D27 S3b: the record holds the definition only; V is returned in the StoryForceResult (above)
+    assert set(cx.elf_record.model_dump()) == {"direction", "source", "base_case_id", "inputs", "program_values"}
 
     # D27 S3a: the procedure reads the pattern's parameters, never the criteria: R = 4 on X doubles V_x
     params = elf_parameters(proj)
@@ -294,7 +294,7 @@ def _m2a_3d_load_project(*, sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0, sys_
             systems=systems, vertical_seismic_effect=vse, sources=sources,
         )
     model = StructuralModel(
-        dimension="3D", vertical_axis="Z",
+        dimension="3D", vertical_axis="z",
         load_patterns=[
             LoadPattern(id="Dead", load_type="dead"),
             LoadPattern(id="Live", load_type="live"),

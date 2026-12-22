@@ -97,9 +97,7 @@ from .engine.generated_combinations import (
     check_generated_combination_types,
     patterns_outside_combinations,
     pattern_carries_loads,
-    check_combination_patterns,
     combination_term,
-    undirected_lateral_patterns,
 )
 from .engine.geometry import (
     detect_model_dimensionality,
@@ -130,6 +128,7 @@ from .engine.self_weight import (
 from .engine.tributary import (
     AreaLoadDistribution,
     apply_floor_load_to_frame,
+    FloorLoadDistribution,
     distribute_1d_tributary,
     distribute_area_loads_to_beams,
     distribute_area_loads_with_report,
@@ -173,13 +172,11 @@ __all__ = [
     "generate_asce7_combinations",
     "CombinationMerge",
     "STRENGTH_ENVELOPE_ID",
-    "check_combination_patterns",
     "combination_term",
     "CombinationCoverage",
     "check_generated_combination_types",
     "patterns_outside_combinations",
     "pattern_carries_loads",
-    "undirected_lateral_patterns",
     # Diaphragm eligibility
     "RigidDiaphragmEligibility",
     "check_rigid_diaphragm_eligibility",
@@ -272,6 +269,7 @@ __all__ = [
     "distribute_area_loads_to_beams",
     "distribute_area_loads_with_report",
     "apply_floor_load_to_frame",
+    "FloorLoadDistribution",
     "calculate_mass_source",
     "create_asce7_mass_source",
     "mixed_self_weight_patterns",

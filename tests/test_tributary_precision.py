@@ -75,7 +75,7 @@ def _total_load(model: StructuralModel, case) -> float:
 
 def test_2d_kip_in_1psf_on_5ft_keeps_full_precision():
     """1 psf on a 5 ft (60 in) width: w = 1/144000 * 60 = 4.1667e-4 kip/in. The old rounding gave 0.0004."""
-    case = apply_floor_load_to_frame(_portal_2d_kip_in(), pressure=1.0 * PSF_TO_KSI, tributary_width=60.0, load_type="live")
+    case = apply_floor_load_to_frame(_portal_2d_kip_in(), pressure=1.0 * PSF_TO_KSI, tributary_width=60.0, load_type="live").pattern
     (load,) = case.element_loads
     assert load.element_id == "B1"
     assert load.wy == pytest.approx(-PSF_TO_KSI * 60.0, rel=1e-12)
@@ -83,7 +83,7 @@ def test_2d_kip_in_1psf_on_5ft_keeps_full_precision():
 
 def test_2d_kip_in_10psf_on_10ft_keeps_full_precision():
     """10 psf on a 10 ft (120 in) width: w = 0.0083333 kip/in. The old rounding gave 0.0083 (0.4% low)."""
-    case = apply_floor_load_to_frame(_portal_2d_kip_in(), pressure=10.0 * PSF_TO_KSI, tributary_width=120.0, load_type="live")
+    case = apply_floor_load_to_frame(_portal_2d_kip_in(), pressure=10.0 * PSF_TO_KSI, tributary_width=120.0, load_type="live").pattern
     (load,) = case.element_loads
     assert load.wy == pytest.approx(-10.0 * PSF_TO_KSI * 120.0, rel=1e-12)
 
@@ -94,7 +94,7 @@ def test_3d_one_way_kip_in_total_equals_pressure_times_area(span):
     xs, ys = (0.0, 240.0, 480.0), (0.0, 300.0, 600.0)
     model = _floor_3d(xs, ys, 144.0, parse_units("kip, in"))
     q = 50.0 * PSF_TO_KSI
-    case = apply_floor_load_to_frame(model, pressure=q, one_way_span=span, load_type="live")
+    case = apply_floor_load_to_frame(model, pressure=q, one_way_span=span, load_type="live").pattern
     assert _total_load(model, case) == pytest.approx(q * 480.0 * 600.0, rel=1e-12)
 
 
@@ -103,9 +103,10 @@ def test_3d_two_way_kip_in_total_equals_pressure_times_area():
     xs, ys = (0.0, 240.0, 480.0), (0.0, 300.0, 600.0)
     model = _floor_3d(xs, ys, 144.0, parse_units("kip, in"))
     q = 50.0 * PSF_TO_KSI
-    case = apply_floor_load_to_frame(model, pressure=q, two_way=True, load_type="live")
+    case_dist = apply_floor_load_to_frame(model, pressure=q, two_way=True, load_type="live")
+    case = case_dist.pattern
     area = 480.0 * 600.0
-    assert case.loaded_floor_area == {144.0: area}
+    assert case_dist.loaded_floor_area == {144.0: area}
     assert _total_load(model, case) == pytest.approx(q * area, rel=1e-12)
 
 
@@ -115,8 +116,9 @@ def test_3d_two_way_si_grid_from_feet_keeps_spans_and_area():
     lx, ly = 0.3048 * 20.0, 0.3048 * 24.0
     model = _floor_3d((0.0, lx), (0.0, ly), 3.6576, parse_units("kN, m"))
     q = 4.79
-    case = apply_floor_load_to_frame(model, pressure=q, two_way=True, load_type="live")
-    (area,) = case.loaded_floor_area.values()
+    case_dist = apply_floor_load_to_frame(model, pressure=q, two_way=True, load_type="live")
+    case = case_dist.pattern
+    (area,) = case_dist.loaded_floor_area.values()
     assert area == pytest.approx(lx * ly, rel=1e-12)
     assert _total_load(model, case) == pytest.approx(q * lx * ly, rel=1e-12)
 
@@ -145,7 +147,7 @@ def test_one_way_groups_segments_across_rounding_boundary_in_metres_and_inches()
     """Both segments of the y = 5 m line carry the full half-bay width, in metres and in inches."""
     q_si = 3.0  # kPa
     tol_m = 0.05
-    case_m = apply_floor_load_to_frame(_one_way_drifted(1.0), pressure=q_si, one_way_span="y", tolerance=tol_m, load_type="live")
+    case_m = apply_floor_load_to_frame(_one_way_drifted(1.0), pressure=q_si, one_way_span="y", tolerance=tol_m, load_type="live").pattern
     w_m = {ld.element_id: ld.wz for ld in case_m.element_loads}
     assert w_m["BX3"] == pytest.approx(-q_si * 2.5, rel=1e-5)
     assert w_m["BX4"] == w_m["BX3"]
@@ -154,7 +156,7 @@ def test_one_way_groups_segments_across_rounding_boundary_in_metres_and_inches()
     q_in = q_si * 0.0254 ** 2  # kN/in^2
     case_in = apply_floor_load_to_frame(
         _one_way_drifted(M_TO_IN), pressure=q_in, one_way_span="y", tolerance=tol_m * M_TO_IN
-    , load_type="live")
+    , load_type="live").pattern
     w_in = {ld.element_id: ld.wz for ld in case_in.element_loads}
     assert set(w_in) == set(w_m)
     for eid, w in w_m.items():
@@ -179,21 +181,23 @@ def test_two_way_panel_closes_across_rounding_boundary_in_metres_and_inches():
     """The panel is closed in metres and in inches, and the loads scale with the unit."""
     q_si = 3.0
     tol_m = 0.05
-    case_m = apply_floor_load_to_frame(_panel_drifted(1.0), pressure=q_si, two_way=True, tolerance=tol_m, load_type="live")
+    case_m_dist = apply_floor_load_to_frame(_panel_drifted(1.0), pressure=q_si, two_way=True, tolerance=tol_m, load_type="live")
+    case_m = case_m_dist.pattern
     w_m = {ld.element_id: ld.wz for ld in case_m.element_loads}
     assert set(w_m) == {"B1", "B2", "B3", "B4"}
-    (area_m,) = case_m.loaded_floor_area.values()
+    (area_m,) = case_m_dist.loaded_floor_area.values()
     assert area_m == pytest.approx(6.0 * 5.00499, rel=1e-12)  # grid line at the group's first value
 
     q_in = q_si * 0.0254 ** 2
-    case_in = apply_floor_load_to_frame(
+    case_in_dist = apply_floor_load_to_frame(
         _panel_drifted(M_TO_IN), pressure=q_in, two_way=True, tolerance=tol_m * M_TO_IN
     , load_type="live")
+    case_in = case_in_dist.pattern
     w_in = {ld.element_id: ld.wz for ld in case_in.element_loads}
     assert set(w_in) == set(w_m)
     for eid, w in w_m.items():
         assert w_in[eid] == pytest.approx(w * 0.0254, rel=1e-9)
-    (area_in,) = case_in.loaded_floor_area.values()
+    (area_in,) = case_in_dist.loaded_floor_area.values()
     assert area_in == pytest.approx(area_m * M_TO_IN ** 2, rel=1e-9)
 
 

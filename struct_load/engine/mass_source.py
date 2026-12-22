@@ -214,9 +214,9 @@ def _grav_split_from_end_forces(
 
 
 _DIAPHRAGM_AXIS_MAP: Dict[str, Tuple[Tuple[str, str], str, Tuple[int, int], int]] = {
-    "Z": (("x", "y"), "z", (0, 1), 2),
-    "X": (("y", "z"), "x", (1, 2), 0),
-    "Y": (("z", "x"), "y", (2, 0), 1),
+    "z": (("x", "y"), "z", (0, 1), 2),
+    "x": (("y", "z"), "x", (1, 2), 0),
+    "y": (("z", "x"), "y", (2, 0), 1),
 }
 
 
@@ -970,7 +970,7 @@ def calculate_mass_source(
     diaphragms = getattr(model, "diaphragms", None) or []
     if diaphragms:
         for d in diaphragms:
-            axis = str(getattr(d, "axis", "Z")).upper()
+            axis = d.axis
             if axis not in _DIAPHRAGM_AXIS_MAP:
                 continue
             (a_attr, b_attr), n_attr, (i1, i2), rot_idx = _DIAPHRAGM_AXIS_MAP[axis]
@@ -1020,11 +1020,11 @@ def calculate_mass_source(
                 iz + m1 * ((x2 - x2_cm) ** 2) + m2 * ((x1 - x1_cm) ** 2)
                 for iz, m1, m2, x1, x2 in zip(iz_vals, m1_vals, m2_vals, x1_vals, x2_vals)
             )
-            if axis == "Z":
+            if axis == "z":
                 d_cm = (x1_cm, x2_cm, x3_cm)
-            elif axis == "X":
+            elif axis == "x":
                 d_cm = (x3_cm, x1_cm, x2_cm)
-            else:  # "Y"
+            else:  # "y"
                 d_cm = (x2_cm, x3_cm, x1_cm)
 
             eff_mass = 0.5 * (mass_1 + mass_2)

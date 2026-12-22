@@ -107,7 +107,8 @@ def test_c22_combination_terms():
                 "partition": None, "soil": None, "fluid": "F", "temperature": None, "other": None}
     assert set(expected) == set(VALID_LOAD_TYPES)
     for kind, term in expected.items():
-        assert combination_term(LoadPattern(id="Dead", load_type=kind)) == term
+        direction = "x" if kind in ("wind", "seismic") else None
+        assert combination_term(LoadPattern(id="Dead", load_type=kind, direction=direction)) == term
     with pytest.raises(ValueError, match="load_type"):
         LoadPattern(id="Live")
 
@@ -227,7 +228,7 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
 
     model = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=[
             Node(id="1", x=0.0, y=0.0, z=0.0),

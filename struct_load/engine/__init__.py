@@ -30,6 +30,7 @@ from .self_weight import (
 from .tributary import (
     AreaLoadDistribution,
     apply_floor_load_to_frame,
+    FloorLoadDistribution,
     distribute_1d_tributary,
     distribute_area_loads_to_beams,
     distribute_area_loads_with_report,

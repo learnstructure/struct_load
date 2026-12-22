@@ -74,7 +74,7 @@ def test_kzt_and_ke_scale_the_velocity_pressure_and_are_checked():
 
 def test_a_plan_without_extent_normal_to_the_wind_is_refused():
     """A plane frame in X-Z (all nodes at y = 0) without building_width has no B, so L/B is unknown."""
-    model = StructuralModel( vertical_axis="Z")
+    model = StructuralModel( vertical_axis="z")
     model.nodes = [Node(id=i + 1, x=x, y=0.0, z=z) for i, (x, z) in enumerate(
         [(0.0, 0.0), (8.0, 0.0), (0.0, 4.0), (8.0, 4.0)])]
     with pytest.raises(ValueError, match=r"no plan extent along Y, so B of ASCE 7-22 Fig\. 27\.3-1.*building_width"):
@@ -93,7 +93,7 @@ def test_planar_frame_with_building_width_gives_hand_l_over_b_cp_and_3d_refuses_
     rc = dict(material_id="C", rebar_material_id="C", transverse_rebar_material_id="C", cover=0.04)
     planar_3d = StructuralModel(
         dimension="3D",
-        vertical_axis="Z",
+        vertical_axis="z",
 
         nodes=[
             Node(id=1, x=0.0, y=0.0, z=0.0), Node(id=2, x=8.0, y=0.0, z=0.0),

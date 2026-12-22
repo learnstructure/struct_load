@@ -55,7 +55,7 @@ def test_a_given_mass_source_with_zero_weight_is_refused():
 
 def test_eccentric_pattern_does_not_copy_the_generation_inputs():
     proj = _project()
-    proj.model.diaphragms = [Diaphragm(id="D2", node_ids=[9, 10, 11, 12], axis="Z")]
+    proj.model.diaphragms = [Diaphragm(id="D2", node_ids=[9, 10, 11, 12], axis="z")]
     case, _ = LoadGenerator(units=KN_M).apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="x")
     centered = next(lc for lc in proj.model.load_patterns if lc.id == case.id)
     centered.elf_record = centered.elf_record.model_copy(update={"inputs": ElfInputs(parameters=elf_parameters(proj)["x"], distribution="face", mass_source_id="MS1")})

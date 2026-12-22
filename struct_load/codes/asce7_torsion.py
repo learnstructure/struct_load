@@ -13,6 +13,7 @@ from typing import AbstractSet, Dict, List, Literal, Mapping, Optional, Sequence
 from struct_core import (
     AnalysisResult,
     Diaphragm,
+    ELF_GENERATOR_SOURCE,
     ElfRecord,
     LoadPattern,
     Node,
@@ -63,7 +64,7 @@ def _diaphragm_z_levels(model: StructuralModel) -> List[Tuple[Diaphragm, float]]
     nodes_map = {n.id: n for n in (model.nodes or [])}
     out: List[Tuple[Diaphragm, float]] = []
     for d in getattr(model, "diaphragms", None) or []:
-        if getattr(d, "axis", "Z") != "Z":
+        if d.axis != "z":
             continue
         zs = [float(node_elevation(model, nodes_map[nid])) for nid in d.node_ids if nid in nodes_map]
         if len(zs) < 2:
@@ -236,15 +237,10 @@ def build_eccentric_seismic_case(
     if base_case.elf_record is not None:
         # The generation inputs stay on the centered pattern: an eccentric pattern is rebuilt from it
         elf_rec: Optional[ElfRecord] = base_case.elf_record.model_copy(
-            update={"base_case_id": str(base_case.id), "ax_by_diaphragm": dict(applied_ax), "inputs": None}
+            update={"base_case_id": str(base_case.id), "inputs": None}
         )
     else:
-        elf_rec = ElfRecord(
-            direction=force_axis,
-            source="struct_load",
-            base_case_id=str(base_case.id),
-            ax_by_diaphragm=dict(applied_ax),
-        )
+        elf_rec = ElfRecord(direction=force_axis, source=ELF_GENERATOR_SOURCE, base_case_id=str(base_case.id))
 
     return LoadPattern(
         id=target_id,
@@ -254,6 +250,7 @@ def build_eccentric_seismic_case(
         eccentricity_axis=shift_axis,
         eccentricity_sign=shift_sign,
         eccentricity_ratio=float(eccentricity_ratio),
+        ax_by_diaphragm=dict(applied_ax),
         point_loads=point_loads,
         element_loads=[el.model_copy(deep=True) for el in (base_case.element_loads or [])],
         element_point_loads=[epl.model_copy(deep=True) for epl in (base_case.element_point_loads or [])],
@@ -869,7 +866,7 @@ def evaluate_torsional_irregularity(
     for lc in ecc_cases:
         f_axis = _horizontal_axis(lc.direction)
         key = (f_axis, lc.eccentricity_sign)
-        is_amplified = bool(lc.elf_record is not None and lc.elf_record.ax_amplified)
+        is_amplified = lc.ax_amplified
         if key not in screen_cases or not is_amplified:
             screen_cases[key] = lc
 
@@ -932,7 +929,7 @@ def evaluate_torsional_irregularity(
         edges_by_sign: Dict[Literal[1, -1], Dict[str, Tuple[float, float, float, float, List[Node], List[Node]]]] = {}
         for s_sign in (1, -1):
             lc = screen_cases[(d_axis, s_sign)]
-            if bool(lc.elf_record is not None and lc.elf_record.ax_amplified):
+            if lc.ax_amplified:
                 raise ValueError(
                     f"Load pattern {lc.id!r} includes amplified Ax != 1.0; ASCE 7-22 §12.3.2.1.1 and §12.8.4.3 "
                     "require computing TIR and Ax once from results with Ax = 1.0."
@@ -1592,13 +1589,13 @@ def prepare_rsa_accidental_torsion(
             ax_source = "sdc_b_unity"
             messages.append(
                 f"SDC B: ASCE 7-22 §12.8.4.3 torsional amplification Ax applies to SDC C-F only; "
-                f"set Ax = 1.0 explicitly for all {len(z_ids)} rigid axis='Z' diaphragm(s) on {rsa_case.id!r}."
+                f"set Ax = 1.0 explicitly for all {len(z_ids)} rigid axis='z' diaphragm(s) on {rsa_case.id!r}."
             )
         else:
             ax_source = "not_required_unity"
             messages.append(
                 f"ASCE 7-22 §12.8.4.3 torsional amplification Ax is not required; set Ax = 1.0 explicitly "
-                f"for all {len(z_ids)} rigid axis='Z' diaphragm(s) on {rsa_case.id!r}."
+                f"for all {len(z_ids)} rigid axis='z' diaphragm(s) on {rsa_case.id!r}."
             )
 
     updated_case = rsa_case.model_copy(update={"diaphragm_ax": derived_ax})
