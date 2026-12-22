@@ -1,5 +1,9 @@
 # struct_load
 
+**Project schema 3.0.0**
+
+Supply `units=` for a bare model. For seismic weight, identify a mass source or state the §12.7.2 selection. Area loads belong to load patterns. Link response spectrum runs to a modal case with an explicit mass source. Earlier project files are refused without conversion.
+
 A building code load determination and management package for the [Structural Engineering Ecosystem](../README.md).
 
 `struct_load` bridges architectural criteria (occupancy, story heights, bay spacing, geographic location) and deterministic structural engineering loads. It provides code table lookups (ASCE 7-16/22 & IBC Chapter 16), automated element self-weight calculation, tributary area distribution, seismic ELF & wind pressure calculators, roof snow & live load determination, and standard LRFD/ASD factored load combination generation.
@@ -32,7 +36,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
   - In 3D: Story elevations along $Z$, gravity along $-Z$ ($w_z$), lateral loads along $X$ ($f_x$) and $Y$ ($f_y$).
   - Automatic floor elevation detection from beam levels above foundation.
 - **Canonical Unit System Auto-Inference**:
-  - Automatically reads `Units` directly from `source.units` (`fem3d.Structure`, `fem2d.Structure`, `StructuralModel`) or `project.metadata.units`.
+  - Read `Project.units` or supply `units=` for a standalone model.
   - Automatically derives exact acceleration due to gravity $g$ from active length units ($9.80665\text{ m/s}^2$, $386.0886\text{ in/s}^2$, $32.174\text{ ft/s}^2$), eliminating manual $g$ specification.
 - **Panel & `AreaLoad` Tributary Distribution**:
   - Maps floor surface pressures directly from `struct_core.AreaLoad` onto perimeter supporting beams.
@@ -77,7 +81,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
   - `patterns_outside_combinations(model)` returns `missing` and `mass_only` ID lists. Both are empty until combinations exist. Every nonzero factor in every stored combination counts, including child combinations. Assigned loads, positive self-weight and generated loads count even before analysis.
   - Supports frame self-masses ($\rho \cdot A \cdot L$), shell self-masses and `ShellLoad` pressures (lumped to corner nodes via `struct_core.geometry.shell_corner_weights`, CSI §10.11), assigned nodal added masses (`Node.added_mass`, six directional components: `ux`, `uy`, `uz`, `rx`, `ry`, `rz`), and load case forces (point loads, distributed loads, area loads, shell loads). Gravity and roof load generators (`apply_gravity_loads`, `apply_roof_loads`, `distribute_area_loads_to_beams`) apply to frame beams only, not shell elements.
   - Calculates per-direction above-base seismic weight $W_X, W_Y$, whole-model inertial mass $M_X, M_Y, M_Z$, directional Center of Mass $(X_{cm}, Y_{cm}, Z_{cm})$, and per-direction story masses and weights.
-  - `create_asce7_mass_source(model, ...)` builds the §12.7.2 mass source from the `load_type` of each pattern, never from its ID or name (units are required, with no silent `"kN, m"` fallback); it sets the ELF seismic weight when no mass source is given (the model's active mass source is then not read; a given mass source that yields zero W is refused). When `flat_roof_snow_pressure` is omitted and snow patterns enter W, `p_f` is read from their `SnowRecord` (largest when several, reported; a snow pattern without a record is refused). A category given as IDs (`storage_live_case_ids`, ...) uses exactly those. A pattern without a load type, an ID that names no pattern, and an ID given twice are refused. With element mass, a dead-type pattern selected by its load type that carries only member self-weight is left out (its mass is the element mass; decision D17), and `mixed_self_weight_patterns` names the dead-type patterns that carry the self-weight and other loads (listed). `LoadGenerator.apply_gravity_loads(super_dead_case_id=...)` puts the superimposed dead load in its own `super_dead` pattern, the self-weight alone in the dead pattern. `messages` receives each snow inclusion/exclusion and every pattern left out of W with the reason (general live; roof live, wind, seismic, temperature, soil, other; snow at $P_f \le 45$ psf).
+  - `create_asce7_mass_source` builds the §12.7.2 source from pattern load types. Pass that source explicitly to `calculate_mass_source`.
   - Directly consumed by `fem2d` and `fem3d` adapters for modal and response spectrum dynamic analysis.
 - **Seismic Design Category & Lateral Procedures (ASCE 7-22 Chapters 11 & 12)**:
   - **SDC Determination (Section 11.6)**: Evaluates Risk Category (I–IV), $S_{DS}$, $S_{D1}$, and $S_1 \ge 0.75$ criteria per Tables 11.6-1 and 11.6-2 (Categories A through F). `seismic_design_category(criteria)` gives the SDC of a `struct_core.SeismicCriteria`; it requires `criteria.site` and $S_1$, and without a Risk Category $I_e$ selects the column ($I_e = 1.50$ only for Risk Category IV, Table 1.5-2). The printed Table 11.6-2 leaves the Risk Category IV cell of the row $0.20 \le S_{D1}$ blank; D is used.
@@ -129,7 +133,7 @@ pip install -e struct_load/
 from struct_core import Project, StructuralModel
 from struct_load import LoadGenerator
 
-# LoadGenerator auto-infers units from project.metadata.units
+# LoadGenerator auto-infers units from project.units
 generator = LoadGenerator()
 
 # Apply Office gravity loads with 5 m tributary width and self-weight

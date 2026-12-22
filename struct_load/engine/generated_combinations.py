@@ -8,7 +8,7 @@ Rules (ROADMAP.md §2, step C5 of studio Phase 2):
   seismic pattern without a horizontal direction, is refused.
 - Every combination the generator creates carries ``generated_by='combinations'`` (struct_core
   ``LoadCombination``). A rerun replaces only those and keeps every other combination: the engineer's, an
-  importer's, or one saved before the marker existed.
+  importer's.
 - A new combination whose ID equals a kept combination's ID is refused before the model changes. IDs are compared
   without letter case, as the generators match pattern IDs. A combination without the marker is never taken for a
   generated one from its ID or factors.
@@ -176,7 +176,7 @@ def merge_generated_combinations(model: StructuralModel, combinations: Sequence[
         shown = ", ".join(new if new == old else f"{new} (held as {old})" for new, old in clashes)
         raise ValueError(
             f"The generated load combinations would take the IDs of combinations that the generator did not create "
-            f"(defined by the engineer, imported, or saved before generated combinations were marked): {shown}. "
+            f"(defined by the engineer or imported): {shown}. "
             f"IDs are compared without letter case. Nothing was changed. {_REMOVE_COMBINATION}"
         )
     model.load_combinations = kept + list(combinations)
@@ -192,8 +192,8 @@ def merge_messages(merge: CombinationMerge) -> List[str]:
     lines = []
     if merge.kept:
         lines.append(
-            f"Kept {len(merge.kept)} load combination(s) that the generator did not create (defined by the engineer, "
-            f"imported, or saved before generated combinations were marked): {merge.kept}."
+            f"Kept {len(merge.kept)} load combination(s) that the generator did not create (defined by the engineer or "
+            f"imported): {merge.kept}."
         )
     if merge.replaced:
         lines.append(

@@ -1,6 +1,6 @@
 """
 The mass source of the ELF seismic weight (ROADMAP §2, C2): ``mass_source=None`` builds the automatic ASCE 7-22
-§12.7.2 source and does not read the model's active mass source; a given mass source that yields zero W is refused
+§12.7.2 source. A given mass source that yields zero W is refused
 (no switch to the automatic source); the eccentric patterns do not copy the generation inputs of their centered
 pattern (``ElfRecord.inputs``), which are stored once, on the centered pattern.
 """
@@ -35,8 +35,8 @@ def test_no_mass_source_uses_the_automatic_source_not_the_active_one():
     proj = _project()
     _, automatic = LoadGenerator(units=KN_M).apply_lateral_seismic(
         proj, direction="X", mass_source=create_asce7_mass_source(proj.model, units=KN_M))
-    # An active mass source that counts the superimposed dead load twice (factor 2.0): W is 400 kN larger with it
-    proj.model.mass_source = MassSource(id="ACTIVE", factors=[MassSourceFactor(load_case_id="SDL", factor=2.0)])
+    # The named source counts superimposed dead twice.
+    proj.model.mass_sources = [MassSource(id="ACTIVE", factors=[MassSourceFactor(load_case_id="SDL", factor=2.0)])]
     _, implicit = LoadGenerator(units=KN_M).apply_lateral_seismic(proj, direction="X")
     _, named = LoadGenerator(units=KN_M).apply_lateral_seismic(proj, direction="X", mass_source="ACTIVE")
     assert implicit.total_weight == pytest.approx(automatic.total_weight)
@@ -56,8 +56,8 @@ def test_eccentric_pattern_does_not_copy_the_generation_inputs():
     proj.model.diaphragms = [Diaphragm(id="D2", node_ids=[9, 10, 11, 12], axis="Z")]
     case, _ = LoadGenerator(units=KN_M).apply_lateral_seismic(proj, direction="X")
     centered = next(lc for lc in proj.model.load_cases if lc.id == case.id)
-    centered.elf_record = centered.elf_record.model_copy(update={"inputs": ElfInputs(distribution="face")})
+    centered.elf_record = centered.elf_record.model_copy(update={"inputs": ElfInputs(distribution="face", mass_source_id="MS1")})
     ecc = build_eccentric_seismic_case(proj, centered, 1, eccentricity_ratio=0.05, case_id="EQ_X_E1", name="E1")
     assert ecc.elf_record.inputs is None
     assert ecc.elf_record.base_case_id == centered.id
-    assert centered.elf_record.inputs == ElfInputs(distribution="face")
+    assert centered.elf_record.inputs == ElfInputs(distribution="face", mass_source_id="MS1")

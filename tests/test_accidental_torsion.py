@@ -142,7 +142,7 @@ def _build_one_story_frame(
         supports=supports,
         stories=[Story(name="Roof", elevation=h)],
         diaphragms=[Diaphragm(id="D1", name="RoofDiaph", node_ids=top_ids, axis="Z", rigidity="rigid")],
-        mass_source=MassSource(id="MS1", include_element_mass=False, include_added_mass=True),
+        mass_sources=[MassSource(id="MS1", include_element_mass=False, include_added_mass=True)],
         base_elevation=0.0,
     )
 
@@ -218,7 +218,7 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
     proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
         proj,
-        mass_source=model.mass_source,  # an explicit source (None: the automatic §12.7.2 source)
+        mass_source=model.mass_sources[0],  # an explicit source (None: the automatic §12.7.2 source)
         direction="both",
         include_accidental_torsion=True,
     )
@@ -455,7 +455,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
             Diaphragm(id="D1", name="Level1", node_ids=d1_nids, axis="Z", rigidity="rigid"),
             Diaphragm(id="D2", name="Level2", node_ids=d2_nids, axis="Z", rigidity="rigid"),
         ],
-        mass_source=MassSource(id="MS1", include_element_mass=False, include_added_mass=True),
+        mass_sources=[MassSource(id="MS1", include_element_mass=False, include_added_mass=True)],
         base_elevation=0.0,
     )
 
@@ -464,7 +464,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
     proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
         proj,
-        mass_source=model.mass_source,  # an explicit source (None: the automatic §12.7.2 source)
+        mass_source=model.mass_sources[0],  # an explicit source (None: the automatic §12.7.2 source)
         direction="X",
         include_accidental_torsion=True,
     )
@@ -861,7 +861,7 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     with pytest.raises(ValueError, match="missing"):
         gen_strict.apply_lateral_seismic(
             proj_strict,
-            mass_source=model.mass_source,
+            mass_source=model.mass_sources[0],
             direction="X",
             include_accidental_torsion=True,
             ax_by_shift={("x", 1): {"D1": 1.2}},

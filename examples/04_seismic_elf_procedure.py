@@ -157,7 +157,7 @@ def demo_model_derived_seismic_weight():
     print("=" * 70)
 
     # Build a 2-story 3D structural model
-    model = StructuralModel(units="kN, m")
+    model = StructuralModel()
 
     # Ground (Z=0), Floor 1 (Z=3.5), Roof (Z=7.0)
     for z, z_val in enumerate([0.0, 3.5, 7.0]):

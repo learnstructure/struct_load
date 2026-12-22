@@ -17,9 +17,9 @@ from test_generator import _build_test_frame
 
 
 def _project_3d() -> Project:
-    return Project(
+    return Project(units=Units(length="m", force="kN"),
         model=build_3d_frame_model(),
-        metadata=Metadata(units=Units(length="m", force="kN")),
+        metadata=Metadata(),
         seismic_criteria=make_seismic_criteria(sds=0.75, sd1=0.40, s1=0.30, system_type="rc_smf", r_factor=8.0),
     )
 
@@ -388,7 +388,7 @@ def test_apply_self_weight_is_refused_when_another_pattern_carries_it_and_allowe
     assert "SW" not in _types(project)
 
     fresh = _project_3d()
-    apply_self_weight(fresh, target_case_id="SW")
+    apply_self_weight(fresh, units="kN, m", target_case_id="SW")
     assert [lc.id for lc in fresh.model.load_cases] == ["SW"]
 
 

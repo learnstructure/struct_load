@@ -99,7 +99,6 @@ def build_3story_building():
         sections=[sec_col, sec_beam],
         load_cases=[lc_dead, lc_office_live, lc_storage, lc_partition],
         stories=[Story(name="Story1", elevation=3.5), Story(name="Story2", elevation=7.0), Story(name="Story3", elevation=10.5)],
-        units="kN, m",
     )
     return model
 
@@ -110,6 +109,7 @@ def main():
     print("=" * 75)
 
     model = build_3story_building()
+    units = "kN, m"
     print(f"Building created with {len(model.nodes)} nodes and {len(model.elements)} elements.")
 
     # 1. ASCE 7-22 Section 12.7.2 mass source, patterns selected by their load type (never by ID or name):
@@ -118,7 +118,7 @@ def main():
     # - 100% PARTITION (partition, Section 12.7.2 Item 2)
     # - LIVE_OFFICE (live) left out: general floor live load is not part of W; reported in messages
     messages = []
-    ms_asce7 = create_asce7_mass_source(model=model, include_element_mass=True, messages=messages)
+    ms_asce7 = create_asce7_mass_source(model=model, units=units, include_element_mass=True, messages=messages)
 
     print("\n[ASCE 7-22 Mass Source Factors]")
     for factor in ms_asce7.factors:
@@ -126,7 +126,7 @@ def main():
     for message in messages:
         print(f"  {message}")
 
-    res_asce7 = calculate_mass_source(model=model, mass_source=ms_asce7)
+    res_asce7 = calculate_mass_source(model=model, units=units, mass_source=ms_asce7)
 
     print("\n[Mass Source Evaluation Summary]")
     print(f"  Configuration          : {ms_asce7.name}")
@@ -139,7 +139,7 @@ def main():
     print(f"  {'Elevation (m)':<15} {'Story Mass (tonnes)':<22} {'Story Weight (kN)':<20}")
     print("  " + "-" * 60)
     for elev, m_story in sorted(res_asce7.story_masses["X"].items()):
-        w_story = m_story * model.units.gravity_acceleration
+        w_story = m_story * res_asce7.gravity_accel
         print(f"  {elev:<15.2f} {m_story:<22.2f} {w_story:<20.2f}")
 
     print("\n" + "=" * 75)
@@ -149,4 +149,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

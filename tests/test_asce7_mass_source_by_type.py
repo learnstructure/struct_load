@@ -34,14 +34,14 @@ TYPED = [
 
 
 def _patterns(types, units="kN, m"):
-    return StructuralModel(units=units, load_cases=[LoadCase(id=cid, load_type=t) for cid, t in types])
+    return StructuralModel( load_cases=[LoadCase(id=cid, load_type=t) for cid, t in types])
 
 
 def test_patterns_are_selected_by_load_type_not_by_id():
     """Before C6: [('Dead', 1.0), ('SDL_X', 1.0), ('STOR', 0.25), ('Apartment', 1.0)...] from ID substrings; DL, WALL,
     P, and TANK were left out and the live pattern Apartment became a partition ('part')."""
     messages = []
-    ms = create_asce7_mass_source(_patterns(TYPED), messages=messages)
+    ms = create_asce7_mass_source(_patterns(TYPED), units="kN, m", messages=messages)
     factors = {f.load_case_id: f.factor for f in ms.factors}
     assert factors == {"DL": 1.0, "WALL": 1.0, "Dead": 1.0, "SDL_X": 1.0, "STOR": 0.25, "P": 1.0, "TANK": 1.0}
     assert len(messages) == 1
@@ -52,7 +52,7 @@ def test_patterns_not_part_of_w_are_reported_with_the_reason():
     types = [("D", "dead"), ("Lr", "roof_live"), ("W_X", "wind"), ("EQ_X", "seismic"), ("T", "temperature"),
              ("H", "soil"), ("MISC", "other")]
     messages = []
-    ms = create_asce7_mass_source(_patterns(types), messages=messages)
+    ms = create_asce7_mass_source(_patterns(types), units="kN, m", messages=messages)
     assert [f.load_case_id for f in ms.factors] == ["D"]
     text = messages[0]
     for cid, phrase in (("Lr", "roof live load"), ("W_X", "wind load"), ("EQ_X", "seismic load"),
@@ -64,7 +64,7 @@ def test_explicit_ids_are_used_exactly_and_not_selected_again_by_type():
     """A category given as IDs uses exactly those; a pattern named in a list is not counted again by its type."""
     model = _patterns([("D", "dead"), ("PUMP", "dead"), ("STOR", "storage_live"), ("STOR2", "storage_live")])
     messages = []
-    ms = create_asce7_mass_source(model, storage_live_case_ids=["STOR"], equipment_case_ids=["PUMP"],
+    ms = create_asce7_mass_source(model, units="kN, m", storage_live_case_ids=["STOR"], equipment_case_ids=["PUMP"],
                                   messages=messages)
     assert [(f.load_case_id, f.factor) for f in ms.factors] == [("D", 1.0), ("STOR", 0.25), ("PUMP", 1.0)]
     assert "['STOR2'] (load type 'storage_live', but storage_live_case_ids was given without it)" in messages[0]
@@ -73,22 +73,22 @@ def test_explicit_ids_are_used_exactly_and_not_selected_again_by_type():
 def test_an_explicit_id_that_names_no_pattern_is_refused():
     """Before C6 the ID went into the mass source and calculate_mass_source skipped it without a message."""
     with pytest.raises(ValueError, match=r"storage_live_case_ids: 'STORAGE'"):
-        create_asce7_mass_source(_patterns(TYPED), storage_live_case_ids=["STORAGE"])
+        create_asce7_mass_source(_patterns(TYPED), units="kN, m", storage_live_case_ids=["STORAGE"])
 
 
 def test_an_id_given_twice_is_refused():
     with pytest.raises(ValueError, match="counted twice"):
-        create_asce7_mass_source(_patterns(TYPED), dead_load_case_ids=["DL"], equipment_case_ids=["DL"])
+        create_asce7_mass_source(_patterns(TYPED), units="kN, m", dead_load_case_ids=["DL"], equipment_case_ids=["DL"])
 
 
 def test_a_pattern_without_a_load_type_is_refused_unless_named():
-    model = StructuralModel(units="kN, m", load_cases=[LoadCase(id="DEAD", load_type="dead"), LoadCase(id="X1")])
+    model = StructuralModel( load_cases=[LoadCase(id="DEAD", load_type="dead"), LoadCase(id="X1")])
     with pytest.raises(ValueError, match=r"without a load_type: \['X1'\]") as exc:
-        create_asce7_mass_source(model)
+        create_asce7_mass_source(model, units="kN, m")
     msg = str(exc.value)
     assert "set_load_pattern_types" in msg and "Loads → Load Patterns…" in msg
     assert "Model > Load Patterns" not in msg
-    ms = create_asce7_mass_source(model, equipment_case_ids=["X1"])
+    ms = create_asce7_mass_source(model, units="kN, m", equipment_case_ids=["X1"])
     assert [(f.load_case_id, f.factor) for f in ms.factors] == [("DEAD", 1.0), ("X1", 1.0)]
 
 
@@ -104,7 +104,7 @@ def test_a_pattern_without_a_load_type_is_refused_unless_named():
 def test_snow_pattern_by_type_at_and_above_45_psf(units, pf, factor):
     """Item 4: 0.15 where p_f exceeds 45 psf (2.1546 kN/m^2 converted); at 45 psf the snow is reported left out."""
     messages = []
-    ms = create_asce7_mass_source(_patterns([("D", "dead"), ("ROOF_S", "snow")], units), flat_roof_snow_pressure=pf,
+    ms = create_asce7_mass_source(_patterns([("D", "dead"), ("ROOF_S", "snow")], units), units=units, flat_roof_snow_pressure=pf,
                                   messages=messages)
     assert {f.load_case_id: f.factor for f in ms.factors}.get("ROOF_S", 0.0) == factor
     if factor == 0.0:
@@ -127,43 +127,43 @@ def test_create_asce7_mass_source_reads_snow_records_uses_largest_refuses_manual
     )
     # Single snow pattern > 45 psf (2.5 kPa > 2.1546 kPa): included at 0.15 and reported
     msgs_hi: list[str] = []
-    model_hi = StructuralModel(units="kN, m", load_cases=[
+    model_hi = StructuralModel( load_cases=[
         LoadCase(id="D", load_type="dead"),
         LoadCase(id="S1", load_type="snow", snow_record=rec_high),
     ])
-    ms_hi = create_asce7_mass_source(model_hi, messages=msgs_hi)
+    ms_hi = create_asce7_mass_source(model_hi, units="kN, m", messages=msgs_hi)
     assert {f.load_case_id: f.factor for f in ms_hi.factors} == {"D": 1.0, "S1": 0.15}
     assert any("from snow pattern 'S1' record" in m and "exceeds 45 psf" in m for m in msgs_hi)
 
     # Single snow pattern <= 45 psf: excluded and reported
     msgs_lo: list[str] = []
-    model_lo = StructuralModel(units="kN, m", load_cases=[
+    model_lo = StructuralModel( load_cases=[
         LoadCase(id="D", load_type="dead"),
         LoadCase(id="S1", load_type="snow", snow_record=rec_low),
     ])
-    ms_lo = create_asce7_mass_source(model_lo, messages=msgs_lo)
+    ms_lo = create_asce7_mass_source(model_lo, units="kN, m", messages=msgs_lo)
     assert {f.load_case_id: f.factor for f in ms_lo.factors} == {"D": 1.0}
     assert any("from snow pattern 'S1' record" in m and "does not exceed 45 psf" in m for m in msgs_lo)
 
     # Several snow patterns: largest p_f governs and is reported
     msgs_multi: list[str] = []
-    model_multi = StructuralModel(units="kN, m", load_cases=[
+    model_multi = StructuralModel( load_cases=[
         LoadCase(id="D", load_type="dead"),
         LoadCase(id="S_LO", load_type="snow", snow_record=rec_low),
         LoadCase(id="S_HI", load_type="snow", snow_record=rec_high),
     ])
-    ms_multi = create_asce7_mass_source(model_multi, messages=msgs_multi)
+    ms_multi = create_asce7_mass_source(model_multi, units="kN, m", messages=msgs_multi)
     assert {f.load_case_id: f.factor for f in ms_multi.factors} == {"D": 1.0, "S_LO": 0.15, "S_HI": 0.15}
     assert any("largest of snow records" in m and "governing 'S_HI'" in m for m in msgs_multi)
 
     # Manual snow pattern without SnowRecord and without flat_roof_snow_pressure -> refused
     model_manual = _patterns([("D", "dead"), ("S_MAN", "snow")], units="kN, m")
     with pytest.raises(ValueError, match=r"snow pattern\(s\) \['S_MAN'\] have no recorded flat roof snow load"):
-        create_asce7_mass_source(model_manual)
+        create_asce7_mass_source(model_manual, units="kN, m")
     # Stated flat_roof_snow_pressure works on the same model, and excluding S_MAN works cleanly
-    ms_stated = create_asce7_mass_source(model_manual, flat_roof_snow_pressure=2.5)
+    ms_stated = create_asce7_mass_source(model_manual, units="kN, m", flat_roof_snow_pressure=2.5)
     assert {f.load_case_id: f.factor for f in ms_stated.factors} == {"D": 1.0, "S_MAN": 0.15}
-    assert [f.load_case_id for f in create_asce7_mass_source(model_manual, snow_load_case_ids=[]).factors] == ["D"]
+    assert [f.load_case_id for f in create_asce7_mass_source(model_manual, units="kN, m", snow_load_case_ids=[]).factors] == ["D"]
 
     # Unknown / missing units refused (no silent "kN, m" fallback)
     no_units = StructuralModel(load_cases=[LoadCase(id="D", load_type="dead")])
@@ -183,17 +183,17 @@ def test_self_weight_pattern_created_by_apply_self_weight_is_dead():
     apply_self_weight(model, units="kN, m")
     assert [(lc.id, lc.load_type) for lc in model.load_cases] == [("DEAD", "dead")]
     messages: list = []
-    assert [f.load_case_id for f in create_asce7_mass_source(model, messages=messages).factors] == []
+    assert [f.load_case_id for f in create_asce7_mass_source(model, units="kN, m", messages=messages).factors] == []
     assert "['DEAD'] (member self-weight only" in messages[0]
-    assert [f.load_case_id for f in create_asce7_mass_source(model, dead_load_case_ids=["DEAD"]).factors] == ["DEAD"]
-    assert [f.load_case_id for f in create_asce7_mass_source(model, include_element_mass=False).factors] == ["DEAD"]
+    assert [f.load_case_id for f in create_asce7_mass_source(model, units="kN, m", dead_load_case_ids=["DEAD"]).factors] == ["DEAD"]
+    assert [f.load_case_id for f in create_asce7_mass_source(model, units="kN, m", include_element_mass=False).factors] == ["DEAD"]
 
 
 def _portal() -> StructuralModel:
     """2D portal, 6 m bay, 3.5 m story; three 0.3 m x 0.3 m members of 23.56 kN/m^3 concrete."""
     rc = dict(material_id="CONC", rebar_material_id="CONC", transverse_rebar_material_id="CONC", cover=0.04)
     return StructuralModel(
-        units="kN, m",
+
         nodes=[Node(id=1, x=0.0, y=0.0), Node(id=2, x=0.0, y=3.5), Node(id=3, x=6.0, y=3.5), Node(id=4, x=6.0, y=0.0)],
         elements=[
             BeamElement(id=1, start_node=1, end_node=2, section_id="S"),
@@ -228,7 +228,7 @@ def test_elf_seismic_weight_of_a_frame_with_a_dead_pattern_named_dl():
     case, _ = gen.apply_lateral_seismic(project, direction="x")
     assert case.elf_record.seismic_weight == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN
     assert any("['Apartment'] (general floor live load" in m for m in gen.messages)
-    res = calculate_mass_source(model, mass_source=create_asce7_mass_source(model), base_elevation=0.0)
+    res = calculate_mass_source(model, units="kN, m", mass_source=create_asce7_mass_source(model, units="kN, m"), base_elevation=0.0)
     assert res.total_seismic_weight["X"] == pytest.approx(W_HAND, rel=1e-9)
 
 
@@ -244,11 +244,11 @@ def test_a_dead_pattern_with_self_weight_and_other_loads_is_listed_and_named():
     assert self_weight_only_pattern(dead) and mixed_self_weight_patterns(model) == []
     dead.point_loads.append(PointLoad(node_id=2, fy=-10.0))
     assert not self_weight_only_pattern(dead) and mixed_self_weight_patterns(model) == ["DEAD"]
-    ms = create_asce7_mass_source(model)
+    ms = create_asce7_mass_source(model, units="kN, m")
     assert [(f.load_case_id, f.factor) for f in ms.factors] == [("DEAD", 1.0)]
-    with_load = calculate_mass_source(model, mass_source=ms).total_mass["X"]
-    element_only = calculate_mass_source(model, mass_source=create_asce7_mass_source(
-        model, dead_load_case_ids=[])).total_mass["X"]
+    with_load = calculate_mass_source(model, units="kN, m", mass_source=ms).total_mass["X"]
+    element_only = calculate_mass_source(model, units="kN, m", mass_source=create_asce7_mass_source(
+        model, units="kN, m", dead_load_case_ids=[])).total_mass["X"]
     assert with_load - element_only == pytest.approx(10.0 / 9.80665, rel=1e-12)
 
 

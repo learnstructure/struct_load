@@ -21,7 +21,7 @@ _FACTORS = dict(topographic_factor_kzt=1.0, ground_elevation_factor_ke=1.0)
 
 def _project() -> Project:
     """The 6 m x 5 m, 2-story frame of helpers (stories at 3.5 m and 7.0 m above the base at 0)."""
-    return Project(model=build_3d_frame_model(), metadata=Metadata(units=Units(length="m", force="kN")))
+    return Project(units=Units(length="m", force="kN"), model=build_3d_frame_model(), metadata=Metadata())
 
 
 def test_the_wind_speed_unit_follows_the_model_length_unit():
@@ -73,7 +73,7 @@ def test_kzt_and_ke_scale_the_velocity_pressure_and_are_checked():
 
 def test_a_plan_without_extent_normal_to_the_wind_is_refused():
     """A plane frame in X-Z (all nodes at y = 0) without building_width has no B, so L/B is unknown."""
-    model = StructuralModel(units="kN, m", vertical_axis="Z")
+    model = StructuralModel( vertical_axis="Z")
     model.nodes = [Node(id=i + 1, x=x, y=0.0, z=z) for i, (x, z) in enumerate(
         [(0.0, 0.0), (8.0, 0.0), (0.0, 4.0), (8.0, 4.0)])]
     with pytest.raises(ValueError, match=r"no plan extent along Y, so B of ASCE 7-22 Fig\. 27\.3-1.*building_width"):
@@ -93,7 +93,7 @@ def test_planar_frame_with_building_width_gives_hand_l_over_b_cp_and_3d_refuses_
     planar_3d = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=[
             Node(id=1, x=0.0, y=0.0, z=0.0), Node(id=2, x=8.0, y=0.0, z=0.0),
             Node(id=3, x=0.0, y=0.0, z=3.5), Node(id=4, x=8.0, y=0.0, z=3.5),
@@ -112,7 +112,7 @@ def test_planar_frame_with_building_width_gives_hand_l_over_b_cp_and_3d_refuses_
         supports=[Support.fixed(node_id=1), Support.fixed(node_id=2)],
     )
     # L = 8.0 m, B = building_width = 4.0 m -> L/B = 2.0 -> leeward Cp = -0.3 (Fig. 27.3-1)
-    proj_planar = Project(model=planar_3d, metadata=Metadata(units=Units(length="m", force="kN")))
+    proj_planar = Project(units=Units(length="m", force="kN"), model=planar_3d, metadata=Metadata())
     case, res = LoadGenerator(units="kN, m").apply_lateral_wind(
         proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="both", building_width=4.0, **_FACTORS
     )

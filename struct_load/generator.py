@@ -215,9 +215,7 @@ def _resolve_elf_weights(
 ) -> Tuple[Optional[MassSourceResult], Dict[str, List[float]]]:
     """Resolve directional story weights from explicit input, the given mass source, or ASCE 7-22 §12.7.2.
 
-    ``mass_source=None`` builds the automatic §12.7.2 source from the load types and the pattern lists; the model's
-    active mass source is not read. A given mass source that yields zero W in a direction is refused (no switch to
-    the automatic source)."""
+    Explicit pattern lists can specify the §12.7.2 selection. Zero directional weight is refused."""
     ms_res: Optional[MassSourceResult] = None
     if story_weights is not None:
         if isinstance(story_weights, dict):
@@ -652,8 +650,7 @@ class LoadGenerator:
         Parameters
         ----------
         units : str, Units, or dict, optional
-            Units specification (e.g. 'kN, m' or 'kip, in'). If None, automatically inferred
-            from model or project units, or defaults to 'kN, m'.
+            Units for a bare model. When omitted the caller must pass a project.
         """
         self._units = parse_units(units) if units is not None else None
         self.messages: List[str] = []
@@ -683,14 +680,6 @@ class LoadGenerator:
         if isinstance(model_or_project, Project):
             if getattr(model_or_project, "units", None) is not None:
                 return parse_units(model_or_project.units)
-            meta = getattr(model_or_project, "metadata", None)
-            u = getattr(meta, "units", None) if meta else None
-            if u:
-                return parse_units(u)
-            if model_or_project.model and getattr(model_or_project.model, "units", None) is not None:
-                return parse_units(model_or_project.model.units)
-        elif hasattr(model_or_project, "units") and model_or_project.units is not None:
-            return parse_units(model_or_project.units)
 
         raise ValueError("Units unknown: pass units= or use a Project")
 

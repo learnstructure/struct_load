@@ -99,7 +99,7 @@ def _asymmetric_2story_project(*, with_diaphragms: bool = True, use_dead_case_fo
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=nodes,
         supports=supports,
         materials=[ConcreteMaterial(id="C30", E=25.0e6, nu=0.2, fc=30.0e3, unit_weight=24.0)],
@@ -133,8 +133,8 @@ def test_mass_source_diaphragm_summary_matches_fem3d_master_and_preserves_nodal_
         include_added_mass=True,
         factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
     )
-    proj_d.model.mass_source = ms
-    proj_nd.model.mass_source = ms
+    proj_d.model.mass_sources = [ms]
+    proj_nd.model.mass_sources = [ms]
 
     res_d = calculate_mass_source(proj_d, mass_source=ms)
     res_nd = calculate_mass_source(proj_nd, mass_source=ms)
@@ -191,7 +191,7 @@ def test_diaphragm_mass_summary_x_y_axes_and_lateral_only(axis: str, lateral_onl
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=nodes,
         supports=sup,
         materials=[ConcreteMaterial(id="C30", E=25.0e6, fc=30.0e3, unit_weight=24.0)],
@@ -236,7 +236,7 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
         factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
     )
     if explicit_ms:
-        proj.model.mass_source = ms
+        proj.model.mass_sources = [ms]
 
     from helpers import make_seismic_criteria
     gen = LoadGenerator(units="kN, m")
@@ -392,7 +392,7 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
 
     proj = _asymmetric_2story_project(with_diaphragms=True)
     model = proj.model
-    assert model.mass_source is None
+    assert not model.mass_sources
 
     # Use single-story subset or full 2-story asymmetric model with heavy Node.added_mass + element self-weight + DEAD loads
     gen = LoadGenerator(units="kN, m")

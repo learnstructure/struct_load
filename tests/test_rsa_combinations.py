@@ -46,12 +46,12 @@ def _make_project(
 
     analysis_cases = []
     if with_rsa_x:
-        analysis_cases.append(ResponseSpectrumAnalysis(id=rsa_x_id, direction="X", spectrum="design", spectrum_scale=1.0))
+        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_x_id, direction="X", spectrum="design", spectrum_scale=1.0))
     if with_rsa_y:
-        analysis_cases.append(ResponseSpectrumAnalysis(id=rsa_y_id, direction="Y", spectrum="design", spectrum_scale=1.0))
+        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_y_id, direction="Y", spectrum="design", spectrum_scale=1.0))
 
     model = StructuralModel(
-        units="kN, m",
+
         nodes=[Node(id=1, x=0.0, y=0.0, z=0.0), Node(id=2, x=0.0, y=0.0, z=3.0)],
         supports=[Support(node_id=1, ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)],
         materials=[ConcreteMaterial(id="C30", fc=30000.0, E=25_742_960.0)],

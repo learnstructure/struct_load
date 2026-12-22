@@ -52,7 +52,7 @@ def sample_2d_portal_model():
     )
 
     model = StructuralModel(
-        units="kN, m",
+
         nodes=[n1, n2, n3, n4],
         elements=[c1, c2, beam],
         materials=[mat],
@@ -87,7 +87,7 @@ def test_mass_source_load_combinations(sample_2d_portal_model):
         ],
     )
 
-    res = calculate_mass_source(model, mass_source=ms)
+    res = calculate_mass_source(model, units="kN, m", mass_source=ms)
 
     assert res.total_seismic_weight["X"] == pytest.approx(157.5, rel=1e-4)
     expected_mass = 157.5 / 9.80665
@@ -119,7 +119,7 @@ def test_mass_source_with_element_self_mass(sample_2d_portal_model):
         factors=[],  # No loads, pure self-mass
     )
 
-    res = calculate_mass_source(model, mass_source=ms)
+    res = calculate_mass_source(model, units="kN, m", mass_source=ms)
 
     assert res.total_mass["X"] == pytest.approx(5.376, rel=1e-3)
     assert res.total_seismic_weight["X"] == pytest.approx(3.840 * 9.80665, rel=1e-3)
@@ -138,7 +138,7 @@ def test_mass_source_lateral_only(sample_2d_portal_model):
         factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
     )
 
-    res = calculate_mass_source(model, mass_source=ms)
+    res = calculate_mass_source(model, units="kN, m", mass_source=ms)
 
     # In 2D with lateral_only=True, vertical (index 1 / Y) mass should be 0.0
     assert res.nodal_masses["N3"][0] > 0.0
@@ -171,7 +171,7 @@ def test_asce7_mass_source_storage_vs_general_live():
     lc_equip = LoadCase(id="EQUIPMENT", load_type="other", element_loads=[DistributedLoad(element_id="B1", wy=-8.0)])
 
     model = StructuralModel(
-        units="kN, m",
+
         nodes=[n1, n2],
         elements=[b1],
         materials=[mat],
@@ -180,7 +180,7 @@ def test_asce7_mass_source_storage_vs_general_live():
     )
 
     # Patterns selected by load type; equipment (item 3) has no load type and is given by ID
-    ms = create_asce7_mass_source(model, equipment_case_ids=["EQUIPMENT"], include_element_mass=False)
+    ms = create_asce7_mass_source(model, units="kN, m", equipment_case_ids=["EQUIPMENT"], include_element_mass=False)
 
     factors_dict = {f.load_case_id: f.factor for f in ms.factors}
 
@@ -198,7 +198,7 @@ def test_asce7_mass_source_storage_vs_general_live():
     # Partitions: 5 * 6 = 30 kN
     # Equipment: 8 * 6 = 48 kN
     # Total W = 120 + 45 + 30 + 48 = 243 kN
-    res = calculate_mass_source(model, mass_source=ms)
+    res = calculate_mass_source(model, units="kN, m", mass_source=ms)
     assert res.total_seismic_weight["X"] == pytest.approx(243.0, rel=1e-4)
 
 
@@ -220,23 +220,23 @@ def test_asce7_mass_source_snow_threshold():
     lc_snow = LoadCase(id="SNOW", load_type="snow", element_loads=[DistributedLoad(element_id="B1", wy=-12.0)])
 
     model = StructuralModel(
-        units="kN, m",nodes=[n1, n2], elements=[b1], materials=[mat], sections=[sec], load_cases=[lc_dead, lc_snow])
+        nodes=[n1, n2], elements=[b1], materials=[mat], sections=[sec], load_cases=[lc_dead, lc_snow])
 
     # Case A: Low snow load Pf = 1.5 kPa (<= 2.16 kPa threshold) -> 0% snow
     ms_low_snow = create_asce7_mass_source(
-        model,
+        model, units="kN, m",
         flat_roof_snow_pressure=1.5,
         include_element_mass=False,
     )
     factors_low = {f.load_case_id: f.factor for f in ms_low_snow.factors}
     assert "SNOW" not in factors_low
 
-    res_low = calculate_mass_source(model, mass_source=ms_low_snow)
+    res_low = calculate_mass_source(model, units="kN, m", mass_source=ms_low_snow)
     assert res_low.total_seismic_weight["X"] == pytest.approx(60.0, rel=1e-4)  # 10 kN/m * 6 m = 60 kN
 
     # Case B: Heavy snow load Pf = 2.5 kPa (> 2.16 kPa threshold) -> 15% snow
     ms_heavy_snow = create_asce7_mass_source(
-        model,
+        model, units="kN, m",
         flat_roof_snow_pressure=2.5,
         include_element_mass=False,
     )
@@ -244,7 +244,7 @@ def test_asce7_mass_source_snow_threshold():
     assert factors_heavy["SNOW"] == 0.15
 
     # Total W = Dead (60 kN) + 0.15 * Snow (12 * 6 = 72 kN) = 60 + 10.8 = 70.8 kN
-    res_heavy = calculate_mass_source(model, mass_source=ms_heavy_snow)
+    res_heavy = calculate_mass_source(model, units="kN, m", mass_source=ms_heavy_snow)
     assert res_heavy.total_seismic_weight["X"] == pytest.approx(70.8, rel=1e-4)
 
 
@@ -255,7 +255,7 @@ def test_asce7_mass_source_snow_threshold_45_psf_boundary():
 
     def _model(units_str: str) -> StructuralModel:
         return StructuralModel(
-            units=units_str,
+
             nodes=[Node(id="N1", x=0.0, y=0.0), Node(id="N2", x=6.0, y=0.0)],
             elements=[BeamElement(id="B1", start_node="N1", end_node="N2", section_id="SEC")],
             materials=[ElasticMaterial(id="MAT", E=25e6, rho=2400.0)],
@@ -268,7 +268,7 @@ def test_asce7_mass_source_snow_threshold_45_psf_boundary():
 
     def _snow_factor(units_str: str, pf: float) -> float:
         ms = create_asce7_mass_source(
-            _model(units_str),
+            _model(units_str), units=units_str,
             flat_roof_snow_pressure=pf,
             include_element_mass=False,
         )
@@ -287,14 +287,13 @@ def test_asce7_mass_source_snow_threshold_45_psf_boundary():
     assert _snow_factor("kN, m", 45.0 / conversion_factor("kN, m", "lb, ft", "pressure")) == 0.0
 
 
-
 def test_mass_source_skips_self_weight_loads_when_element_mass_included():
     """Self-weight loads materialized into a dead case must not be counted a second time as mass."""
     from struct_core import Project, Support
     from struct_load import LoadGenerator
 
     model = StructuralModel(
-        units="kN, m",
+
         nodes=[Node(id=1, x=0.0, y=0.0), Node(id=2, x=6.0, y=0.0), Node(id=3, x=0.0, y=4.0), Node(id=4, x=6.0, y=4.0)],
         materials=[ElasticMaterial(id="CONC", E=25e6, rho=2400.0)],
         sections=[RectangularSection(id="SEC", material_id="CONC", b=0.4, h=0.4)],
@@ -334,14 +333,14 @@ def test_element_mass_and_weight_modifiers_act_as_in_sap2000():
             sections=[RectangularSection(id="R", material_id="C", b=0.3, h=0.5)],
             elements=[BeamElement(id="E", start_node="A", end_node="B", section_id="R", stiffness_modifiers=mods)],
             supports=[Support.fixed_3d("A")],
-            units="kN, m",
+
         )
 
     def weight(mods):
         return -calculate_self_weight(model(mods), units="kN, m").element_loads[0].wz
 
     def mass(mods):
-        return calculate_mass_source(model(mods), units="kN, m").total_mass["X"]
+        return calculate_mass_source(model(mods), mass_source=MassSource(include_element_mass=True, include_added_mass=True), units="kN, m").total_mass["X"]
 
     assert weight(None) == pytest.approx(24.0 * 0.15)
     assert weight({"weight": 0.5}) == pytest.approx(0.5 * weight(None))
@@ -363,7 +362,7 @@ def test_nodal_added_mass_converted_to_consistent_units():
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
                                                                   added_mass=NodalMass(ux=10_000.0, uy=10_000.0, uz=10_000.0))],
         materials=[ElasticMaterial(id="M", E=30e6, rho=0.0)],
@@ -390,7 +389,7 @@ def test_asymmetric_member_loads_lumped_by_consistent_end_reactions():
         model = StructuralModel(
             dimension="3D",
             vertical_axis="Z",
-            units="kN, m",
+
             nodes=[Node(id="1", x=0.0, y=0.0, z=3.5), Node(id="2", x=6.0, y=0.0, z=3.5)],
             supports=[Support.fixed_3d("1"), Support.fixed_3d("2")],
             materials=[ConcreteMaterial(id="C30", E=25.0e6, nu=0.2, fc=30.0e3, unit_weight=24.0)],
@@ -460,7 +459,7 @@ def test_explicit_zero_density_material_allowed_while_missing_density_refused():
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=[Node(id="1", x=0.0, y=0.0, z=0.0), Node(id="2", x=4.0, y=0.0, z=0.0,
                                                                   added_mass=NodalMass(ux=5000.0, uy=5000.0, uz=5000.0))],
         materials=[mat_zero],
@@ -483,7 +482,7 @@ def test_base_mass_excluded_consistently_with_or_without_explicit_base_elevation
 
     def _make_portal(base_elev):
         return StructuralModel(
-            units="kN, m",
+
             nodes=[
                 Node(id="N1", x=0.0, y=0.0),
                 Node(id="N2", x=6.0, y=0.0),
@@ -516,8 +515,8 @@ def test_base_mass_excluded_consistently_with_or_without_explicit_base_elevation
     m_explicit = _make_portal(0.0)
     m_inferred = _make_portal(None)
 
-    res_exp = calculate_mass_source(m_explicit, mass_source=ms)
-    res_inf = calculate_mass_source(m_inferred, mass_source=ms)
+    res_exp = calculate_mass_source(m_explicit, units="kN, m", mass_source=ms)
+    res_inf = calculate_mass_source(m_inferred, units="kN, m", mass_source=ms)
     assert res_exp.story_weights["X"][4.0] == pytest.approx(expected_story1_w, rel=1e-6)
     assert res_inf.story_weights["X"][4.0] == pytest.approx(expected_story1_w, rel=1e-6)
     assert res_exp.total_seismic_weight["X"] == pytest.approx(expected_story1_w, rel=1e-6)
@@ -542,6 +541,3 @@ def test_base_mass_excluded_consistently_with_or_without_explicit_base_elevation
         assert elf.base_shear == pytest.approx(0.125 * expected_story1_w, rel=1e-4)
     assert any("lowest support" in msg for msg in gen_inf_ms.messages)
     assert any("lowest support" in msg for msg in gen_inf_w.messages)
-
-
-

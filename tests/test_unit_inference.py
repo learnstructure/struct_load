@@ -12,8 +12,8 @@ def test_units_auto_inference_us():
     model = build_3d_frame_model()
     # US Customary project
     units_us = Units(length="ft", force="kip", time="s", temperature="F")
-    meta = Metadata(title="US Building", units=units_us)
-    project = Project(model=model, metadata=meta)
+    meta = Metadata(title="US Building", )
+    project = Project(model=model, metadata=meta, units=units_us)
 
     # Do not specify units in LoadGenerator constructor
     gen = LoadGenerator()
@@ -39,8 +39,8 @@ def test_units_auto_inference_us():
 def test_units_auto_inference_si():
     model = build_3d_frame_model()
     units_si = Units(length="m", force="kN", time="s", temperature="C")
-    meta = Metadata(title="SI Building", units=units_si)
-    project = Project(model=model, metadata=meta)
+    meta = Metadata(title="SI Building", )
+    project = Project(model=model, metadata=meta, units=units_si)
 
     gen = LoadGenerator()
     u = gen.get_units(project)
@@ -94,6 +94,6 @@ def test_apply_gravity_loads_no_double_counting():
     assert loads_before > 0
 
     # Running apply_self_weight should NOT add loads again
-    apply_self_weight(project.model, target_case_id=dead_case.id)
+    apply_self_weight(project, target_case_id=dead_case.id)
     # The dead case should maintain the exact same loads
     assert len(dead_case.element_loads) == loads_before

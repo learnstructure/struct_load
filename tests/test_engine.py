@@ -38,7 +38,7 @@ def _build_portal_frame():
         BeamElement(id=2, start_node=2, end_node=3, section_id="B1"),
         BeamElement(id=3, start_node=4, end_node=3, section_id="C1"),
     ]
-    return StructuralModel(units="kN, m", nodes=nodes, materials=[mat], sections=[sec_beam, sec_col], elements=elements)
+    return StructuralModel( nodes=nodes, materials=[mat], sections=[sec_beam, sec_col], elements=elements)
 
 
 def test_section_area():
@@ -84,7 +84,7 @@ def test_apply_self_weight_declarative():
     model = _build_portal_frame()
     model.load_cases = [LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
 
-    apply_self_weight(model)
+    apply_self_weight(model, units="kN, m")
     dead_case = model.load_cases[0]
     assert len(dead_case.element_loads) == 3
     assert dead_case.self_weight_multiplier == 1.0
@@ -100,7 +100,7 @@ def test_apply_self_weight_3d_with_unit_weight():
     model.materials[0].unit_weight = 24.0
     model.load_cases = [LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
 
-    proj = Project(model=model, metadata=Metadata(units=Units(force="kN", length="m")))
+    proj = Project(units=Units(force="kN", length="m"), model=model, metadata=Metadata())
     apply_self_weight(proj)
 
     dead_case = proj.model.load_cases[0]
@@ -125,14 +125,14 @@ def test_c16_materialization():
 
     model = _build_portal_frame()
     model.load_cases = [LoadCase(id="D", load_type="dead", self_weight_multiplier=0.5)]
-    apply_self_weight(model)
-    apply_self_weight(model)
+    apply_self_weight(model, units="kN, m")
+    apply_self_weight(model, units="kN, m")
     case = model.load_cases[0]
     assert case.self_weight_multiplier == 0.5
     assert len(case.element_loads) == 3
     assert case.element_loads[1].wy == pytest.approx(-0.5 * 2.4 * 0.15 * 9.80665)
-    apply_self_weight(model, target_case_id="D", self_weight_multiplier=0)
-    assert not case.element_loads and not calculate_self_weight(model, "D").element_loads
+    apply_self_weight(model, units="kN, m", target_case_id="D", self_weight_multiplier=0)
+    assert not case.element_loads and not calculate_self_weight(model, "D", units="kN, m").element_loads
 
 
 def test_c16_gravity_refresh():

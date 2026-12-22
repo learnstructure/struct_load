@@ -208,7 +208,7 @@ def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missin
     sec = RectangularSection(id="S", material_id="M", b=1.0, h=1.0)
     elems = [BeamElement(id=f"C{i}", start_node=i, end_node=i + 4, section_id="S") for i in (1, 2, 3, 4)]
     model = StructuralModel(
-        dimension="3D", vertical_axis="Z", units="kip, ft",
+        dimension="3D", vertical_axis="Z",
         nodes=nodes, elements=elems, materials=[mat], sections=[sec],
         supports=[Support.fixed_3d(i) for i in (1, 2, 3, 4)],
         base_elevation=0.0, stories=[Story(name="Roof", elevation=hn_ft)],
@@ -271,7 +271,7 @@ def _m2a_3d_load_project(*, sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0, sys_
             systems=systems, vertical_seismic_effect=vse, sources=sources,
         )
     model = StructuralModel(
-        dimension="3D", vertical_axis="Z", units="kip, ft",
+        dimension="3D", vertical_axis="Z",
         load_cases=[
             LoadCase(id="Dead", load_type="dead"),
             LoadCase(id="Live", load_type="live"),

@@ -45,7 +45,7 @@ def _bay(units: str) -> Project:
                 BeamElement(id=3, start_node=4, end_node=3, section_id="S")]
     model = StructuralModel(nodes=nodes, materials=[mat], sections=sections, elements=elements,
                             supports=[Support.fixed(node_id=1), Support.fixed(node_id=4)])
-    return Project(model=model, metadata=Metadata(title="bay", units=parse_units(units)))
+    return Project(units=parse_units(units), model=model, metadata=Metadata(title="bay", ))
 
 
 def _partition_line_load(units: str, occupancy: str, partition_weight, **kwargs):

@@ -544,7 +544,7 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         base_elevation=0.0,
         stories=[Story(name="Roof", elevation=3.5)],
         nodes=nodes,

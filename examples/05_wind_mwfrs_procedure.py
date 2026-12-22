@@ -165,7 +165,7 @@ def demo_apply_wind_to_model():
     print("=" * 70)
 
     # 2-story building: two frames 6 m apart (plan 8 m x 6 m, so L/B = 8/6 for wind in X)
-    model = StructuralModel(units="kN, m")
+    model = StructuralModel()
     levels = [0.0, 4.0, 8.0]
     for z, z_val in enumerate(levels):
         for j, y_val in enumerate([0.0, 6.0]):

@@ -33,7 +33,7 @@ def _portal_2d_kip_in() -> StructuralModel:
         BeamElement(id="C2", start_node=2, end_node=4, section_id="SEC"),
         BeamElement(id="B1", start_node=3, end_node=4, section_id="SEC"),
     ]
-    return StructuralModel(dimension="2D", nodes=nodes, elements=elements, units=Units(force="kip", length="in"))
+    return StructuralModel(dimension="2D", nodes=nodes, elements=elements, )
 
 
 def _floor_3d(xs, ys, z, units) -> StructuralModel:
@@ -57,7 +57,7 @@ def _floor_3d(xs, ys, z, units) -> StructuralModel:
     for x in xs:
         for j in range(len(ys) - 1):
             elements.append(BeamElement(id=f"BY_{x}_{j}", start_node=ids[(x, ys[j], z)], end_node=ids[(x, ys[j + 1], z)], section_id="SEC"))
-    return StructuralModel(dimension="3D", nodes=nodes, elements=elements, units=units)
+    return StructuralModel(dimension="3D", nodes=nodes, elements=elements, )
 
 
 def _total_load(model: StructuralModel, case) -> float:

@@ -176,7 +176,7 @@ def calculate_self_weight(
         Acceleration due to gravity. If None, derived from active model Units.
     units : str, Units, or dict, optional
         Engineering units (e.g. 'kN, m' or 'kip, in' or Units instance).
-        If None, automatically read from model.units or model.metadata.units.
+        Supply for a bare model. Projects carry their units.
     direction : str, optional
         Direction of gravity: '-z' (3D space frames) or '-y' (2D plane frames).
         If None, automatically inferred from element and node geometry.
@@ -201,10 +201,6 @@ def _weight_loads(model: StructuralModel, load_case_id: str, multiplier: float,
     # 1. Resolve active Units
     if units is not None:
         active_units = parse_units(units) if isinstance(units, (str, dict)) else units
-    elif getattr(model, "units", None) is not None:
-        active_units = model.units
-    elif getattr(model, "metadata", None) and getattr(model.metadata, "units", None):
-        active_units = model.metadata.units
     else:
         raise ValueError("Units unknown: pass units= or use a Project")
 
@@ -357,7 +353,7 @@ def apply_self_weight(
     gravity_accel : float, optional
         Acceleration due to gravity. Inferred from model units if None.
     units : str, Units, or dict, optional
-        Units specification. Automatically inferred from source.units or source.metadata.units if None.
+        Units specification. Automatically inferred from source.units or source.units if None.
     direction : str, optional
         Direction of gravity: '-z' (3D space frames) or '-y' (2D plane frames).
         Automatically inferred from geometry if None.
@@ -473,12 +469,8 @@ def apply_self_weight(
         model = source.model
         if units is None and getattr(source, "units", None) is not None:
             units = source.units
-        elif units is None and getattr(source, "metadata", None) and getattr(source.metadata, "units", None):
-            units = source.metadata.units
     elif isinstance(source, StructuralModel):
         model = source
-        if units is None and getattr(source, "units", None) is not None:
-            units = source.units
     else:
         raise TypeError(f"Expected Project, StructuralModel, or Structure, got {type(source).__name__}")
 

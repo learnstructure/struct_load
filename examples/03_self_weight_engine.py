@@ -79,7 +79,7 @@ def demo_2d_plane_frame_self_weight():
     print("=" * 70)
 
     # Portal Frame: Span = 6.0 m, Story Height = 3.5 m
-    model = StructuralModel(units="kN, m")
+    model = StructuralModel()
 
     # Nodes (X, Y)
     model.nodes.extend([
@@ -136,7 +136,7 @@ def demo_3d_space_frame_self_weight():
     print("=" * 70)
 
     # 3D Bay: 6m x 5m in plan, 4m height
-    model = StructuralModel(units="kN, m")
+    model = StructuralModel()
 
     # Ground nodes
     model.nodes.extend([

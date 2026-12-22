@@ -48,7 +48,7 @@ def build_3story_building_model() -> Project:
     - 6 columns per story (18 columns total)
     - 7 beams per level (4 in X, 3 in Y -> 21 beams total)
     """
-    model = StructuralModel(units="kN, m")
+    model = StructuralModel()
 
     # Grid definitions
     x_coords = [0.0, 6.0, 12.0]

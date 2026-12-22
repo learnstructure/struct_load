@@ -372,16 +372,16 @@ def nodal_lumped_masses(
     and enforcing ``lateral_only`` per D5 (zeroing vertical half-masses too).
     """
     raw_model = model.model if isinstance(model, Project) else model
+    if units is None and isinstance(model, Project):
+        project = model
+        units = project.units
     if units is None:
-        if isinstance(model, Project):
-            units = getattr(model, "units", None) or getattr(getattr(model, "metadata", None), "units", None)
-        if units is None:
-            units = getattr(raw_model, "units", None)
+        raise ValueError("Units unknown: pass units= or use a Project")
     active_units = parse_units(units)
     if gravity_accel is None:
         gravity_accel = mass_source_result.gravity_accel if mass_source_result is not None else active_units.gravity_acceleration
     if mass_source_result is None:
-        mass_source_result = calculate_mass_source(raw_model, gravity_accel=gravity_accel, units=active_units)
+        raise ValueError("Pass the calculated mass_source_result for the selected source.")
 
     is_2d = detect_model_dimensionality(raw_model) == "2d"
     v_axis = resolve_vertical_axis(raw_model, is_3d=not is_2d)
@@ -489,14 +489,13 @@ def calculate_mass_source(
     ----------
     model : StructuralModel or Project
         The structural model or project containing nodes, elements, materials, and loads.
-    mass_source : MassSource, dict, str, or None, optional
-        Mass source specification. If None, uses `model.mass_source` or a default
-        configuration (100% element self-mass and added mass).
+    mass_source : MassSource, dict or str
+        Explicit mass source specification.
         If str, looks up the mass source ID in `model.mass_sources`.
     gravity_accel : float, optional
         Acceleration due to gravity. Defaults to `active_units.gravity_acceleration`.
     units : str, Units, or dict, optional
-        Units specification (e.g. 'kN, m' or 'kip, in'). Inferred automatically from model if None.
+        Supply for a bare model. Projects carry their units.
 
     Returns
     -------
@@ -510,11 +509,7 @@ def calculate_mass_source(
             raise ValueError("Project contains no structural model.")
         if units is None and getattr(proj, "units", None) is not None:
             units = proj.units
-        elif units is None and getattr(proj, "metadata", None) and getattr(proj.metadata, "units", None):
-            units = proj.metadata.units
         model = proj.model
-    elif hasattr(model, "units") and units is None and model.units is not None:
-        units = model.units
 
     if units is None:
         raise ValueError("Units unknown: pass units= or use a Project")
@@ -527,24 +522,13 @@ def calculate_mass_source(
     # 1. Resolve MassSource object
     ms: MassSource
     if mass_source is None:
-        if getattr(model, "mass_source", None) is not None:
-            ms = model.mass_source
-        else:
-            ms = MassSource(
-                id="MS_DEFAULT",
-                name="Default Mass Source",
-                include_element_mass=True,
-                include_added_mass=True,
-                factors=[],
-            )
+        raise ValueError("Specify a mass source.")
     elif isinstance(mass_source, str):
         found = None
         for s in getattr(model, "mass_sources", []):
             if s.id == mass_source:
                 found = s
                 break
-        if found is None and getattr(model, "mass_source", None) and model.mass_source.id == mass_source:
-            found = model.mass_source
         if found is None:
             raise ValueError(f"Mass source with ID '{mass_source}' not found in model.")
         ms = found
@@ -1121,16 +1105,13 @@ def _resolve_mass_source_units(
 ) -> Units:
     """Resolve explicit or model engineering units; refuse unknown or missing units (no silent fallback)."""
     raw_units = units
-    if raw_units is None and model is not None:
-        meta = getattr(model, "metadata", None)
-        raw_units = getattr(meta, "units", None) if meta is not None else None
-    if raw_units is None and raw_model is not None:
-        meta = getattr(raw_model, "metadata", None)
-        raw_units = (getattr(meta, "units", None) if meta is not None else None) or getattr(raw_model, "units", None)
+    if raw_units is None and isinstance(model, Project):
+        project = model
+        raw_units = project.units
     if raw_units is None:
         raise ValueError(
             "Units are required to construct an ASCE 7-22 §12.7.2 mass source (needed for the 45 psf = 2.16 kN/m² "
-            "snow threshold of item 4): pass units= or a Project/StructuralModel with units set."
+            "snow threshold of item 4): pass units= or a Project."
         )
     return parse_units(raw_units)
 

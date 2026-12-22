@@ -112,7 +112,7 @@ def _two_story_3d_building() -> StructuralModel:
     return StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=nodes,
         supports=supports,
         materials=[mat],
@@ -168,7 +168,7 @@ def test_3d_unequal_directional_mass_w_story_weights_and_com_by_hand():
         include_added_mass=True,
         factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
     )
-    res = calculate_mass_source(model, mass_source=ms)
+    res = calculate_mass_source(model, units="kN, m", mass_source=ms)
 
     expected_mx, expected_my, expected_mz = 83.2, 81.2, 146.2
     assert set(res.total_seismic_weight) == {"X", "Y"}
@@ -204,7 +204,7 @@ def test_3d_unequal_directional_mass_w_story_weights_and_com_by_hand():
         nd.added_mass = nd.added_mass.model_copy(
             update={"uz": nd.added_mass.uz * 3.0 + 5000.0, "rx": 9999.0, "ry": 8888.0, "rz": 7777.0}
         )
-    res_varied = calculate_mass_source(model_varied, mass_source=ms)
+    res_varied = calculate_mass_source(model_varied, units="kN, m", mass_source=ms)
     assert res_varied.total_seismic_weight == res.total_seismic_weight
     assert res_varied.story_masses == res.story_masses
     assert res_varied.story_weights == res.story_weights
@@ -218,7 +218,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
     model = StructuralModel(
         dimension="2D",
         vertical_axis="Y",
-        units="kN, m",
+
         nodes=[
             Node(id="1", x=0.0, y=0.0),
             Node(id="2", x=6.0, y=0.0),
@@ -243,7 +243,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
     # Added uy = 30.0 t -> M_Y = 35.6 t (let's make sum(ux) != sum(uy) by editing node 4 uy = 2_000 -> 27.0 t -> M_Y = 32.6 t)
     model.nodes[3].added_mass = NodalMass(ux=20_000.0, uy=2_000.0, rz=400.0)
     ms = MassSource(id="MS2D", include_element_mass=True, include_added_mass=True, factors=[])
-    res = calculate_mass_source(model, mass_source=ms)
+    res = calculate_mass_source(model, units="kN, m", mass_source=ms)
 
     assert set(res.total_seismic_weight) == {"X"}
     assert set(res.story_masses) == {"X"}
@@ -264,7 +264,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
     # Changing uy and rz never changes W_X, story_weights, or center_of_mass
     model_u = model.model_copy(deep=True)
     model_u.nodes[2].added_mass = NodalMass(ux=10_000.0, uy=99_000.0, rz=5000.0)
-    res_u = calculate_mass_source(model_u, mass_source=ms)
+    res_u = calculate_mass_source(model_u, units="kN, m", mass_source=ms)
     assert res_u.total_seismic_weight == res.total_seismic_weight
     assert res_u.story_weights == res.story_weights
     assert res_u.center_of_mass == res.center_of_mass
@@ -279,7 +279,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
         bad_model = model.model_copy(deep=True)
         bad_model.nodes[2].added_mass = NodalMass(ux=10_000.0, uy=5_000.0, **bad_kw)
         with pytest.raises(ValueError, match="2D model"):
-            calculate_mass_source(bad_model, mass_source=ms)
+            calculate_mass_source(bad_model, units="kN, m", mass_source=ms)
 
 
 @pytest.mark.parametrize("d_axis", ["Z", "X"])
@@ -299,10 +299,10 @@ def test_lateral_only_totals_nodal_lumped_masses_shells_and_diaphragms(d_axis: s
     ms_full = MassSource(id="FULL", include_element_mass=True, include_added_mass=True, lateral_only=False, factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)])
     ms_lat = MassSource(id="LAT", include_element_mass=True, include_added_mass=True, lateral_only=True, factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)])
 
-    res_full = calculate_mass_source(model, mass_source=ms_full)
-    res_lat = calculate_mass_source(model, mass_source=ms_lat)
-    lump_full = nodal_lumped_masses(model, res_full)
-    lump_lat = nodal_lumped_masses(model, res_lat)
+    res_full = calculate_mass_source(model, units="kN, m", mass_source=ms_full)
+    res_lat = calculate_mass_source(model, units="kN, m", mass_source=ms_lat)
+    lump_full = nodal_lumped_masses(model, res_full, units="kN, m")
+    lump_lat = nodal_lumped_masses(model, res_lat, units="kN, m")
 
     assert res_lat.total_mass["Z"] == 0.0
     assert res_lat.total_mass["X"] == res_full.total_mass["X"]
@@ -335,7 +335,7 @@ def test_lateral_only_2d_zeroes_uy_half_masses_and_preserves_wx():
     model = StructuralModel(
         dimension="2D",
         vertical_axis="Y",
-        units="kN, m",
+
         nodes=[
             Node(id="1", x=0.0, y=0.0),
             Node(id="2", x=6.0, y=0.0),
@@ -355,10 +355,10 @@ def test_lateral_only_2d_zeroes_uy_half_masses_and_preserves_wx():
     )
     ms_full = MassSource(id="F", include_element_mass=True, include_added_mass=True, lateral_only=False)
     ms_lat = MassSource(id="L", include_element_mass=True, include_added_mass=True, lateral_only=True)
-    res_full = calculate_mass_source(model, mass_source=ms_full)
-    res_lat = calculate_mass_source(model, mass_source=ms_lat)
-    lump_full = nodal_lumped_masses(model, res_full)
-    lump_lat = nodal_lumped_masses(model, res_lat)
+    res_full = calculate_mass_source(model, units="kN, m", mass_source=ms_full)
+    res_lat = calculate_mass_source(model, units="kN, m", mass_source=ms_lat)
+    lump_full = nodal_lumped_masses(model, res_full, units="kN, m")
+    lump_lat = nodal_lumped_masses(model, res_lat, units="kN, m")
 
     assert res_lat.total_mass["Y"] == 0.0
     assert res_lat.total_mass["X"] == res_full.total_mass["X"]
@@ -422,7 +422,7 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=nodes,
         supports=[Support.fixed_3d(nids[(x, y, 0.0)]) for x, y, _, _ in s1_masses],
         materials=[massless],
@@ -511,7 +511,7 @@ def test_stability_coefficient_uses_vertical_load_px_not_directional_w():
 def test_flat_shell_slab_at_z0_detected_as_3d_z_vertical():
     """A flat shell slab at z=0 with dimension=None and vertical_axis=None is 3D with Z vertical."""
     model = StructuralModel(
-        units="kN, m",
+
         nodes=[
             Node(id="1", x=0.0, y=0.0, z=0.0),
             Node(id="2", x=4.0, y=0.0, z=0.0),
@@ -525,7 +525,7 @@ def test_flat_shell_slab_at_z0_detected_as_3d_z_vertical():
         shell_elements=[ShellElement(id="S1", node_ids=["1", "2", "3", "4"], section_id="SLAB")],
     )
     m_total = 24.0 * 0.2 * 16.0 / G
-    res_full = calculate_mass_source(model, MassSource(include_element_mass=True, lateral_only=False))
+    res_full = calculate_mass_source(model, MassSource(include_element_mass=True, lateral_only=False), units="kN, m")
     assert set(res_full.total_seismic_weight) == {"X", "Y"}
     assert res_full.above_base_seismic_weight is False
     assert any("12.7.2" in m and "above the base" in m for m in res_full.messages)
@@ -533,7 +533,7 @@ def test_flat_shell_slab_at_z0_detected_as_3d_z_vertical():
     for nid in ("1", "2", "3", "4"):
         assert res_full.nodal_masses[nid] == pytest.approx((0.25 * m_total, 0.25 * m_total, 0.25 * m_total), rel=gamma(16))
 
-    res_lat = calculate_mass_source(model, MassSource(include_element_mass=True, lateral_only=True))
+    res_lat = calculate_mass_source(model, MassSource(include_element_mass=True, lateral_only=True), units="kN, m")
     assert set(res_lat.total_seismic_weight) == {"X", "Y"}
     assert res_lat.above_base_seismic_weight is False
     assert any("12.7.2" in m and "above the base" in m for m in res_lat.messages)
@@ -547,7 +547,7 @@ def test_single_elevation_fallback_reports_message_and_elf_refuses():
     fallback in messages (never silent) and LoadGenerator.apply_lateral_seismic refuses the model."""
     multi_story = _two_story_3d_building()
     msgs_ok: list[str] = []
-    res_ok = calculate_mass_source(multi_story, messages=msgs_ok)
+    res_ok = calculate_mass_source(multi_story, units="kN, m", mass_source=MassSource(include_element_mass=True, include_added_mass=True), messages=msgs_ok)
     assert res_ok.above_base_seismic_weight is True
     assert not any("falls back to whole-model horizontal mass" in m for m in res_ok.messages)
 
@@ -555,7 +555,7 @@ def test_single_elevation_fallback_reports_message_and_elf_refuses():
     flat_2d = StructuralModel(
         dimension="2D",
         vertical_axis="Y",
-        units="kN, m",
+
         nodes=[
             Node(id="1", x=0.0, y=0.0),
             Node(id="2", x=4.0, y=0.0, added_mass=NodalMass(ux=5_000.0, uy=5_000.0)),
@@ -565,14 +565,14 @@ def test_single_elevation_fallback_reports_message_and_elf_refuses():
         sections=[RectangularSection(id="S", material_id="C", b=0.4, h=0.4)],
         elements=[BeamElement(id="B1", start_node="1", end_node="2", section_id="S")],
     )
-    res_flat = calculate_mass_source(flat_2d)
+    res_flat = calculate_mass_source(flat_2d, units="kN, m", mass_source=MassSource(include_element_mass=True, include_added_mass=True))
     assert res_flat.above_base_seismic_weight is False
     assert res_flat.total_seismic_weight["X"] == pytest.approx(res_flat.total_mass["X"] * G, rel=gamma(4))
     assert any("12.7.2" in m and "falls back to whole-model horizontal mass" in m for m in res_flat.messages)
 
     # Also verify message is emitted on repeated calls and when caller supplies messages list
     caller_msgs: list[str] = []
-    calculate_mass_source(flat_2d, messages=caller_msgs)
+    calculate_mass_source(flat_2d, units="kN, m", mass_source=MassSource(include_element_mass=True, include_added_mass=True), messages=caller_msgs)
     assert any("12.7.2" in m and "falls back to whole-model horizontal mass" in m for m in caller_msgs)
 
     from helpers import make_seismic_criteria

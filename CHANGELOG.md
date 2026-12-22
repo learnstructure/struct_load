@@ -6,6 +6,15 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed — D27 S1, 21 December 2026 (schema 3.0.0)
+
+- Self-weight, mass source and generator functions take units from the project. A bare model needs `units=`.
+- The seismic weight needs a named mass source or the stated §12.7.2 selection.
+- Area loads are read from load patterns only (`StructuralModel.area_loads` is removed).
+- A response spectrum run uses the mass source of its modal case.
+- `tests/fixtures/equal_mass_baseline.json` holds rebuilt 3.0.0 projects. The expected results are unchanged.
+- The examples use the new API.
+
 ### Added — C32, 20 December 2026 (D25 stage 2)
 
 - Exported `STRENGTH_ENVELOPE_ID = "ENV_STRENGTH"` from `struct_load.engine.generated_combinations` and `struct_load` (C32 correction B4).

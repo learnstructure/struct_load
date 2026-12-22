@@ -140,7 +140,7 @@ def test_lateral_only_mass_source_puts_shell_mass_on_horizontal_dofs():
 
 def test_story_seismic_weight_includes_shells():
     project = building()
-    weights = LoadGenerator().calculate_model_seismic_weight(project.model, elevations=[0.0, 3.0])
+    weights = LoadGenerator(units=project.units).calculate_model_seismic_weight(project.model, elevations=[0.0, 3.0])
     sdl = 1.5 * 12.0  # the SDL case counts at 100 % (ASCE 7-22 §12.7.2)
     assert math.isclose(weights["X"][1], SLAB_W + WALL_W / 2 + COL_W / 2 + sdl, abs_tol=0.011)
     assert math.isclose(sum(weights["X"]), SLAB_W + WALL_W + COL_W + sdl, abs_tol=0.02)
@@ -151,7 +151,7 @@ def test_story_seismic_weight_counts_shell_self_weight_once():
     project = building()
     apply_self_weight(project)
     project.model.load_cases[0].self_weight_multiplier = 0.0
-    weights = LoadGenerator().calculate_model_seismic_weight(project.model, elevations=[0.0, 3.0])
+    weights = LoadGenerator(units=project.units).calculate_model_seismic_weight(project.model, elevations=[0.0, 3.0])
     assert math.isclose(sum(weights["X"]), SLAB_W + WALL_W + COL_W + 1.5 * 12.0, abs_tol=0.02)
     assert weights["Y"] == weights["X"]
 
@@ -225,7 +225,7 @@ def test_listed_weight_released_end_and_stored_copies():
     restored = Project.model_validate_json(project.model_dump_json())
     ms = MassSource(include_element_mass=False, include_added_mass=False,
                     factors=[MassSourceFactor(load_case_id="DEAD", factor=1)])
-    result = calculate_mass_source(restored, ms)
+    result = calculate_mass_source(restored, ms, units="kN, m")
     mass = (1.2 * 24 * 0.25 * 0.5 + 2) * 6 / 9.80665
     assert result.nodal_masses[1] == pytest.approx([mass * 5 / 8] * 3)
     assert result.nodal_masses[2] == pytest.approx([mass * 3 / 8] * 3)

@@ -1,7 +1,7 @@
 """Equal nodal masses give the mass-source and seismic-weight results recorded before the directional-mass change
 (struct_core/DIRECTIONAL_MASS_PLAN.md, M0 baseline, tests/fixtures/equal_mass_baseline.json).
 
-The fixture holds the projects in the former schema (one translational mass m and one rotational inertia i per node).
+The fixture holds the projects in schema 3.0.0 with explicit directional masses.
 
 1. 3D: the former models, rebuilt with ux = uy = uz = m and rx = ry = rz = i on every node, give the fixture's
    results per horizontal direction (D4 Rule R1: total_seismic_weight, total_mass, story_masses, story_weights,
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from struct_core import Project
-
+from struct_core import MassSource, Project
 from struct_load import LoadGenerator, SeismicParameters
 from struct_load.engine.mass_source import calculate_mass_source, nodal_lumped_masses
 
@@ -44,8 +44,7 @@ def rebuild(project_json: dict, *, new_schema_rules: bool) -> Project:
     zeroed = {nid: _OUT_OF_PLANE[d.get("axis", "Z")] for d in model.get("diaphragms", [])
               for nid in d["node_ids"] if nid not in connected}
     for n in model["nodes"]:
-        m, i = float(n.pop("mass")), float(n.pop("inertia"))
-        am = {"ux": m, "uy": m, "uz": m, "rx": i, "ry": i, "rz": i}
+        am = n["added_mass"]
         if new_schema_rules:
             for c in (("uz", "rx", "ry") if is_2d else zeroed.get(n["id"], ())):
                 am[c] = 0.0
@@ -55,11 +54,9 @@ def rebuild(project_json: dict, *, new_schema_rules: bool) -> Project:
 
 def load_results(p: Project) -> dict:
     out = {}
-    for ms_label, ms in (("default", None), ("model_mass_source", p.model.mass_source),
-                         ("lateral_only", p.model.mass_source.model_copy(update={"lateral_only": True}))):
+    for ms_label, ms in (("default", MassSource(include_element_mass=True, include_added_mass=True)), ("model_mass_source", p.model.mass_sources[0]),
+                         ("lateral_only", p.model.mass_sources[0].model_copy(update={"lateral_only": True}))):
         q = copy.deepcopy(p)
-        if ms is None:
-            q.model.mass_source = None
         r = calculate_mass_source(q, mass_source=ms)
         out[ms_label] = {
             "nodal_masses": {str(k): list(v) for k, v in r.nodal_masses.items()},
@@ -75,7 +72,7 @@ def load_results(p: Project) -> dict:
             "nodal_lumped_masses": {str(k): list(v) for k, v in nodal_lumped_masses(q, r).items()},
             "expected_to_change": ms_label == "lateral_only",
         }
-    gen = LoadGenerator()
+    gen = LoadGenerator(units=p.units)
     elevs = [float(s.elevation) for s in p.model.stories]
     out["calculate_model_seismic_weight"] = gen.calculate_model_seismic_weight(copy.deepcopy(p.model), elevs)
     from helpers import make_seismic_criteria
@@ -83,7 +80,7 @@ def load_results(p: Project) -> dict:
     dirs = ("x", "y") if p.model.dimension == "3D" else ("x",)
     q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
     cases, sres = gen.apply_lateral_seismic(
-        q, direction="both" if p.model.dimension == "3D" else "X", mass_source=q.model.mass_source)
+        q, direction="both" if p.model.dimension == "3D" else "X", mass_source=q.model.mass_sources[0])
     cases = cases if isinstance(cases, list) else [cases]
     if isinstance(sres, dict):
         res_payload = {
@@ -195,12 +192,12 @@ def test_total_seismic_weight_equals_sum_of_elf_story_weights(name):
 
     from helpers import make_seismic_criteria
     p = rebuild(BASELINE["projects"][name], new_schema_rules=True)
-    r = calculate_mass_source(p, mass_source=p.model.mass_source)
-    gen = LoadGenerator()
+    r = calculate_mass_source(p, mass_source=p.model.mass_sources[0])
+    gen = LoadGenerator(units=p.units)
     q = copy.deepcopy(p)
     dirs = ("x", "y") if not is_2d else ("x",)
     q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
-    _, sres = gen.apply_lateral_seismic(q, direction="both" if not is_2d else "X", mass_source=q.model.mass_source)
+    _, sres = gen.apply_lateral_seismic(q, direction="both" if not is_2d else "X", mass_source=q.model.mass_sources[0])
     n_stories = len(p.model.stories)
 
     for d in exp_dims:

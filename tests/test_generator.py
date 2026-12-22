@@ -227,7 +227,7 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
-        units="kN, m",
+
         nodes=[
             Node(id="1", x=0.0, y=0.0, z=0.0),
             Node(id="2", x=6.0, y=0.0, z=0.0),
@@ -265,7 +265,7 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
     expected = 13.44 + 21.60 + 60.00
     assert w_stories == {"X": [pytest.approx(expected, rel=1e-6)], "Y": [pytest.approx(expected, rel=1e-6)]}
 
-    ms = create_asce7_mass_source(model, include_element_mass=True)
+    ms = create_asce7_mass_source(model, units="kN, m", include_element_mass=True)
     ms_res = calculate_mass_source(model, mass_source=ms, units="kN, m", base_elevation=0.0)
     assert ms_res.story_weights["X"][3.5] == pytest.approx(expected, rel=1e-6)
     assert ms_res.total_seismic_weight["X"] == pytest.approx(expected, rel=1e-6)
@@ -276,4 +276,3 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
     apply_self_weight(model_mat, target_case_id="DEAD", units="kN, m")
     w_mat = gen.calculate_model_seismic_weight(model_mat, [3.5], base_elevation=0.0)
     assert w_mat == {"X": [pytest.approx(expected, rel=1e-6)], "Y": [pytest.approx(expected, rel=1e-6)]}
-

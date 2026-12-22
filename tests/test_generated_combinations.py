@@ -75,13 +75,12 @@ def test_manual_id_equal_to_a_generated_id_is_refused_before_any_change(manual_i
     assert gen.combination_merge is None
 
 
-def test_project_saved_before_the_marker_is_refused_with_the_clash_list():
+def test_manual_combinations_are_refused_with_the_clash_list():
     project = _typed_project(LoadCase(id="DEAD", load_type="dead"), LoadCase(id="LIVE", load_type="live"))
     LoadGenerator(units="kN, m").generate_combinations(project)
-    saved = project.model_dump(mode="json")
-    for comb in saved["model"]["load_combinations"]:
-        comb.pop("generated_by", None)  # a file written before LoadCombination.generated_by existed
-    reopened = Project.model_validate(saved)
+    reopened = project.model_copy(deep=True)
+    for comb in reopened.model.load_combinations:
+        comb.generated_by = None
     old_ids = [str(c.id) for c in reopened.model.load_combinations]
     assert len(old_ids) >= 2 and all(c.generated_by is None for c in reopened.model.load_combinations)
 
