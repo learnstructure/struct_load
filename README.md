@@ -70,16 +70,16 @@ The load-to-mass calculation also uses effective bending and shear properties.
     - Dead load and self-weight (`dead`, `super_dead`): 100% ($1.0D$).
     - Storage live load (`storage_live`): minimum 25% ($0.25 L_{\text{storage}}$, Section 12.7.2 Item 1). General floor live load (`live`) is not part of W.
     - Partition load (`partition`): 100% of actual or minimum code partition allowance ($10\text{ psf}$ / $0.48\text{ kPa}$, Item 2).
-    - Permanent operating equipment: 100% ($1.0$, Item 3); no load type, so only the patterns given in `equipment_case_ids`.
+    - Permanent operating equipment: 100% ($1.0$, Item 3); no load type, so only the patterns given in `equipment_pattern_ids`.
     - Snow load (`snow`): 15% included only when flat roof snow load $P_f > 45\text{ psf}$ ($2.16\text{ kN/m}^2$, Item 4).
-    - Roof gardens: 100% ($1.0$, Item 5); no load type, so only the patterns given in `roof_garden_case_ids`.
+    - Roof gardens: 100% ($1.0$, Item 5); no load type, so only the patterns given in `roof_garden_pattern_ids`.
     - Fluids and bulk material (`fluid`): 100% ($1.0$, Item 6).
-  - Commercial-grade mass source evaluation converting load cases into inertial mass ($m = \sum c_i W_i / g$). With element mass off, each listed pattern contributes its factored gravity loads, including assigned frame and shell self-weight plus `self_weight_multiplier` times element weight. With element mass on, member mass comes from density and the pattern contributes only its other loads. Generated copies marked `self_weight_origin="multiplier"` describe the multiplier and add no separate load.
+  - Commercial-grade mass source evaluation converting load patterns into inertial mass ($m = \sum c_i W_i / g$). With element mass off, each listed pattern contributes its factored gravity loads, including assigned frame and shell self-weight plus `self_weight_multiplier` times element weight. With element mass on, member mass comes from density and the pattern contributes only its other loads. Generated copies marked `self_weight_origin="multiplier"` describe the multiplier and add no separate load.
   - `generate_combinations` applies the dead-load factor to every dead-type case (e.g. `DEAD` and `SuperDead`).
   - Use `fluid` for F with defined pressure and maximum height (ASCE 7-22 §2.2, p. 7). Groundwater and bulk material pressure belong to H. For strength, F takes 1.4 in 1a, 1.2 in 2a–4a and 6, and 0.9 in 7. For ASD it takes 1.0 in 1a–6a, 8 and 9, and 0.6 in 10. Wind uplift 5a and 7a respectively exclude F (§§2.3.1, 2.3.6, 2.4.1, 2.4.5, pp. 7–9). The vertical seismic effect applies to D alone (§12.4.2.2, p. 122).
   - Define combinations manually for H after assessing whether each effect adds or resists and whether it is permanent. For T assess adverse effects, uncertainty and concurrence (§§2.3.4, 2.4.4). For `other`, assign the correct type or obtain the required approval for nonspecified loads (§2.3.5).
   - `patterns_outside_combinations(model)` returns `missing` and `mass_only` ID lists. Both are empty until combinations exist. Every nonzero factor in every stored combination counts, including child combinations. Assigned loads, positive self-weight and generated loads count even before analysis.
-  - Supports frame self-masses ($\rho \cdot A \cdot L$), shell self-masses and `ShellLoad` pressures (lumped to corner nodes via `struct_core.geometry.shell_corner_weights`, CSI §10.11), assigned nodal added masses (`Node.added_mass`, six directional components: `ux`, `uy`, `uz`, `rx`, `ry`, `rz`), and load case forces (point loads, distributed loads, area loads, shell loads). Gravity and roof load generators (`apply_gravity_loads`, `apply_roof_loads`, `distribute_area_loads_to_beams`) apply to frame beams only, not shell elements.
+  - Supports frame self-masses ($\rho \cdot A \cdot L$), shell self-masses and `ShellLoad` pressures (lumped to corner nodes via `struct_core.geometry.shell_corner_weights`, CSI §10.11), assigned nodal added masses (`Node.added_mass`, six directional components: `ux`, `uy`, `uz`, `rx`, `ry`, `rz`), and load pattern forces (point loads, distributed loads, area loads, shell loads). Gravity and roof load generators (`apply_gravity_loads`, `apply_roof_loads`, `distribute_area_loads_to_beams`) apply to frame beams only, not shell elements.
   - Calculates per-direction above-base seismic weight $W_X, W_Y$, whole-model inertial mass $M_X, M_Y, M_Z$, directional Center of Mass $(X_{cm}, Y_{cm}, Z_{cm})$, and per-direction story masses and weights.
   - `create_asce7_mass_source` builds the §12.7.2 source from pattern load types. Pass that source explicitly to `calculate_mass_source`.
   - Directly consumed by `fem2d` and `fem3d` adapters for modal and response spectrum dynamic analysis.
@@ -95,7 +95,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
 - **ASCE 7-22 Snow & Roof Live Loads**:
   - Chapter 7 roof snow load $p_f = 0.7 C_e C_t p_g$ (Eq. 7.3-1; ASCE 7-22 snow loads are strength-level, so there is no $I_s$), with the low-slope minimum $p_m = \min(p_g, p_{m,\max})$ by Risk Category (Table 7.3-4: 25/30/35/40 psf).
   - `calculate_thermal_factor` computes $C_t$ from Table 7.3-2 (`"unheated"` 1.2, `"freezer"` 1.3, `"greenhouse"` 0.85; p. 61) or Table 7.3-3 for `"heated_unventilated"` roofs (bilinear interpolation in `roof_r_value` and $p_g$, Note a; $C_t = 1.2$ above $R_{\text{roof}} = 50\text{ h}\cdot\text{ft}^2\cdot{}^\circ\text{F/Btu}$ / $8.80\text{ m}^2\cdot\text{K/W}$, Note b; clamped end columns, p. 62). `roof_r_value_unit(units)` returns the table's $R$-value unit (`h·ft²·°F/Btu` for in/ft models, `m²·K/W` for SI).
-  - `LoadGenerator.apply_roof_loads` reads `risk_category` from `Project.seismic_criteria` when stored (refusing mismatches), requires `exposure_factor_ce` and either `thermal_condition` (plus `roof_r_value` for `'heated_unventilated'`) or an explicit `thermal_factor_ct` override, and stores the computed $p_f$ and inputs on `LoadCase.snow_record` (`SnowRecord`).
+  - `LoadGenerator.apply_roof_loads` reads `risk_category` from `Project.seismic_criteria` when stored (refusing mismatches), requires `exposure_factor_ce` and either `thermal_condition` (plus `roof_r_value` for `'heated_unventilated'`) or an explicit `thermal_factor_ct` override, and stores the computed $p_f$ and inputs on `LoadPattern.snow_record` (`SnowRecord`).
   - Section 4.5 minimum roof live load ($L_r = 20 R_1 R_2$, 12–20 psf).
   - Inputs and results are pressures in the model's pressure unit (kPa, psf, ksf, ...), applied specifically to roof level framing beams.
 - **ASCE 7 Wind MWFRS Procedure**:
@@ -111,7 +111,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
   - Supports seismic overstrength $E_{mh} = \Omega_0 Q_E$ (Section 12.4.3); `omega_0` (Table 12.2-1) is required with `include_overstrength=True`.
   - Enforces SDC B vertical seismic effect exemption ($E_v = 0$ per Section 12.4.2.2 Exception 2(a)).
   - Includes ASCE 7-22 Section 12.5.1.2(a) orthogonal seismic combinations ($1.0 E_X \pm 0.3 E_Y$ and $0.3 E_X \pm 1.0 E_Y$).
-  - `LoadGenerator.generate_combinations` reads each pattern's `load_type` and the `direction` (`x` or `y`) of each wind and seismic pattern. It never guesses them from the pattern ID or name: an untyped pattern, or a wind or seismic pattern without a direction, is refused (`check_combination_patterns`).
+  - `LoadGenerator.generate_combinations` reads each pattern's `load_type` and the `direction` (`x` or `y`) of each wind and seismic pattern. It never guesses them from the pattern ID or name: the load type is required by struct_core, and a wind or seismic pattern without a direction is refused (`check_combination_patterns`).
   - Every combination it creates carries `generated_by="combinations"`. A rerun replaces only those and keeps every other combination of the model (defined by the engineer, imported from SAP2000 or ETABS, or saved before the marker existed). A new combination whose ID equals a kept one, compared without letter case, is refused before the model changes. `generator.combination_merge` (`CombinationMerge`) holds the IDs created, replaced, and kept, and `generator.messages` reports the kept and replaced ones.
 
 ---
@@ -158,7 +158,7 @@ roof_cases = generator.apply_roof_loads(
 
 # Apply ASCE 7 seismic ELF lateral loads from Project.seismic_criteria (Section 12.7.2 seismic weight).
 # R, Omega_0, Cd, Ie, and site accelerations come from project.seismic_criteria per direction, and each
-# generated LoadCase stores a typed LoadCase.elf_record (with criteria_hash). TL is needed only above 4 s.
+# generated LoadPattern stores a typed LoadPattern.elf_record (with criteria_hash). TL is needed only above 4 s.
 seismic_cases, elf_res = generator.apply_lateral_seismic(
     project,
     direction="both",
@@ -177,7 +177,7 @@ print(f"Generated {len(combs)} load combinations.")
 ### 2. Panel `AreaLoad` Tributary Distribution
 
 ```python
-from struct_core import AreaLoad, LoadCase
+from struct_core import AreaLoad, LoadPattern
 from struct_load import distribute_area_loads_to_beams
 
 # Define two-way slab pressure over panel nodes [5, 6, 7, 8]
@@ -188,7 +188,7 @@ al = AreaLoad(
     node_ids=[5, 6, 7, 8],
     one_way=False,
 )
-project.model.load_cases.append(LoadCase(id="Live", area_loads=[al]))
+project.model.load_patterns.append(LoadPattern(id="Live", area_loads=[al]))
 
 # Distribute area loads into uniform beam line loads:
 # - One-way panels: uniform tributary strip load (q * L / 2) on perpendicular beams
@@ -291,5 +291,5 @@ python struct_load/examples/run_all.py
 ## Architecture Compliance
 
 - **Inputs**: Reads `struct_core.StructuralModel` (nodes, elements, sections, materials).
-- **Outputs**: Produces standard `struct_core.LoadCase` and `struct_core.LoadCombination` objects.
+- **Outputs**: Produces standard `struct_core.LoadPattern` and `struct_core.LoadCombination` objects.
 - **No Solver Logic**: Does not solve stiffness matrices or check rebar; strictly handles load determination.

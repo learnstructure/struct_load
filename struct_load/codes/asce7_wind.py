@@ -86,7 +86,7 @@ def calculate_kz(z: float, exposure: str = "B", *, units: Union[str, Any, dict])
     """
     from struct_core import parse_units, conversion_factor, Units
     active_units = parse_units(units)
-    z_m = z * conversion_factor(active_units, Units(force="kN", length="m"), "length")
+    z_m = z * conversion_factor(active_units, parse_units("kN, m"), "length")
 
     exp = exposure.upper().strip()
     if exp not in _EXPOSURE_CONSTANTS:

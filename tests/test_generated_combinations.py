@@ -7,30 +7,30 @@ Expected factors are those of ASCE 7-22 §2.3.1 combinations 1 and 2 (1.4D; 1.2D
 """
 
 import pytest
-from struct_core import LoadCase, LoadCaseFactor, LoadCombination, Project
+from struct_core import LoadPattern, CombinationFactor, LoadCombination, Project
 
 from helpers import make_seismic_criteria
 from struct_load.generator import LoadGenerator
 from test_generator import _build_test_frame
 
 
-def _typed_project(*cases: LoadCase) -> Project:
+def _typed_project(*cases: LoadPattern) -> Project:
     project = _build_test_frame()
-    project.model.load_cases = list(cases)
+    project.model.load_patterns = list(cases)
     return project
 
 
 def _factors(comb: LoadCombination) -> dict:
-    return {f.load_case_id: f.factor for f in comb.factors}
+    return {f.case_id: f.factor for f in comb.factors}
 
 
 def _manual(cid: str) -> LoadCombination:
-    return LoadCombination(id=cid, factors=[LoadCaseFactor(load_case_id="DEAD", factor=1.0),
-                                            LoadCaseFactor(load_case_id="LIVE", factor=1.0)], kind="service")
+    return LoadCombination(id=cid, factors=[CombinationFactor(case_id="DEAD", factor=1.0),
+                                            CombinationFactor(case_id="LIVE", factor=1.0)], kind="service")
 
 
 def test_manual_combination_survives_and_rerun_replaces_only_generated():
-    project = _typed_project(LoadCase(id="DEAD", load_type="dead"))
+    project = _typed_project(LoadPattern(id="DEAD", load_type="dead"))
     project.model.load_combinations = [_manual("SERV1")]
     gen = LoadGenerator(units="kN, m")
 
@@ -45,7 +45,7 @@ def test_manual_combination_survives_and_rerun_replaces_only_generated():
     assert any("SERV1" in m and "Kept 1" in m for m in gen.messages)
 
     # Second run with a live pattern: the earlier generated combination is replaced, the manual one kept as it was
-    project.model.load_cases.append(LoadCase(id="LIVE", load_type="live"))
+    project.model.load_patterns.append(LoadPattern(id="LIVE", load_type="live"))
     second = gen.generate_combinations(project)
     assert gen.combination_merge.replaced == [str(c.id) for c in first]
     assert gen.combination_merge.kept == ["SERV1"]
@@ -61,7 +61,7 @@ def test_manual_combination_survives_and_rerun_replaces_only_generated():
 
 @pytest.mark.parametrize("manual_id", ["COMB_1.4D", "comb_1.4d"])
 def test_manual_id_equal_to_a_generated_id_is_refused_before_any_change(manual_id):
-    project = _typed_project(LoadCase(id="DEAD", load_type="dead"), LoadCase(id="LIVE", load_type="live"))
+    project = _typed_project(LoadPattern(id="DEAD", load_type="dead"), LoadPattern(id="LIVE", load_type="live"))
     project.model.load_combinations = [_manual(manual_id), _manual("SERV2")]
     before = [c.model_copy(deep=True) for c in project.model.load_combinations]
     gen = LoadGenerator(units="kN, m")
@@ -76,7 +76,7 @@ def test_manual_id_equal_to_a_generated_id_is_refused_before_any_change(manual_i
 
 
 def test_manual_combinations_are_refused_with_the_clash_list():
-    project = _typed_project(LoadCase(id="DEAD", load_type="dead"), LoadCase(id="LIVE", load_type="live"))
+    project = _typed_project(LoadPattern(id="DEAD", load_type="dead"), LoadPattern(id="LIVE", load_type="live"))
     LoadGenerator(units="kN, m").generate_combinations(project)
     reopened = project.model_copy(deep=True)
     for comb in reopened.model.load_combinations:
@@ -91,23 +91,19 @@ def test_manual_combinations_are_refused_with_the_clash_list():
     assert [str(c.id) for c in reopened.model.load_combinations] == old_ids
 
 
-def test_untyped_pattern_is_refused_not_guessed_from_its_id():
-    project = _typed_project(LoadCase(id="DEAD"), LoadCase(id="LIVE", load_type="live"))
-    with pytest.raises(ValueError, match=r"without a load_type: \['DEAD'\]") as exc:
-        LoadGenerator(units="kN, m").generate_combinations(project)
-    msg = str(exc.value)
-    assert "set_load_pattern_types" in msg and "Loads → Load Patterns…" in msg
-    assert "Model > Load Patterns" not in msg
-    assert project.model.load_combinations == []
+def test_a_pattern_cannot_exist_without_a_load_type():
+    """D27 S2: load_type is required, so no pattern reaches the generator untyped and none is guessed from its ID."""
+    with pytest.raises(ValueError, match="load_type"):
+        LoadPattern(id="DEAD")
 
 
 @pytest.mark.parametrize("lateral", [
-    LoadCase(id="EQ_Y", load_type="seismic"),
-    LoadCase(id="Wind_Y", load_type="wind"),
-    LoadCase(id="EQ_Y_ECC", load_type="seismic", eccentricity_ratio=0.05, eccentricity_axis="x", eccentricity_sign=1),
+    LoadPattern(id="EQ_Y", load_type="seismic"),
+    LoadPattern(id="Wind_Y", load_type="wind"),
+    LoadPattern(id="EQ_Y_ECC", load_type="seismic", eccentricity_ratio=0.05, eccentricity_axis="x", eccentricity_sign=1),
 ])
 def test_wind_or_seismic_pattern_without_direction_is_refused(lateral):
-    project = _typed_project(LoadCase(id="DEAD", load_type="dead"), lateral)
+    project = _typed_project(LoadPattern(id="DEAD", load_type="dead"), lateral)
     project.seismic_criteria = make_seismic_criteria()
     with pytest.raises(ValueError, match=f"without a direction 'x' or 'y': \\['{lateral.id} ") as exc:
         LoadGenerator(units="kN, m").generate_combinations(project, include_eccentric_seismic=True)

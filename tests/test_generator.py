@@ -18,16 +18,16 @@ from struct_load.generator import LoadGenerator
 
 @pytest.mark.parametrize("method", ["LRFD", "ASD"])
 def test_c26_fluid(method):
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
     p = _build_test_frame()
-    p.model.load_cases = [LoadCase(id="D", load_type="dead"), LoadCase(id="Tank", load_type="fluid"),
-                          LoadCase(id="Pipe", load_type="fluid"), LoadCase(id="L", load_type="live"),
-                          LoadCase(id="W", load_type="wind", direction="x")]
+    p.model.load_patterns = [LoadPattern(id="D", load_type="dead"), LoadPattern(id="Tank", load_type="fluid"),
+                          LoadPattern(id="Pipe", load_type="fluid"), LoadPattern(id="L", load_type="live"),
+                          LoadPattern(id="W", load_type="wind", direction="x")]
     combos = LoadGenerator(units="kN, m").generate_combinations(p, design_method=method)
     for combo in combos:
         if combo.combination_type != "linear_add":
             continue
-        factors = {f.load_case_id: f.factor for f in combo.factors}
+        factors = {f.case_id: f.factor for f in combo.factors}
         # ASCE 7-22 pp. 7–9. No F in 5a (strength) or 7a (ASD).
         if factors["D"] < 1:
             assert "Tank" not in factors and "Pipe" not in factors
@@ -41,18 +41,18 @@ def test_c26_fluid(method):
 def test_c26_seismic_fluid(method, expected):
     from struct_load import generate_asce7_combinations
     combos = generate_asce7_combinations(dead_case_id="D", seismic_case_id="EQ", sds=1., rho=1.,
-                                         fluid_case_ids=["Tank"], design_method=method)
+                                         fluid_pattern_ids=["Tank"], design_method=method)
     # §12.4.2.2, p. 122: E_v = 0.2D here. Only D takes the vertical seismic term.
-    rows = [{f.load_case_id: f.factor for f in c.factors} for c in combos]
+    rows = [{f.case_id: f.factor for f in c.factors} for c in combos]
     assert {r["D"]: r["Tank"] for r in rows if "EQ" in r} == expected
 
 
 @pytest.mark.parametrize("method", ["LRFD", "ASD"])
 @pytest.mark.parametrize("kind,clause", [("soil", "2.3.1"), ("temperature", "2.3.4"), ("other", "2.3.5")])
 def test_c26_refusal(method, kind, clause):
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
     p = _build_test_frame()
-    p.model.load_cases = [LoadCase(id="D", load_type="dead"), LoadCase(id="TankWall", load_type=kind)]
+    p.model.load_patterns = [LoadPattern(id="D", load_type="dead"), LoadPattern(id="TankWall", load_type=kind)]
     gen = LoadGenerator(units="kN, m")
     with pytest.raises(ValueError) as error:
         gen.generate_combinations(p, design_method=method)
@@ -61,43 +61,43 @@ def test_c26_refusal(method, kind, clause):
 
 
 def test_c26_partition():
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
     p = _build_test_frame()
-    p.model.load_cases = [LoadCase(id="D", load_type="dead"), LoadCase(id="Walls", load_type="partition")]
+    p.model.load_patterns = [LoadPattern(id="D", load_type="dead"), LoadPattern(id="Walls", load_type="partition")]
     gen = LoadGenerator(units="kN, m")
     combos = gen.generate_combinations(p)
-    assert all(f.load_case_id != "Walls" for c in combos for f in c.factors)
+    assert all(f.case_id != "Walls" for c in combos for f in c.factors)
     assert "Walls" in gen.messages[0]
     assert "mass only (ASCE 7-22 §12.7.2); the §4.3.2 partition allowance belongs in the live load" in gen.messages[0]
 
 
 def test_c26_coverage():
-    from struct_core import (AreaLoad, DistributedLoad, ElementPointLoad, LoadCase, LoadCaseFactor,
+    from struct_core import (AreaLoad, DistributedLoad, ElementPointLoad, LoadPattern, CombinationFactor,
                              LoadCombination, PointLoad, ShellLoad)
     from struct_load import patterns_outside_combinations
     m = _build_test_frame().model
     loads = [PointLoad(node_id=2, fy=-1., generated_by="gravity")]
-    m.load_cases = [LoadCase(id="A", load_type="live", point_loads=loads),
-                    LoadCase(id="Empty", load_type="live"),
-                    LoadCase(id="Walls", load_type="partition", point_loads=loads),
-                    LoadCase(id="Weight", load_type="dead", self_weight_multiplier=1.),
-                    LoadCase(id="New", load_type="live", point_loads=loads),
-                    LoadCase(id="Beam", element_loads=[DistributedLoad(element_id=2, wy=-2.)]),
-                    LoadCase(id="Point", element_point_loads=[ElementPointLoad(element_id=2, fy=-1.)]),
-                    LoadCase(id="Panel", area_loads=[AreaLoad(pressure=1., load_type="live", node_ids=[1, 2, 3, 4])]),
-                    LoadCase(id="Shell", shell_loads=[ShellLoad(element_ids=["S1"], pressure=-1., direction="z")]),
-                    LoadCase(id="Auto", load_type="wind", direction="x", auto_load="ASCE 7-22")]
+    m.load_patterns = [LoadPattern(id="A", load_type="live", point_loads=loads),
+                    LoadPattern(id="Empty", load_type="live"),
+                    LoadPattern(id="Walls", load_type="partition", point_loads=loads),
+                    LoadPattern(id="Weight", load_type="dead", self_weight_multiplier=1.),
+                    LoadPattern(id="New", load_type="live", point_loads=loads),
+                    LoadPattern(id="Beam", load_type="other", element_loads=[DistributedLoad(element_id=2, wy=-2.)]),
+                    LoadPattern(id="Point", load_type="other", element_point_loads=[ElementPointLoad(element_id=2, fy=-1.)]),
+                    LoadPattern(id="Panel", load_type="live", area_loads=[AreaLoad(pressure=1., load_type="live", node_ids=[1, 2, 3, 4])]),
+                    LoadPattern(id="Shell", load_type="other", shell_loads=[ShellLoad(element_ids=["S1"], pressure=-1., direction="z")]),
+                    LoadPattern(id="Auto", load_type="wind", direction="x", auto_load="ASCE 7-22")]
     assert not patterns_outside_combinations(m).missing
-    m.load_combinations = [LoadCombination(id="Outer", factors=[LoadCaseFactor(load_case_id="Inner")]),
-                           LoadCombination(id="Inner", factors=[LoadCaseFactor(load_case_id="A"),
-                                                                LoadCaseFactor(load_case_id="New", factor=0.)])]
+    m.load_combinations = [LoadCombination(id="Outer", factors=[CombinationFactor(case_id="Inner")]),
+                           LoadCombination(id="Inner", factors=[CombinationFactor(case_id="A"),
+                                                                CombinationFactor(case_id="New", factor=0.)])]
     report = patterns_outside_combinations(m)
     assert report.missing == ["Weight", "New", "Beam", "Point", "Panel", "Shell", "Auto"]
     assert report.mass_only == ["Walls"]
 
 
 def test_c22_combination_terms():
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
     from struct_core.structural_model.loads import VALID_LOAD_TYPES
     from struct_load import combination_term
 
@@ -106,9 +106,9 @@ def test_c22_combination_terms():
                 "partition": None, "soil": None, "fluid": "F", "temperature": None, "other": None}
     assert set(expected) == set(VALID_LOAD_TYPES)
     for kind, term in expected.items():
-        assert combination_term(LoadCase(id="Dead", load_type=kind)) == term
-    with pytest.raises(ValueError, match="Live"):
-        combination_term(LoadCase(id="Live"))
+        assert combination_term(LoadPattern(id="Dead", load_type=kind)) == term
+    with pytest.raises(ValueError, match="load_type"):
+        LoadPattern(id="Live")
 
 
 def _build_test_frame():
@@ -128,7 +128,7 @@ def _build_test_frame():
     ]
     supports = [Support.fixed(node_id=1), Support.fixed(node_id=4)]
     model = StructuralModel(nodes=nodes, materials=[mat], sections=[sec_beam, sec_col], elements=elements, supports=supports)
-    return Project(model=model)
+    return Project(units="kN, m", model=model)
 
 
 def test_load_generator_gravity_and_combinations():
@@ -146,7 +146,7 @@ def test_load_generator_gravity_and_combinations():
     assert dead_case.id == "Dead"
     assert live_case.id == "Live"
     # Office floors carry a partition allowance: the partition weight case feeds the seismic weight
-    assert [lc.id for lc in project.model.load_cases] == ["Dead", "Live", "PartitionWeight"]
+    assert [lc.id for lc in project.model.load_patterns] == ["Dead", "Live", "PartitionWeight"]
 
     # Beam 2 carries SDL and self-weight as separate entries; only the self-weight entry is flagged
     b2_dead = [l for l in dead_case.element_loads if l.element_id == 2]
@@ -179,33 +179,33 @@ def test_load_generator_gravity_and_combinations():
 
 def test_generate_combinations_factors_every_dead_case():
     """Models with separate self-weight and superimposed dead cases get the dead factor on both."""
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
 
     project = _build_test_frame()
-    project.model.load_cases = [
-        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
-        LoadCase(id="SuperDead", load_type="super_dead"),
-        LoadCase(id="LIVE", load_type="live"),
+    project.model.load_patterns = [
+        LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
+        LoadPattern(id="SuperDead", load_type="super_dead"),
+        LoadPattern(id="LIVE", load_type="live"),
     ]
     combs = LoadGenerator(units="kN, m").generate_combinations(project)
-    by_id = {c.id: {f.load_case_id: f.factor for f in c.factors} for c in combs}
+    by_id = {c.id: {f.case_id: f.factor for f in c.factors} for c in combs}
     assert by_id["COMB_1.4D"] == {"DEAD": 1.4, "SuperDead": 1.4}
     assert by_id["COMB_1.2D+1.6L"] == {"DEAD": 1.2, "SuperDead": 1.2, "LIVE": 1.6}
 
 
-def test_generate_combinations_reports_omitted_load_cases():
+def test_generate_combinations_reports_omitted_load_patterns():
     """Load cases left out of generated combinations (partition or duplicates) are
     reported in LoadGenerator.messages with their ID, type, and reason."""
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
 
     project = _build_test_frame()
-    project.model.load_cases = [
-        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
-        LoadCase(id="LIVE", load_type="live"),
-        LoadCase(id="FLUID", load_type="fluid"),
-        LoadCase(id="PartitionWeight", load_type="partition"),
-        LoadCase(id="WX1", load_type="wind", direction="X"),
-        LoadCase(id="WX2", load_type="wind", direction="X"),
+    project.model.load_patterns = [
+        LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
+        LoadPattern(id="LIVE", load_type="live"),
+        LoadPattern(id="FLUID", load_type="fluid"),
+        LoadPattern(id="PartitionWeight", load_type="partition"),
+        LoadPattern(id="WX1", load_type="wind", direction="x"),
+        LoadPattern(id="WX2", load_type="wind", direction="x"),
     ]
     gen = LoadGenerator(units="kN, m")
     combs = gen.generate_combinations(project)
@@ -221,7 +221,7 @@ def test_generate_combinations_reports_omitted_load_cases():
 
 def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead():
     """Superimposed dead loads (is_self_weight=False) on beams must not suppress beam self-weight."""
-    from struct_core import DistributedLoad, LoadCase, Story
+    from struct_core import DistributedLoad, LoadPattern, Story
     from struct_load import apply_self_weight, calculate_mass_source, create_asce7_mass_source
 
     model = StructuralModel(
@@ -247,9 +247,9 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
         ],
         base_elevation=0.0,
         stories=[Story(name="Roof", elevation=3.5)],
-        load_cases=[
-            LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
-            LoadCase(
+        load_patterns=[
+            LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
+            LoadPattern(
                 id="SuperDead",
                 load_type="super_dead",
                 self_weight_multiplier=0.0,
@@ -263,16 +263,16 @@ def test_calculate_model_seismic_weight_includes_beam_self_weight_with_superdead
     # 1 beam self-weight: 24.0 * 0.15 * 6.0 = 21.60 kN
     # SuperDead on beam: 10.0 * 6.0 = 60.00 kN -> total = 95.04 kN
     expected = 13.44 + 21.60 + 60.00
-    assert w_stories == {"X": [pytest.approx(expected, rel=1e-6)], "Y": [pytest.approx(expected, rel=1e-6)]}
+    assert w_stories == {"x": [pytest.approx(expected, rel=1e-6)], "y": [pytest.approx(expected, rel=1e-6)]}
 
     ms = create_asce7_mass_source(model, units="kN, m", include_element_mass=True)
     ms_res = calculate_mass_source(model, mass_source=ms, units="kN, m", base_elevation=0.0)
-    assert ms_res.story_weights["X"][3.5] == pytest.approx(expected, rel=1e-6)
-    assert ms_res.total_seismic_weight["X"] == pytest.approx(expected, rel=1e-6)
-    assert ms_res.total_mass["X"] * ms_res.gravity_accel == pytest.approx(expected + 13.44, rel=1e-6)
+    assert ms_res.story_weights["x"][3.5] == pytest.approx(expected, rel=1e-6)
+    assert ms_res.total_seismic_weight["x"] == pytest.approx(expected, rel=1e-6)
+    assert ms_res.total_mass["x"] * ms_res.gravity_accel == pytest.approx(expected + 13.44, rel=1e-6)
 
     # Also verify materialized self-weight (is_self_weight=True) is not double-counted
     model_mat = model.model_copy(deep=True)
     apply_self_weight(model_mat, target_case_id="DEAD", units="kN, m")
     w_mat = gen.calculate_model_seismic_weight(model_mat, [3.5], base_elevation=0.0)
-    assert w_mat == {"X": [pytest.approx(expected, rel=1e-6)], "Y": [pytest.approx(expected, rel=1e-6)]}
+    assert w_mat == {"x": [pytest.approx(expected, rel=1e-6)], "y": [pytest.approx(expected, rel=1e-6)]}

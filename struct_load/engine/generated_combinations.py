@@ -19,15 +19,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
-from struct_core import LoadCase, LoadCombination, StructuralModel
+from struct_core import LoadPattern, LoadCombination, StructuralModel
 from .target_patterns import _counts
 
 STRENGTH_ENVELOPE_ID = "ENV_STRENGTH"
 
-_SET_PATTERN = (
-    "Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…; Set Load Types for patterns read "
-    "from a file)."
-)
+_SET_PATTERN = "Set them with set_load_pattern_types (in the studio: Loads → Load Patterns…)."
 
 _REMOVE_COMBINATION = (
     "Delete them in the studio (Loads → Combinations → Define…, Delete), or give them other names in SAP2000 or "
@@ -53,7 +50,7 @@ class CombinationCoverage:
     mass_only: List[str]
 
 
-def pattern_carries_loads(case: LoadCase) -> bool:
+def pattern_carries_loads(case: LoadPattern) -> bool:
     """All assigned load collections, positive self-weight and recorded automatic loads."""
     return bool(_counts(case) or case.elf_record is not None or case.snow_record is not None or case.auto_load)
 
@@ -65,19 +62,19 @@ def patterns_outside_combinations(model: StructuralModel) -> CombinationCoverage
     report = CombinationCoverage([], [])
     if not model.load_combinations:
         return report
-    load_case_ids = {str(case.id) for case in model.load_cases}
+    pattern_ids = {str(case.id) for case in model.load_patterns}
     rsa_case_ids = {
         str(ac.id)
         for ac in (getattr(model, "analysis_cases", None) or [])
         if getattr(ac, "type", None) == "response_spectrum"
     }
     covered = {
-        str(f.load_case_id)
+        str(f.case_id)
         for combo in model.load_combinations
         for f in combo.factors
-        if f.factor != 0 and (str(f.load_case_id) in load_case_ids or str(f.load_case_id) not in rsa_case_ids)
+        if f.factor != 0 and (str(f.case_id) in pattern_ids or str(f.case_id) not in rsa_case_ids)
     }
-    for case in model.load_cases:
+    for case in model.load_patterns:
         if str(case.id) in covered:
             continue
         if pattern_carries_loads(case):
@@ -97,18 +94,16 @@ def check_generated_combination_types(model: StructuralModel) -> None:
                  "define combinations manually with the required approval for nonspecified loads.",
     }
     problems = [f"Pattern {c.id!r} ({c.load_type}): {reasons[c.load_type]}"
-                for c in model.load_cases if c.load_type in reasons]
+                for c in model.load_patterns if c.load_type in reasons]
     if problems:
         raise ValueError(" ".join(problems))
 
 
-def combination_term(lc: LoadCase) -> Optional[str]:
+def combination_term(lc: LoadPattern) -> Optional[str]:
     """ASCE 7-22 §2.3/§2.4 term, or None for types omitted by the generator.
 
     The §4.3.2 allowance is in L. The separate §12.7.2 partition weight is for mass only.
     """
-    if lc.load_type is None:
-        raise ValueError(f"ASCE 7-22 §2.3 / §2.4: load pattern {lc.id!r} needs a load_type. {_SET_PATTERN}")
     if lc.load_type in ("dead", "super_dead"):
         return "D"
     if lc.load_type in ("live", "storage_live"):
@@ -116,44 +111,28 @@ def combination_term(lc: LoadCase) -> Optional[str]:
     return {"roof_live": "Lr", "snow": "S", "wind": "W", "seismic": "E", "fluid": "F"}.get(lc.load_type)
 
 
-def lateral_axis(lc: LoadCase) -> Optional[str]:
-    """'X' or 'Y' from the pattern's ``direction`` (sign ignored); None when it states no horizontal direction."""
-    if lc.direction is None:
-        return None
-    axis = lc.direction.strip().lstrip("+-").upper()
-    return axis if axis in ("X", "Y") else None
-
-
-def untyped_patterns(model: StructuralModel) -> List[str]:
-    """IDs of the load patterns of ``model`` without a ``load_type``."""
-    return [str(lc.id) for lc in model.load_cases if lc.load_type is None]
-
-
 def undirected_lateral_patterns(model: StructuralModel) -> List[str]:
     """IDs of the wind and seismic patterns of ``model`` without a direction 'x' or 'y'."""
-    return [str(lc.id) for lc in model.load_cases if lc.load_type in ("wind", "seismic") and lateral_axis(lc) is None]
+    return [str(lc.id) for lc in model.load_patterns if lc.load_type in ("wind", "seismic") and lc.direction is None]
 
 
 def _pattern_problems(model: StructuralModel, *, need_directions: bool) -> List[str]:
-    """The pattern data the combinations need and ``model`` does not state, one line per kind: patterns without a
-    type and (with ``need_directions``) wind or seismic patterns without a direction 'x' or 'y'. Empty when none."""
-    untyped = untyped_patterns(model)
-    by_id = {str(lc.id): lc for lc in model.load_cases}
+    """The pattern data the combinations need and ``model`` does not state: (with ``need_directions``) wind or seismic
+    patterns without a direction 'x' or 'y'. Empty when none."""
+    by_id = {str(lc.id): lc for lc in model.load_patterns}
     undirected = [
         f"{cid} ({by_id[cid].load_type}, direction {by_id[cid].direction!r})"
         for cid in (undirected_lateral_patterns(model) if need_directions else [])
     ]
     problems = []
-    if untyped:
-        problems.append(f"load patterns without a load_type: {untyped}")
     if undirected:
         problems.append(f"wind or seismic load patterns without a direction 'x' or 'y': {undirected}")
     return problems
 
 
 def check_combination_patterns(model: StructuralModel, *, need_directions: bool) -> None:
-    """Refuse load patterns whose type (and, with ``need_directions``, whose wind or seismic direction) is not
-    stated, before anything changes. All such patterns are listed in one message."""
+    """Refuse (with ``need_directions``) wind or seismic patterns whose direction is not stated, before anything
+    changes. All such patterns are listed in one message."""
     problems = _pattern_problems(model, need_directions=need_directions)
     if problems:
         raise ValueError(

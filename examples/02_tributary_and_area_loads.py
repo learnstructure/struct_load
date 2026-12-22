@@ -21,7 +21,7 @@ from struct_core import (
     AreaLoad,
     BeamElement,
     ElasticMaterial,
-    LoadCase,
+    LoadPattern,
     Node,
     RectangularSection,
     StructuralModel,
@@ -156,12 +156,12 @@ def demo_area_load_distribution_on_model():
         load_type="live",
         one_way=False,
     )
-    live_case = LoadCase(
-        id="Live",
+    live_case = LoadPattern(
+        id="Live", load_type="live",
         name="Occupancy Live Load",
         area_loads=[area_load],
     )
-    model.load_cases.append(live_case)
+    model.load_patterns.append(live_case)
 
     print(f"Model created with {len(model.elements)} elements and 1 AreaLoad (4.0 kPa, two-way).")
     print(f"Elements before area load distribution: {len(live_case.element_loads)} distributed loads.")

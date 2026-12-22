@@ -6,12 +6,13 @@ import pytest
 from struct_core import Metadata, Project, Units
 from struct_load import LoadGenerator
 from helpers import build_3d_frame_model
+from struct_core import parse_units
 
 
 def test_units_auto_inference_us():
     model = build_3d_frame_model()
     # US Customary project
-    units_us = Units(length="ft", force="kip", time="s", temperature="F")
+    units_us = parse_units("kip, ft, s, F")
     meta = Metadata(title="US Building", )
     project = Project(model=model, metadata=meta, units=units_us)
 
@@ -38,7 +39,7 @@ def test_units_auto_inference_us():
 
 def test_units_auto_inference_si():
     model = build_3d_frame_model()
-    units_si = Units(length="m", force="kN", time="s", temperature="C")
+    units_si = parse_units("kN, m, s, C")
     meta = Metadata(title="SI Building", )
     project = Project(model=model, metadata=meta, units=units_si)
 

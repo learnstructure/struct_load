@@ -16,7 +16,7 @@ from struct_core import (
     Diaphragm,
     ElasticMaterial,
     GeneralSection,
-    LoadCase,
+    LoadPattern,
     MassSource,
     Metadata,
     ModalAnalysis,
@@ -156,8 +156,8 @@ def _build_p3_elf_torsion_fixture(
         eq_x_loads.append(PointLoad(node_id=d_nids[0], fx=f_s))
         eq_y_loads.append(PointLoad(node_id=d_nids[0], fy=f_s))
 
-    eq_x = LoadCase(id="EQ_X", load_type="seismic", direction="x", point_loads=eq_x_loads)
-    eq_y = LoadCase(id="EQ_Y", load_type="seismic", direction="y", point_loads=eq_y_loads)
+    eq_x = LoadPattern(id="EQ_X", load_type="seismic", direction="x", point_loads=eq_x_loads)
+    eq_y = LoadPattern(id="EQ_Y", load_type="seismic", direction="y", point_loads=eq_y_loads)
     model = StructuralModel(
         dimension="3D",
         vertical_axis="Z",
@@ -170,15 +170,15 @@ def _build_p3_elf_torsion_fixture(
         supports=supports,
         diaphragms=diaphragms,
         mass_sources=[MassSource(id="MS1", include_element_mass=True, include_added_mass=True)],
-        load_cases=[eq_x, eq_y],
+        load_patterns=[eq_x, eq_y],
     )
     ecc_cases = build_eccentric_seismic_cases(model, [eq_x, eq_y], eccentricity_ratio=0.05)
-    model.load_cases.extend(ecc_cases)
+    model.load_patterns.extend(ecc_cases)
     proj = Project(units=parse_units("kN, m"), model=model, metadata=Metadata(title="P3_ELF", ))
 
     results = {}
     for lc in ecc_cases:
-        solver = fem3d_mod.model_from_core(proj, load_case_id=lc.id, include_self_weight=False, include_shear_deformation=False)
+        solver = fem3d_mod.model_from_core(proj, pattern_id=lc.id, include_self_weight=False, include_shear_deformation=False)
         solver.solve()
         results[lc.id] = fem3d_mod.result_to_core(solver)
 
@@ -196,7 +196,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
     assert any(abs(s.ax_pos - s.ax_neg) > 1e-6 for s in x_summaries.values())
 
     # T7a: accidental_torsion_required=True and eccentricity_ratio=0.0 -> fail finding §12.9.1.5, ax_source=None
-    rsa_zero = ResponseSpectrumAnalysis(design_level=True, id="RSA_X0", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.0)
+    rsa_zero = ResponseSpectrumAnalysis(design_level=True, id="RSA_X0", direction="x", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.0)
     prep_a = prepare_rsa_accidental_torsion(proj_d, rsa_zero, report_d, ax_policy="derive_from_report")
     assert prep_a.accidental_torsion_active is False
     assert prep_a.ax_source is None
@@ -227,14 +227,14 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
 
     # T7b: validate_case missing diaphragm -> ValueError naming missing IDs
     rsa_missing = ResponseSpectrumAnalysis(design_level=True,
-        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05, diaphragm_ax={"D1": 1.5}
+        id="RSA_X", direction="x", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05, diaphragm_ax={"D1": 1.5}
     )
     with pytest.raises(ValueError, match="D2.*D3"):
         prepare_rsa_accidental_torsion(proj_d, rsa_missing, report_d, ax_policy="validate_case")
 
     # validate_case with Ax below report max(Ax(+), Ax(-)) -> fail finding §12.8.4.3
     rsa_low = ResponseSpectrumAnalysis(design_level=True,
-        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
+        id="RSA_X", direction="x", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.0, "D3": 1.0},
     )
     prep_low = prepare_rsa_accidental_torsion(proj_d, rsa_low, report_d, ax_policy="validate_case")
@@ -243,7 +243,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
 
     # validate_case with Ax above report max(Ax(+), Ax(-)) -> allowed and reported in messages
     rsa_high = ResponseSpectrumAnalysis(design_level=True,
-        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
+        id="RSA_X", direction="x", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 3.0, "D2": 3.0, "D3": 3.0},
     )
     prep_high = prepare_rsa_accidental_torsion(proj_d, rsa_high, report_d, ax_policy="validate_case")
@@ -251,7 +251,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
     assert any("conservative" in m for m in prep_high.messages)
 
     # T7c: derive_from_report sets max(Ax(+), Ax(-)) per diaphragm and direction
-    rsa_derive = ResponseSpectrumAnalysis(design_level=True, id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05)
+    rsa_derive = ResponseSpectrumAnalysis(design_level=True, id="RSA_X", direction="x", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05)
     prep_c = prepare_rsa_accidental_torsion(proj_d, rsa_derive, report_d, ax_policy="derive_from_report")
     assert prep_c.accidental_torsion_active is True
     assert prep_c.ax_source == "elf_m2_report_max_sign"
@@ -272,7 +272,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
     assert any("SDC B" in m and "12.8.4.3" in m for m in prep_d.messages)
 
     # T7e: 2D model, 3D without rigid Z diaphragms, and vertical Z RSA -> ValueError
-    rsa_vert = ResponseSpectrumAnalysis(design_level=True, id="RSA_Z", direction="Z", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05)
+    rsa_vert = ResponseSpectrumAnalysis(design_level=True, id="RSA_Z", direction="z", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05)
     with pytest.raises(ValueError, match="horizontal"):
         prepare_rsa_accidental_torsion(proj_d, rsa_vert, report_d, ax_policy="derive_from_report")
 
@@ -312,7 +312,7 @@ def test_t7_prepare_rsa_accidental_torsion_gates_and_findings():
         ax_amplification_required=None,
     )
     rsa_explicit = ResponseSpectrumAnalysis(design_level=True,
-        id="RSA_X", direction="X", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
+        id="RSA_X", direction="x", spectrum="design", spectrum_scale=1.0, eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.0, "D3": 1.0},
     )
     for rep, expected_status in ((rep_undetermined, "evaluated"), (rep_not_eval, "not_evaluated")):
@@ -345,9 +345,9 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
     fem3d_mod = pytest.importorskip("fem3d")
     proj, _rep = _build_p3_elf_torsion_fixture(sdc="D")
 
-    dead_lc = LoadCase(id="DEAD", load_type="dead", point_loads=[PointLoad(node_id="L1_c0", fz=-100.0)])
-    live_lc = LoadCase(id="LIVE", load_type="live", point_loads=[PointLoad(node_id="L1_c0", fz=-40.0)])
-    proj.model.load_cases = [dead_lc, live_lc]
+    dead_lc = LoadPattern(id="DEAD", load_type="dead", point_loads=[PointLoad(node_id="L1_c0", fz=-100.0)])
+    live_lc = LoadPattern(id="LIVE", load_type="live", point_loads=[PointLoad(node_id="L1_c0", fz=-40.0)])
+    proj.model.load_patterns = [dead_lc, live_lc]
 
     from helpers import make_seismic_criteria
 
@@ -357,15 +357,15 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
     rsa_x = ResponseSpectrumAnalysis(design_level=True,
         modal_case_id="MODAL",
         id="RSA_X",
-        direction="X",
-        combination="CQC",
+        direction="x",
+        modal_combination="CQC",
         damping_ratio=0.05,
         spectrum="design",
         spectrum_scale=1.0,
         eccentricity_ratio=0.05,
         diaphragm_ax={"D1": 1.0, "D2": 1.0, "D3": 1.0},
     )
-    rsa_y = rsa_x.model_copy(update={"id": "RSA_Y", "direction": "Y"})
+    rsa_y = rsa_x.model_copy(update={"id": "RSA_Y", "direction": "y"})
     proj.model.analysis_cases = [ModalAnalysis(mass_source_id="MS1", id="MODAL", num_modes=9), rsa_x, rsa_y]
 
     run_x = fem3d_mod.solve_response_spectrum_from_core(proj, rsa_x)
@@ -374,7 +374,7 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
     # Solve gravity DEAD and LIVE in fem3d
     gravity_res: dict[str, AnalysisResult] = {}
     for cid in ("DEAD", "LIVE"):
-        s_g = fem3d_mod.model_from_core(proj, load_case_id=cid, include_self_weight=False, include_shear_deformation=False)
+        s_g = fem3d_mod.model_from_core(proj, pattern_id=cid, include_self_weight=False, include_shear_deformation=False)
         s_g.solve()
         r_g = fem3d_mod.result_to_core(s_g)
         r_g.analysis_case_id = cid
@@ -393,7 +393,7 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
         rho=1.3,
     )
     # 5 non-seismic LRFD combos + 2 seismic groups * 16 orthogonal RSA torsion combos = 37
-    seismic_lrfd = [c for c in combos_lrfd if any("RSA_" in f.load_case_id for f in c.factors)]
+    seismic_lrfd = [c for c in combos_lrfd if any("RSA_" in f.case_id for f in c.factors)]
     assert len(seismic_lrfd) == 32
 
     # Single-direction RSA + torsion gives 4 combos per gravity combo (8 across LRFD 6 & 7)
@@ -407,7 +407,7 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
         sds=1.0,
         rho=1.0,
     )
-    seismic_single = [c for c in combos_single if any("RSA_" in f.load_case_id for f in c.factors)]
+    seismic_single = [c for c in combos_single if any("RSA_" in f.case_id for f in c.factors)]
     assert len(seismic_single) == 8
 
     # Mutual exclusivity check
@@ -453,7 +453,7 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
 
     # Verify arithmetic of superpose_results on every seismic combination
     for comb in seismic_lrfd:
-        factors = {f.load_case_id: float(f.factor) for f in comb.factors}
+        factors = {f.case_id: float(f.factor) for f in comb.factors}
         sup = superpose_results(
             case_results,
             factors,

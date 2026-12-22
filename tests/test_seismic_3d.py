@@ -10,7 +10,7 @@ from helpers import build_3d_frame_model, make_seismic_criteria
 
 def test_model_derived_seismic_weight():
     model = build_3d_frame_model()
-    project = Project(model=model, metadata=Metadata(title="Test Building"))
+    project = Project(units="kN, m", model=model, metadata=Metadata(title="Test Building"))
     gen = LoadGenerator(units="kN, m")
 
     # Apply gravity loads first so model has Dead load cases
@@ -24,19 +24,19 @@ def test_model_derived_seismic_weight():
 
     elevations = [3.5, 7.0]
     story_weights = gen.calculate_model_seismic_weight(model, elevations)
-    assert set(story_weights) == {"X", "Y"}
-    assert len(story_weights["X"]) == 2
-    assert story_weights["X"][0] > 0.0
-    assert story_weights["X"][1] > 0.0
+    assert set(story_weights) == {"x", "y"}
+    assert len(story_weights["x"]) == 2
+    assert story_weights["x"][0] > 0.0
+    assert story_weights["x"][1] > 0.0
 
     # Total weight should equal sum of story weights
-    total_w = sum(story_weights["X"])
+    total_w = sum(story_weights["x"])
     assert total_w > 100.0  # reasonable for 2-story building frame
 
 
 def test_apply_lateral_seismic_3d_both_directions():
     model = build_3d_frame_model()
-    project = Project(model=model, metadata=Metadata(title="Test Building"))
+    project = Project(units="kN, m", model=model, metadata=Metadata(title="Test Building"))
     gen = LoadGenerator(units="kN, m")
 
     # Apply gravity loads first
@@ -52,7 +52,7 @@ def test_apply_lateral_seismic_3d_both_directions():
 
     assert isinstance(cases, list)
     assert len(cases) == 2
-    assert isinstance(elf_res, dict) and set(elf_res) == {"X", "Y"}
+    assert isinstance(elf_res, dict) and set(elf_res) == {"x", "y"}
     case_ids = {c.id for c in cases}
     assert "EQ_X" in case_ids
     assert "EQ_Y" in case_ids
@@ -76,7 +76,7 @@ def test_apply_lateral_seismic_3d_both_directions():
 
 def test_generate_combinations_orthogonal_seismic():
     model = build_3d_frame_model()
-    project = Project(model=model, metadata=Metadata(title="Test Building"))
+    project = Project(units="kN, m", model=model, metadata=Metadata(title="Test Building"))
     gen = LoadGenerator(units="kN, m")
 
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5)

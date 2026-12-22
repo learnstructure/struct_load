@@ -77,7 +77,7 @@ def test_asce7_combinations_lrfd():
 
     # Check factors on 1.2D + 1.6L
     comb_12_16 = next(c for c in combs if c.id == "COMB_1.2D+1.6L")
-    factors_map = {f.load_case_id: f.factor for f in comb_12_16.factors}
+    factors_map = {f.case_id: f.factor for f in comb_12_16.factors}
     assert factors_map["D"] == 1.2
     assert factors_map["L"] == 1.6
 
@@ -314,18 +314,18 @@ def test_asce7_combinations_ev_and_overstrength():
         sds=1.0,
         rho=1.0,
     )
-    factors_map = {c.id: {f.load_case_id: f.factor for f in c.factors} for c in combs}
+    factors_map = {c.id: {f.case_id: f.factor for f in c.factors} for c in combs}
 
     # Find the seismic combination with 1.4D
     comb_add = next(c for c in combs if "1.4D" in c.id and "E" in c.id)
-    factors_add = {f.load_case_id: f.factor for f in comb_add.factors}
+    factors_add = {f.case_id: f.factor for f in comb_add.factors}
     assert factors_add["D"] == 1.4
     assert factors_add["E"] == 1.0
     assert factors_add["L"] == 1.0
 
     # Counteracting seismic combination: 0.9D - Ev = 0.7D
     comb_sub = next(c for c in combs if "0.7D" in c.id)
-    factors_sub = {f.load_case_id: f.factor for f in comb_sub.factors}
+    factors_sub = {f.case_id: f.factor for f in comb_sub.factors}
     assert factors_sub["D"] == 0.7
     assert abs(factors_sub["E"]) == 1.0
 
@@ -340,7 +340,7 @@ def test_asce7_combinations_ev_and_overstrength():
         seismic_design_category="B",
     )
     comb_b = next(c for c in combs_sdc_b if "1.2D" in c.id and "E" in c.id)
-    factors_b = {f.load_case_id: f.factor for f in comb_b.factors}
+    factors_b = {f.case_id: f.factor for f in comb_b.factors}
     assert factors_b["D"] == 1.2  # Ev omitted in SDC B
 
     # Overstrength Omega0 = 3.0 (Section 12.4.3)
@@ -354,7 +354,7 @@ def test_asce7_combinations_ev_and_overstrength():
         omega_0=3.0,
     )
     comb_om = next(c for c in combs_omega if "Em" in c.id or "3" in c.id)
-    factors_om = {f.load_case_id: f.factor for f in comb_om.factors}
+    factors_om = {f.case_id: f.factor for f in comb_om.factors}
     assert factors_om["E"] == 3.0
     assert factors_om["D"] == 1.4
 
@@ -367,7 +367,7 @@ def test_asce7_combinations_ev_and_overstrength():
         rho=1.0,
     )
     comb_asd_add = next(c for c in combs_asd if "1.14D" in c.id)
-    factors_asd_add = {f.load_case_id: f.factor for f in comb_asd_add.factors}
+    factors_asd_add = {f.case_id: f.factor for f in comb_asd_add.factors}
     assert factors_asd_add["D"] == 1.14
     assert factors_asd_add["E"] == 0.7
 
@@ -447,7 +447,7 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
         BeamElement,
         ConcreteMaterial,
         Diaphragm,
-        LoadCase,
+        LoadPattern,
         NodalMass,
         Node,
         PointLoad,
@@ -531,7 +531,7 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
     ]
     supps = [Support.fixed_3d(i) for i in range(1, 7)]
     diaph = Diaphragm(id="D1", name="Roof", node_ids=[11, 12, 13, 14, 15, 16], axis="Z")
-    lc = LoadCase(
+    lc = LoadPattern(
         id="EQ_X_ECC_NEGY",
         load_type="seismic",
         direction="x",
@@ -553,11 +553,11 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
         sections=[sec_corner, sec_core],
         elements=elems,
         diaphragms=[diaph],
-        load_cases=[lc],
+        load_patterns=[lc],
     )
     proj = Project(model=model, units="kN, m")
 
-    s = model_from_core(proj, load_case_id="EQ_X_ECC_NEGY", include_self_weight=False)
+    s = model_from_core(proj, pattern_id="EQ_X_ECC_NEGY", include_self_weight=False)
     s.solve()
     res = result_to_core(s)
     ux_south = float(res.node_results[11].displacement.ux)
@@ -581,7 +581,7 @@ def test_extreme_twist_reversal_fem3d_model_and_edge_evaluators():
         direction="x",
         shift_axis="y",
         shift_sign=-1,
-        load_case_id="EQ_X_ECC_NEGY",
+        pattern_id="EQ_X_ECC_NEGY",
         perpendicular_dimension=10.0,
         eccentricity_ratio=0.05,
         story_force=100.0,
@@ -689,7 +689,7 @@ def test_design_story_drift_is_exact_and_needs_ie():
 
 
 def _factor_sets(combs):
-    return [{f.load_case_id: f.factor for f in c.factors} for c in combs]
+    return [{f.case_id: f.factor for f in c.factors} for c in combs]
 
 
 def test_asce7_22_seismic_combinations_include_both_senses_of_e():
@@ -797,22 +797,22 @@ def test_partition_weight_case_for_seismic_weight():
     from struct_core import Project, Metadata
     from struct_load import LoadGenerator, calculate_mass_source
 
-    project = Project(model=build_3d_frame_model(), metadata=Metadata(title="t"))
+    project = Project(units="kN, m", model=build_3d_frame_model(), metadata=Metadata(title="t"))
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5)
-    case = next(lc for lc in project.model.load_cases if lc.id == "PartitionWeight")
+    case = next(lc for lc in project.model.load_patterns if lc.id == "PartitionWeight")
     assert case.element_loads and all(dl.wz < 0.0 for dl in case.element_loads)
     from struct_load import create_asce7_mass_source
 
     ms = create_asce7_mass_source(project)
-    assert any(f.load_case_id == "PartitionWeight" and f.factor == 1.0 for f in ms.factors)
+    assert any(f.pattern_id == "PartitionWeight" and f.factor == 1.0 for f in ms.factors)
     # Not part of any load combination
     combs = gen.generate_combinations(project)
-    assert not any(f.load_case_id == "PartitionWeight" for c in combs for f in c.factors)
+    assert not any(f.case_id == "PartitionWeight" for c in combs for f in c.factors)
     # Residential: no partition allowance, no partition weight case
-    project2 = Project(model=build_3d_frame_model(), metadata=Metadata(title="t"))
+    project2 = Project(units="kN, m", model=build_3d_frame_model(), metadata=Metadata(title="t"))
     gen.apply_gravity_loads(project2, occupancy="residential", superimposed_dead=1.5)
-    assert all(lc.id != "PartitionWeight" for lc in project2.model.load_cases)
+    assert all(lc.id != "PartitionWeight" for lc in project2.model.load_patterns)
 
 
 def test_seismic_coefficients_follow_the_system_and_risk_category():

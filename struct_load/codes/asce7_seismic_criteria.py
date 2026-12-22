@@ -120,7 +120,7 @@ def _structural_height_ft(hn: Optional[float], units: Optional[Any]) -> Optional
     if not hn > 0.0:
         raise ValueError(f"The structural height hn = {hn:g} must be positive.")
     from struct_core import Units, conversion_factor, parse_units
-    return hn * conversion_factor(parse_units(units), Units(force="kip", length="ft"), "length")
+    return hn * conversion_factor(parse_units(units), parse_units("kip, ft"), "length")
 
 
 def seismic_design_category(criteria: SeismicCriteria) -> str:
@@ -152,7 +152,7 @@ def seismic_design_category(criteria: SeismicCriteria) -> str:
 
 def criteria_system(criteria: SeismicCriteria, direction: str) -> SeismicSystem:
     """The seismic force-resisting system of ``direction`` ('x' or 'y', §12.2.2); ``ValueError`` when not set."""
-    key = str(direction).strip().lower()
+    key = direction
     if key not in SEISMIC_DIRECTIONS:
         raise ValueError(f"Seismic direction {direction!r} is not 'x' or 'y'.")
     if key not in criteria.systems:
@@ -220,7 +220,7 @@ def check_rsa_design_scale_factor(
     if parsed_u is None:
         raise ValueError("Units are required to check the RSA design scale factor g * I_e / R.")
     g = float(parsed_u.gravity_acceleration)
-    dir_key = str(direction).strip().lower()
+    dir_key = direction
     if dir_key not in SEISMIC_DIRECTIONS:
         raise ValueError(
             f"Design-level RSA requires a horizontal direction ('x' or 'y'), got {direction!r} "

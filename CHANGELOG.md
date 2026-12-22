@@ -6,6 +6,23 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed — D27 S2, 21 December 2026 (names and closed sets; schema stays 3.0.0)
+
+- New names throughout (`LoadPattern`, `model.load_patterns`, `CombinationFactor.case_id`,
+  `MassSourceFactor.pattern_id`). The pattern lists of `create_asce7_mass_source` are `dead_pattern_ids`,
+  `storage_live_pattern_ids`, `general_live_pattern_ids`, `snow_pattern_ids`, `partition_pattern_ids`,
+  `equipment_pattern_ids`, `roof_garden_pattern_ids`, and `fluid_pattern_ids`; `calculate_self_weight` takes
+  `pattern_id`.
+- Lower-case directions: the ELF and wind generators take `'x'`, `'y'` or `'both'` and key their results, story
+  weights, and periods by `'x'` and `'y'`; mass source results (`total_mass`, `total_seismic_weight`,
+  `story_weights`, `story_masses`) are keyed `'x'`, `'y'`, `'z'`. Pattern IDs keep their suffixes (`EQ_X`, `Wind_Y`).
+  Accidental torsion reads `'x'` or `'y'` only (no signed directions).
+- Removed with the required load type: `untyped_patterns`, `lateral_axis`, the untyped refusals of the combination
+  generator and the §12.7.2 mass source, and the load type guessed from a pattern ID in `apply_floor_load_to_frame`,
+  which now requires `load_type`.
+- Unit conversion targets use `parse_units`.
+- Tests and the `equal_mass_baseline.json` fixture (rebuilt by `scratch/d27s2/baseline.py`) use the new names.
+
 ### Changed — D27 S1, 21 December 2026 (schema 3.0.0)
 
 - Self-weight, mass source and generator functions take units from the project. A bare model needs `units=`.

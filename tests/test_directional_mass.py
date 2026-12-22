@@ -17,7 +17,7 @@ from struct_core import (
     BeamElement,
     Diaphragm,
     ElasticMaterial,
-    LoadCase,
+    LoadPattern,
     MassSource,
     MassSourceFactor,
     NodalMass,
@@ -100,7 +100,7 @@ def _two_story_3d_building() -> StructuralModel:
             section_id="SLAB",
         )
     ]
-    dead_lc = LoadCase(
+    dead_lc = LoadPattern(
         id="DEAD",
         load_type="dead",
         point_loads=[
@@ -120,7 +120,7 @@ def _two_story_3d_building() -> StructuralModel:
         elements=elements,
         shell_sections=[slab_sec],
         shell_elements=shells,
-        load_cases=[dead_lc],
+        load_patterns=[dead_lc],
         base_elevation=0.0,
         stories=[Story(name="S1", elevation=3.5), Story(name="S2", elevation=7.0)],
     )
@@ -166,28 +166,28 @@ def test_3d_unequal_directional_mass_w_story_weights_and_com_by_hand():
         id="MS",
         include_element_mass=True,
         include_added_mass=True,
-        factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
+        factors=[MassSourceFactor(pattern_id="DEAD", factor=1.0)],
     )
     res = calculate_mass_source(model, units="kN, m", mass_source=ms)
 
     expected_mx, expected_my, expected_mz = 83.2, 81.2, 146.2
-    assert set(res.total_seismic_weight) == {"X", "Y"}
-    assert set(res.total_mass) == {"X", "Y", "Z"}
-    assert res.total_mass["X"] == pytest.approx(expected_mx, rel=gamma(32), abs=0.0)
-    assert res.total_mass["Y"] == pytest.approx(expected_my, rel=gamma(32), abs=0.0)
-    assert res.total_mass["Z"] == pytest.approx(expected_mz, rel=gamma(32), abs=0.0)
-    assert res.total_seismic_weight["X"] == pytest.approx((expected_mx - 2.8) * G, rel=gamma(34), abs=0.0)
-    assert res.total_seismic_weight["Y"] == pytest.approx((expected_my - 2.8) * G, rel=gamma(34), abs=0.0)
+    assert set(res.total_seismic_weight) == {"x", "y"}
+    assert set(res.total_mass) == {"x", "y", "z"}
+    assert res.total_mass["x"] == pytest.approx(expected_mx, rel=gamma(32), abs=0.0)
+    assert res.total_mass["y"] == pytest.approx(expected_my, rel=gamma(32), abs=0.0)
+    assert res.total_mass["z"] == pytest.approx(expected_mz, rel=gamma(32), abs=0.0)
+    assert res.total_seismic_weight["x"] == pytest.approx((expected_mx - 2.8) * G, rel=gamma(34), abs=0.0)
+    assert res.total_seismic_weight["y"] == pytest.approx((expected_my - 2.8) * G, rel=gamma(34), abs=0.0)
 
     expected_story_x = {0.0: 2.8, 3.5: 13.1 + 24.0, 7.0: 10.3 + 9.0 + 4.0 + 20.0}  # 2.8, 37.1, 43.3
     expected_story_y = {0.0: 2.8, 3.5: 13.1 + 28.0, 7.0: 10.3 + 9.0 + 4.0 + 14.0}  # 2.8, 41.1, 37.3
-    assert set(res.story_masses) == {"X", "Y"}
+    assert set(res.story_masses) == {"x", "y"}
     for elev, mx_s in expected_story_x.items():
-        assert res.story_masses["X"][elev] == pytest.approx(mx_s, rel=gamma(32))
-        assert res.story_weights["X"][elev] == pytest.approx(mx_s * G, rel=gamma(34))
+        assert res.story_masses["x"][elev] == pytest.approx(mx_s, rel=gamma(32))
+        assert res.story_weights["x"][elev] == pytest.approx(mx_s * G, rel=gamma(34))
     for elev, my_s in expected_story_y.items():
-        assert res.story_masses["Y"][elev] == pytest.approx(my_s, rel=gamma(32))
-        assert res.story_weights["Y"][elev] == pytest.approx(my_s * G, rel=gamma(34))
+        assert res.story_masses["y"][elev] == pytest.approx(my_s, rel=gamma(32))
+        assert res.story_weights["y"][elev] == pytest.approx(my_s * G, rel=gamma(34))
 
     exp_cm_x = 273.6 / 81.2
     exp_cm_y = 154.4 / 83.2
@@ -233,8 +233,8 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
             BeamElement(id="C2", start_node="2", end_node="4", section_id="S"),  # 1.6 t
             BeamElement(id="B1", start_node="3", end_node="4", section_id="S"),  # 2.4 t
         ],
-        load_cases=[
-            LoadCase(id="DEAD", load_type="dead", element_loads=[]),
+        load_patterns=[
+            LoadPattern(id="DEAD", load_type="dead", element_loads=[]),
         ],
         base_elevation=0.0,
         stories=[Story(name="Story1", elevation=4.0)],
@@ -245,15 +245,15 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
     ms = MassSource(id="MS2D", include_element_mass=True, include_added_mass=True, factors=[])
     res = calculate_mass_source(model, units="kN, m", mass_source=ms)
 
-    assert set(res.total_seismic_weight) == {"X"}
-    assert set(res.story_masses) == {"X"}
-    assert set(res.story_weights) == {"X"}
-    assert set(res.total_mass) == {"X", "Y"}
-    assert res.total_mass["X"] == pytest.approx(35.6, rel=gamma(16))
-    assert res.total_mass["Y"] == pytest.approx(32.6, rel=gamma(16))
-    assert res.total_seismic_weight["X"] == pytest.approx(34.0 * G, rel=gamma(18))
-    assert res.story_masses["X"][0.0] == pytest.approx(1.6, rel=gamma(16))
-    assert res.story_masses["X"][4.0] == pytest.approx(34.0, rel=gamma(16))
+    assert set(res.total_seismic_weight) == {"x"}
+    assert set(res.story_masses) == {"x"}
+    assert set(res.story_weights) == {"x"}
+    assert set(res.total_mass) == {"x", "y"}
+    assert res.total_mass["x"] == pytest.approx(35.6, rel=gamma(16))
+    assert res.total_mass["y"] == pytest.approx(32.6, rel=gamma(16))
+    assert res.total_seismic_weight["x"] == pytest.approx(34.0 * G, rel=gamma(18))
+    assert res.story_masses["x"][0.0] == pytest.approx(1.6, rel=gamma(16))
+    assert res.story_masses["x"][4.0] == pytest.approx(34.0, rel=gamma(16))
 
     # 2D X_cm is weighted by m_x: elem x=3 (5.6*3=16.8), node 3 x=0 (10*0=0), node 4 x=6 (20*6=120) -> 136.8 / 35.6
     # 2D Y_cm is weighted by m_x: cols mid_y=2 (3.2*2=6.4), beam mid_y=4 (2.4*4=9.6), added (30*4=120) -> 136.0 / 35.6
@@ -271,8 +271,8 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
 
     gen = LoadGenerator(units="kN, m")
     sw_dict = gen.calculate_model_seismic_weight(model, [4.0], base_elevation=0.0)
-    assert set(sw_dict) == {"X"}
-    assert sw_dict["X"] == [pytest.approx(round(34.0 * G, 2), abs=0.01)]
+    assert set(sw_dict) == {"x"}
+    assert sw_dict["x"] == [pytest.approx(round(34.0 * G, 2), abs=0.01)]
 
     # D3 refusal on out-of-plane added_mass in 2D
     for bad_kw in ({"uz": 100.0}, {"rx": 100.0}, {"ry": 100.0}):
@@ -285,7 +285,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
 @pytest.mark.parametrize("d_axis", ["Z", "X"])
 def test_lateral_only_totals_nodal_lumped_masses_shells_and_diaphragms(d_axis: str):
     """D5 in struct_load: lateral_only=True zeroes UZ, RX, RY across nodal_masses,
-    nodal_lumped_masses (including element half-masses), shells, total_mass['Z'], and
+    nodal_lumped_masses (including element half-masses), shells, total_mass['z'], and
     DiaphragmMassSummary (keeping RZ only), matching fem3d T^T M T identically.
     """
     model = _two_story_3d_building()
@@ -296,17 +296,17 @@ def test_lateral_only_totals_nodal_lumped_masses_shells_and_diaphragms(d_axis: s
         d_nids = [nmap[(6.0, 0.0, 3.5)], nmap[(6.0, 4.0, 3.5)], nmap[(6.0, 0.0, 7.0)], nmap[(6.0, 4.0, 7.0)]]
     model.diaphragms = [Diaphragm(id="D1", node_ids=d_nids, axis=d_axis)]
 
-    ms_full = MassSource(id="FULL", include_element_mass=True, include_added_mass=True, lateral_only=False, factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)])
-    ms_lat = MassSource(id="LAT", include_element_mass=True, include_added_mass=True, lateral_only=True, factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)])
+    ms_full = MassSource(id="FULL", include_element_mass=True, include_added_mass=True, lateral_only=False, factors=[MassSourceFactor(pattern_id="DEAD", factor=1.0)])
+    ms_lat = MassSource(id="LAT", include_element_mass=True, include_added_mass=True, lateral_only=True, factors=[MassSourceFactor(pattern_id="DEAD", factor=1.0)])
 
     res_full = calculate_mass_source(model, units="kN, m", mass_source=ms_full)
     res_lat = calculate_mass_source(model, units="kN, m", mass_source=ms_lat)
     lump_full = nodal_lumped_masses(model, res_full, units="kN, m")
     lump_lat = nodal_lumped_masses(model, res_lat, units="kN, m")
 
-    assert res_lat.total_mass["Z"] == 0.0
-    assert res_lat.total_mass["X"] == res_full.total_mass["X"]
-    assert res_lat.total_mass["Y"] == res_full.total_mass["Y"]
+    assert res_lat.total_mass["z"] == 0.0
+    assert res_lat.total_mass["x"] == res_full.total_mass["x"]
+    assert res_lat.total_mass["y"] == res_full.total_mass["y"]
     assert res_lat.total_seismic_weight == res_full.total_seismic_weight
 
     for nid in lump_full:
@@ -360,8 +360,8 @@ def test_lateral_only_2d_zeroes_uy_half_masses_and_preserves_wx():
     lump_full = nodal_lumped_masses(model, res_full, units="kN, m")
     lump_lat = nodal_lumped_masses(model, res_lat, units="kN, m")
 
-    assert res_lat.total_mass["Y"] == 0.0
-    assert res_lat.total_mass["X"] == res_full.total_mass["X"]
+    assert res_lat.total_mass["y"] == 0.0
+    assert res_lat.total_mass["x"] == res_full.total_mass["x"]
     assert res_lat.total_seismic_weight == res_full.total_seismic_weight
     for nid in lump_full:
         assert lump_lat[nid][0] == lump_full[nid][0]
@@ -439,26 +439,26 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
     cases, elf_res = gen.apply_lateral_seismic(proj, direction="both")
 
     assert isinstance(cases, list) and [c.id for c in cases] == ["EQ_X", "EQ_Y"]
-    assert isinstance(elf_res, dict) and set(elf_res) == {"X", "Y"}
+    assert isinstance(elf_res, dict) and set(elf_res) == {"x", "y"}
 
     w1_x, w2_x = round(40.0 * G, 2), round(20.0 * G, 2)
     w1_y, w2_y = round(10.0 * G, 2), round(50.0 * G, 2)
     wx_tot, wy_tot = w1_x + w2_x, w1_y + w2_y
     vx_exp, vy_exp = round(0.125 * wx_tot, 3), round(0.125 * wy_tot, 3)
 
-    assert elf_res["X"].total_weight == pytest.approx(wx_tot, rel=gamma(8))
-    assert elf_res["Y"].total_weight == pytest.approx(wy_tot, rel=gamma(8))
-    assert elf_res["X"].base_shear == vx_exp
-    assert elf_res["Y"].base_shear == vy_exp
-    assert elf_res["X"].k == 1.0 and elf_res["Y"].k == 1.0
+    assert elf_res["x"].total_weight == pytest.approx(wx_tot, rel=gamma(8))
+    assert elf_res["y"].total_weight == pytest.approx(wy_tot, rel=gamma(8))
+    assert elf_res["x"].base_shear == vx_exp
+    assert elf_res["y"].base_shear == vy_exp
+    assert elf_res["x"].k == 1.0 and elf_res["y"].k == 1.0
 
     # Vertical distribution factor Cvx (§12.8.3 Eq. 12.8-13):
-    assert elf_res["X"].cvx[1] == round((w1_x * 4.0) / (w1_x * 4.0 + w2_x * 8.0), 5)
-    assert elf_res["X"].cvx[2] == round((w2_x * 8.0) / (w1_x * 4.0 + w2_x * 8.0), 5)
-    assert elf_res["Y"].cvx[1] == round((w1_y * 4.0) / (w1_y * 4.0 + w2_y * 8.0), 5)
-    assert elf_res["Y"].cvx[2] == round((w2_y * 8.0) / (w1_y * 4.0 + w2_y * 8.0), 5)
-    assert abs(elf_res["X"].cvx[1] - 0.5) < 1e-4
-    assert abs(elf_res["Y"].cvx[1] - 1.0 / 11.0) < 1e-4
+    assert elf_res["x"].cvx[1] == round((w1_x * 4.0) / (w1_x * 4.0 + w2_x * 8.0), 5)
+    assert elf_res["x"].cvx[2] == round((w2_x * 8.0) / (w1_x * 4.0 + w2_x * 8.0), 5)
+    assert elf_res["y"].cvx[1] == round((w1_y * 4.0) / (w1_y * 4.0 + w2_y * 8.0), 5)
+    assert elf_res["y"].cvx[2] == round((w2_y * 8.0) / (w1_y * 4.0 + w2_y * 8.0), 5)
+    assert abs(elf_res["x"].cvx[1] - 0.5) < 1e-4
+    assert abs(elf_res["y"].cvx[1] - 1.0 / 11.0) < 1e-4
 
     # Story forces act through each diaphragm's directional COM (§12.8.4.1)
     by_id = {n.id: n for n in model.nodes}
@@ -466,29 +466,29 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
     for st_idx, elev in ((1, 4.0), (2, 8.0)):
         pls_x = [pl for pl in case_x.point_loads if abs(by_id[pl.node_id].z - elev) < 1e-6]
         pls_y = [pl for pl in case_y.point_loads if abs(by_id[pl.node_id].z - elev) < 1e-6]
-        assert sum(pl.fx for pl in pls_x) == pytest.approx(elf_res["X"].story_forces[st_idx], rel=gamma(16))
-        assert sum(pl.fy for pl in pls_y) == pytest.approx(elf_res["Y"].story_forces[st_idx], rel=gamma(16))
+        assert sum(pl.fx for pl in pls_x) == pytest.approx(elf_res["x"].story_forces[st_idx], rel=gamma(16))
+        assert sum(pl.fy for pl in pls_y) == pytest.approx(elf_res["y"].story_forces[st_idx], rel=gamma(16))
         y_line = sum(by_id[pl.node_id].y * pl.fx for pl in pls_x) / sum(pl.fx for pl in pls_x)
         x_line = sum(by_id[pl.node_id].x * pl.fy for pl in pls_y) / sum(pl.fy for pl in pls_y)
         assert y_line == pytest.approx(3.0, rel=gamma(16))
         assert x_line == pytest.approx(5.0 if st_idx == 1 else 8.0, rel=gamma(16))
 
     # Single-direction calls match exactly
-    _, one_x = gen.apply_lateral_seismic(proj, direction="X")
-    _, one_y = gen.apply_lateral_seismic(proj, direction="Y")
-    assert one_x == elf_res["X"]
-    assert one_y == elf_res["Y"]
+    _, one_x = gen.apply_lateral_seismic(proj, direction="x")
+    _, one_y = gen.apply_lateral_seismic(proj, direction="y")
+    assert one_x == elf_res["x"]
+    assert one_y == elf_res["y"]
 
-    # Zero mass in Y permits direction="X" and refuses direction="Y" or "both"
+    # Zero mass in Y permits direction="x" and refuses direction="y" or "both"
     no_y = model.model_copy(deep=True)
     for n in no_y.nodes:
         n.added_mass = NodalMass(ux=n.added_mass.ux, uy=0.0)
     proj_no_y = Project(model=no_y, units="kN, m", seismic_criteria=criteria)
-    cx_only, elf_only = gen.apply_lateral_seismic(proj_no_y, direction="X")
+    cx_only, elf_only = gen.apply_lateral_seismic(proj_no_y, direction="x")
     assert cx_only.id == "EQ_X" and elf_only.base_shear == vx_exp
-    with pytest.raises(ValueError, match="direction 'Y'"):
-        gen.apply_lateral_seismic(proj_no_y, direction="Y")
-    with pytest.raises(ValueError, match="direction 'Y'"):
+    with pytest.raises(ValueError, match="direction 'y'"):
+        gen.apply_lateral_seismic(proj_no_y, direction="y")
+    with pytest.raises(ValueError, match="direction 'y'"):
         gen.apply_lateral_seismic(proj_no_y, direction="both")
 
 
@@ -526,18 +526,18 @@ def test_flat_shell_slab_at_z0_detected_as_3d_z_vertical():
     )
     m_total = 24.0 * 0.2 * 16.0 / G
     res_full = calculate_mass_source(model, MassSource(include_element_mass=True, lateral_only=False), units="kN, m")
-    assert set(res_full.total_seismic_weight) == {"X", "Y"}
+    assert set(res_full.total_seismic_weight) == {"x", "y"}
     assert res_full.above_base_seismic_weight is False
     assert any("12.7.2" in m and "above the base" in m for m in res_full.messages)
-    assert res_full.total_mass == pytest.approx({"X": m_total, "Y": m_total, "Z": m_total}, rel=gamma(16))
+    assert res_full.total_mass == pytest.approx({"x": m_total, "y": m_total, "z": m_total}, rel=gamma(16))
     for nid in ("1", "2", "3", "4"):
         assert res_full.nodal_masses[nid] == pytest.approx((0.25 * m_total, 0.25 * m_total, 0.25 * m_total), rel=gamma(16))
 
     res_lat = calculate_mass_source(model, MassSource(include_element_mass=True, lateral_only=True), units="kN, m")
-    assert set(res_lat.total_seismic_weight) == {"X", "Y"}
+    assert set(res_lat.total_seismic_weight) == {"x", "y"}
     assert res_lat.above_base_seismic_weight is False
     assert any("12.7.2" in m and "above the base" in m for m in res_lat.messages)
-    assert res_lat.total_mass == pytest.approx({"X": m_total, "Y": m_total, "Z": 0.0}, rel=gamma(16))
+    assert res_lat.total_mass == pytest.approx({"x": m_total, "y": m_total, "z": 0.0}, rel=gamma(16))
     for nid in ("1", "2", "3", "4"):
         assert res_lat.nodal_masses[nid][2] == 0.0
 
@@ -567,7 +567,7 @@ def test_single_elevation_fallback_reports_message_and_elf_refuses():
     )
     res_flat = calculate_mass_source(flat_2d, units="kN, m", mass_source=MassSource(include_element_mass=True, include_added_mass=True))
     assert res_flat.above_base_seismic_weight is False
-    assert res_flat.total_seismic_weight["X"] == pytest.approx(res_flat.total_mass["X"] * G, rel=gamma(4))
+    assert res_flat.total_seismic_weight["x"] == pytest.approx(res_flat.total_mass["x"] * G, rel=gamma(4))
     assert any("12.7.2" in m and "falls back to whole-model horizontal mass" in m for m in res_flat.messages)
 
     # Also verify message is emitted on repeated calls and when caller supplies messages list
@@ -579,8 +579,8 @@ def test_single_elevation_fallback_reports_message_and_elf_refuses():
     gen = LoadGenerator(units="kN, m")
     proj_flat = Project(model=flat_2d, units="kN, m", seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.4, s1=0.3, directions=("x",)))
     with pytest.raises(ValueError, match="above the base|above base_elevation|No stories"):
-        gen.apply_lateral_seismic(proj_flat, direction="X")
+        gen.apply_lateral_seismic(proj_flat, direction="x")
     with pytest.raises(ValueError, match="above base_elevation|12\\.7\\.2"):
-        gen.apply_lateral_seismic(proj_flat, direction="X", stories=[Story(name="Base", elevation=0.0)], base_elevation=0.0)
+        gen.apply_lateral_seismic(proj_flat, direction="x", stories=[Story(name="Base", elevation=0.0)], base_elevation=0.0)
     with pytest.raises(ValueError, match="above base_elevation|12\\.7\\.2"):
-        gen.apply_lateral_seismic(proj_flat, direction="X", stories=[Story(name="Fake", elevation=3.5)], base_elevation=0.0)
+        gen.apply_lateral_seismic(proj_flat, direction="x", stories=[Story(name="Fake", elevation=3.5)], base_elevation=0.0)

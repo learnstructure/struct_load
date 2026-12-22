@@ -12,7 +12,8 @@ from typing import Any, Literal, Dict, List, Optional, Sequence, Set, Tuple, Uni
 from struct_core import (
     AreaLoad,
     DistributedLoad,
-    LoadCase,
+    LoadPattern,
+    LoadType,
     StructuralModel,
 )
 
@@ -360,9 +361,10 @@ def apply_floor_load_to_frame(
     two_way: bool = False,
     one_way_span: Optional[Literal["x", "y"]] = None,
     tolerance: float = 0.05,
-    load_type: Optional[str] = None,
+    *,
+    load_type: LoadType,
     allow_partial_floor: bool = False,
-) -> LoadCase:
+) -> LoadPattern:
     """
     Distribute uniform floor pressure across horizontal beam elements at specified floor levels.
     Automatically senses whether model is 2D or 3D:
@@ -379,9 +381,9 @@ def apply_floor_load_to_frame(
     tributary_width : float
         Tributary framing width (m or ft) for 1D beam tributary strip.
     target_case_id : str
-        ID for the resulting LoadCase.
+        ID for the resulting LoadPattern.
     case_name : str, optional
-        Human-readable name for the LoadCase.
+        Human-readable name for the LoadPattern.
     stories : List[Story], optional
         Named floor stories (Y coordinates for 2D, Z for 3D).
         If None, automatically detected above base.
@@ -391,11 +393,13 @@ def apply_floor_load_to_frame(
         If True in 3D, distributes floor loads across bounding beams using two-way yield lines.
     tolerance : float
         Elevation and coordinate matching tolerance.
+    load_type : str
+        Load type of the resulting pattern (one of VALID_LOAD_TYPES), required: it is not read from the pattern ID.
 
     Returns
     -------
-    LoadCase
-        Configured struct_core.LoadCase with DistributedLoad elements.
+    LoadPattern
+        Configured struct_core.LoadPattern with DistributedLoad elements.
     """
     from struct_core import vertical_axis as get_vertical_axis
 
@@ -410,14 +414,6 @@ def apply_floor_load_to_frame(
     story_list = list(stories) if stories else detect_stories(model, tolerance=tolerance)
     elevs = [float(s.elevation) for s in story_list]
 
-    if load_type is None:
-        cid_lower = str(target_case_id).lower()
-        if "dead" in cid_lower or "sdl" in cid_lower:
-            load_type = "dead"
-        elif "partition" in cid_lower:
-            load_type = "partition"
-        elif "live" in cid_lower:
-            load_type = "live"
 
     if is_3d:
         if two_way:
@@ -443,7 +439,7 @@ def apply_floor_load_to_frame(
                         wz=-float(w_val),
                     )
                 )
-            lc = LoadCase(
+            lc = LoadPattern(
                 id=target_case_id,
                 name=case_name or f"Floor Load ({target_case_id})",
                 load_type=load_type,
@@ -476,7 +472,7 @@ def apply_floor_load_to_frame(
                         wz=-float(w_val),
                     )
                 )
-            return LoadCase(
+            return LoadPattern(
                 id=target_case_id,
                 name=case_name or f"Floor Load ({target_case_id})",
                 load_type=load_type,
@@ -520,16 +516,8 @@ def apply_floor_load_to_frame(
             )
         )
 
-    if load_type is None:
-        cid_lower = str(target_case_id).lower()
-        if "dead" in cid_lower or "sdl" in cid_lower:
-            load_type = "dead"
-        elif "partition" in cid_lower:
-            load_type = "partition"
-        elif "live" in cid_lower:
-            load_type = "live"
 
-    return LoadCase(
+    return LoadPattern(
         id=target_case_id,
         name=case_name or f"Floor Load ({target_case_id})",
         load_type=load_type,
@@ -586,8 +574,8 @@ def _distribute_polygon_area_load(
     if not bounding_beams:
         return []
 
-    one_way = getattr(al, "one_way", True)
-    span_axis = str(getattr(al, "span_direction_axis", "x")).lower()
+    one_way = al.one_way
+    span_axis = al.span_direction_axis
     out: List[DistributedLoad] = []
     for elem in bounding_beams:
         _, orientation = get_beam_span_and_orientation(elem, nodes_map, is_3d=is_3d)
@@ -611,7 +599,7 @@ def _distribute_polygon_area_load(
 
 
 def _compute_case_area_loads(
-    lc: LoadCase,
+    lc: LoadPattern,
     loads_to_process: List[AreaLoad],
     model: StructuralModel,
     nodes_map: Dict[Any, Any],
@@ -642,6 +630,7 @@ def _compute_case_area_loads(
                 pressure=pressure,
                 tributary_width=float(al.tributary_width),
                 target_case_id=lc.id,
+                load_type=lc.load_type,
                 stories=[Story(name=f"Elev_{float(elev):g}", elevation=float(elev))],
                 tolerance=tolerance,
             )
@@ -652,7 +641,7 @@ def _compute_case_area_loads(
 def distribute_area_loads_with_report(
     model: StructuralModel,
     target_case_id: Optional[str] = None,
-    load_type_filter: Optional[str] = None,
+    load_type_filter: Optional[LoadType] = None,
     design_action: str = "moment",
     tolerance: float = 0.05,
     clear_area_loads: bool = False,
@@ -670,8 +659,8 @@ def distribute_area_loads_with_report(
     nodes_map = {n.id: n for n in model.nodes}
     is_3d = detect_model_dimensionality(model, tolerance=tolerance) == "3d"
 
-    matched: List[Tuple[LoadCase, List[AreaLoad]]] = []
-    for lc in model.load_cases:
+    matched: List[Tuple[LoadPattern, List[AreaLoad]]] = []
+    for lc in model.load_patterns:
         if target_case_id is not None and str(lc.id).lower() != str(target_case_id).lower():
             continue
         raw_area_loads = getattr(lc, "area_loads", [])
@@ -679,7 +668,7 @@ def distribute_area_loads_with_report(
             continue
         loads_to_process = [
             al for al in raw_area_loads
-            if not (load_type_filter and str(getattr(al, "load_type", "")).lower() != load_type_filter.lower())
+            if not (load_type_filter and al.load_type != load_type_filter)
         ]
         if loads_to_process:
             matched.append((lc, loads_to_process))
@@ -716,14 +705,14 @@ def distribute_area_loads_with_report(
 def distribute_area_loads_to_beams(
     model: StructuralModel,
     target_case_id: Optional[str] = None,
-    load_type_filter: Optional[str] = None,
+    load_type_filter: Optional[LoadType] = None,
     design_action: str = "moment",
     tolerance: float = 0.05,
     clear_area_loads: bool = False,
     existing_loads: Optional[str] = None,
 ) -> int:
     """
-    Scan model load cases and convert AreaLoad panels into uniform beam line loads marked
+    Scan model load patterns and convert AreaLoad panels into uniform beam line loads marked
     ``generated_by='area'``, replacing prior area-generated loads. One-way panels apply
     uniform tributary strip loads (``q * L / 2``); two-way panels apply equivalent uniform
     line loads from 45-degree yield-line tributary regions (moment or shear equivalent).

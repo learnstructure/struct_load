@@ -17,4 +17,4 @@ def test_section_weight_and_mass(obj):
         supports=[Support.fixed_3d(0)],
     )
     assert -calculate_self_weight(model, units="kN, m").element_loads[0].wz == pytest.approx(3.6 * .6 * obj)
-    assert calculate_mass_source(model, mass_source=MassSource(include_element_mass=True, include_added_mass=True), units="kN, m").total_mass["X"] == pytest.approx(14.4 * .8 * obj / 9.80665)
+    assert calculate_mass_source(model, mass_source=MassSource(include_element_mass=True, include_added_mass=True), units="kN, m").total_mass["x"] == pytest.approx(14.4 * .8 * obj / 9.80665)

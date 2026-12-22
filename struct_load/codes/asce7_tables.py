@@ -315,7 +315,7 @@ def calculate_live_load_reduction(
     from struct_core import parse_units, conversion_factor, Units
     active_units = parse_units(units)
     # Area must be in ft² for ASCE 7 Eq. 4.7-1
-    area_ft2 = tributary_area * conversion_factor(active_units, Units(force="kip", length="ft"), "area")
+    area_ft2 = tributary_area * conversion_factor(active_units, parse_units("kip, ft"), "area")
 
     ai = k_ll * area_ft2
     if ai < 400.0:

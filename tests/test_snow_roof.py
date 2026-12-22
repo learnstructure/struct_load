@@ -56,7 +56,7 @@ def test_roof_live_load_bounds():
 
 def test_apply_roof_loads_to_3d_frame():
     model = build_3d_frame_model()
-    project = Project(model=model, metadata=Metadata(title="Test Building"))
+    project = Project(units="kN, m", model=model, metadata=Metadata(title="Test Building"))
     gen = LoadGenerator(units="kN, m")
 
     created = gen.apply_roof_loads(
@@ -83,7 +83,7 @@ def test_apply_roof_loads_records_snow_record_reads_seismic_criteria_and_refuses
     from struct_core import SnowRecord
 
     crit = make_seismic_criteria(risk_category="IV", importance_factor=1.5)
-    project = Project(model=build_3d_frame_model(), metadata=Metadata(title="Test Building"), seismic_criteria=crit)
+    project = Project(units="kN, m", model=build_3d_frame_model(), metadata=Metadata(title="Test Building"), seismic_criteria=crit)
     gen = LoadGenerator(units="kN, m")
 
     # pg = 1.8 kPa, Ce=1.0, Ct=1.0 -> 0.7*1.8 = 1.26 kPa < pm; RC IV pm,max=1.92 -> pm = 1.8 kPa governs
@@ -104,7 +104,7 @@ def test_apply_roof_loads_records_snow_record_reads_seismic_criteria_and_refuses
                              risk_category="II")
 
     # Missing Ce/Ct or missing risk_category without seismic_criteria is refused by the library (no silent default)
-    plain = Project(model=build_3d_frame_model(), metadata=Metadata(title="Plain"))
+    plain = Project(units="kN, m", model=build_3d_frame_model(), metadata=Metadata(title="Plain"))
     with pytest.raises(ValueError, match="risk_category is required"):
         gen.apply_roof_loads(plain, ground_snow_load=1.8, exposure_factor_ce=1.0, thermal_factor_ct=1.0)
     with pytest.raises(ValueError, match="exposure_factor_ce"):
@@ -157,7 +157,7 @@ def test_calculate_thermal_factor_tables_7_3_2_and_7_3_3_hand_values():
 def test_load_generator_apply_roof_loads_computes_ct_records_inputs_and_enforces_rules():
     """LoadGenerator computes C_t, sets pf = 0.7 * Ce * Ct * pg (Eq. 7.3-1), saves SnowRecord, and refuses bad pairs."""
     gen = LoadGenerator(units="kN, m")
-    proj = Project(model=build_3d_frame_model(), metadata=Metadata(title="SI Roof"))
+    proj = Project(units="kN, m", model=build_3d_frame_model(), metadata=Metadata(title="SI Roof"))
     # R = 5.28 m^2*K/W, pg = 3.0 kPa (> 2.88 kPa): row 5.28 [1.11 at 2.88, 1.10 at >=3.36] -> 1.11 - 0.12/0.48 * 0.01 = 1.1075
     # Test exact SI table value with pg = 3.36 kPa (>=3.36 -> Ct = 1.10): pf = 0.7 * 1.0 * 1.10 * 3.36 = 2.5872 kPa
     created = gen.apply_roof_loads(

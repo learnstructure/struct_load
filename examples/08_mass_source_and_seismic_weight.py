@@ -17,7 +17,7 @@ from struct_core import (
     BeamElement,
     DistributedLoad,
     ElasticMaterial,
-    LoadCase,
+    LoadPattern,
     Node,
     RectangularSection,
     StructuralModel,
@@ -75,21 +75,21 @@ def build_3story_building():
 
     # Superimposed Dead Load (SDL: finishes, MEP = 15 kN/m per beam)
     sdl_loads = [DistributedLoad(element_id=bid, wz=-15.0) for bid in beam_ids]
-    lc_dead = LoadCase(id="DEAD", name="Superimposed Dead Load", load_type="super_dead", element_loads=sdl_loads)
+    lc_dead = LoadPattern(id="DEAD", name="Superimposed Dead Load", load_type="super_dead", element_loads=sdl_loads)
 
     # General Office Live Load (LL = 12 kN/m per beam) - excluded from seismic weight per 12.7.2
     ll_loads = [DistributedLoad(element_id=bid, wz=-12.0) for bid in beam_ids]
-    lc_office_live = LoadCase(id="LIVE_OFFICE", name="Office Live Load", load_type="live", element_loads=ll_loads)
+    lc_office_live = LoadPattern(id="LIVE_OFFICE", name="Office Live Load", load_type="live", element_loads=ll_loads)
 
     # Storage Live Load (Storage LL = 20 kN/m on 1st floor) - 25% included per Sec 12.7.2 Item 1
     storage_beam_ids = beam_ids[:2]
     storage_loads = [DistributedLoad(element_id=bid, wz=-20.0) for bid in storage_beam_ids]
-    lc_storage = LoadCase(id="STORAGE_LIVE", name="Heavy Storage Live Load", load_type="storage_live",
+    lc_storage = LoadPattern(id="STORAGE_LIVE", name="Heavy Storage Live Load", load_type="storage_live",
                           element_loads=storage_loads)
 
     # Partition Load (5 kN/m per beam) - 100% included per Sec 12.7.2 Item 2
     part_loads = [DistributedLoad(element_id=bid, wz=-5.0) for bid in beam_ids]
-    lc_partition = LoadCase(id="PARTITION", name="Floor Partitions", load_type="partition", element_loads=part_loads)
+    lc_partition = LoadPattern(id="PARTITION", name="Floor Partitions", load_type="partition", element_loads=part_loads)
 
     from struct_core import Story
     model = StructuralModel(
@@ -97,7 +97,7 @@ def build_3story_building():
         elements=elements,
         materials=[mat_conc],
         sections=[sec_col, sec_beam],
-        load_cases=[lc_dead, lc_office_live, lc_storage, lc_partition],
+        load_patterns=[lc_dead, lc_office_live, lc_storage, lc_partition],
         stories=[Story(name="Story1", elevation=3.5), Story(name="Story2", elevation=7.0), Story(name="Story3", elevation=10.5)],
     )
     return model
@@ -122,7 +122,7 @@ def main():
 
     print("\n[ASCE 7-22 Mass Source Factors]")
     for factor in ms_asce7.factors:
-        print(f"  Load Case: {factor.load_case_id:<15} Factor: {factor.factor:.2f}")
+        print(f"  Load Case: {factor.pattern_id:<15} Factor: {factor.factor:.2f}")
     for message in messages:
         print(f"  {message}")
 
@@ -130,15 +130,15 @@ def main():
 
     print("\n[Mass Source Evaluation Summary]")
     print(f"  Configuration          : {ms_asce7.name}")
-    print(f"  Total Seismic Weight Wx: {res_asce7.total_seismic_weight['X']:12.2f} kN")
-    print(f"  Total Inertial Mass Mx : {res_asce7.total_mass['X']:12.2f} tonnes")
+    print(f"  Total Seismic Weight Wx: {res_asce7.total_seismic_weight['x']:12.2f} kN")
+    print(f"  Total Inertial Mass Mx : {res_asce7.total_mass['x']:12.2f} tonnes")
     print(f"  Center of Mass (CM)    : ({res_asce7.center_of_mass[0]:.2f} m, "
           f"{res_asce7.center_of_mass[1]:.2f} m, {res_asce7.center_of_mass[2]:.2f} m)")
 
     print("\n[Story-by-Story Mass & Weight Breakdown]")
     print(f"  {'Elevation (m)':<15} {'Story Mass (tonnes)':<22} {'Story Weight (kN)':<20}")
     print("  " + "-" * 60)
-    for elev, m_story in sorted(res_asce7.story_masses["X"].items()):
+    for elev, m_story in sorted(res_asce7.story_masses["x"].items()):
         w_story = m_story * res_asce7.gravity_accel
         print(f"  {elev:<15.2f} {m_story:<22.2f} {w_story:<20.2f}")
 

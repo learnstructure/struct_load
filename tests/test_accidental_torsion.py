@@ -20,7 +20,7 @@ from struct_core import (
     ElasticMaterial,
     ElementDesignResult,
     GeneralSection,
-    LoadCase,
+    LoadPattern,
     MassSource,
     NodalMass,
     Node,
@@ -49,6 +49,7 @@ from struct_load import (
     extract_ax_by_shift,
     generate_asce7_combinations,
 )
+from struct_core import parse_units
 
 
 def _solve_fem3d(model: StructuralModel, case_ids: List[str]) -> Dict[str, AnalysisResult]:
@@ -57,13 +58,13 @@ def _solve_fem3d(model: StructuralModel, case_ids: List[str]) -> Dict[str, Analy
     model_copy = model.model_copy(deep=True)
     proj = Project(
         model=model_copy,
-        units=Units(force="kN", length="m"),
+        units=parse_units("kN, m"),
     )
     results: Dict[str, AnalysisResult] = {}
     for cid in case_ids:
         solver = fem3d_mod.model_from_core(
             proj,
-            load_case_id=cid,
+            pattern_id=cid,
             include_self_weight=False,
             include_shear_deformation=False,
         )
@@ -214,15 +215,15 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
     )
     # Apply seismic ELF using mass source directly (without area loads)
     from helpers import make_seismic_criteria
-    gen = LoadGenerator(units=Units(force="kN", length="m"))
-    proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
+    gen = LoadGenerator(units=parse_units("kN, m"))
+    proj = Project(model=model, units=parse_units("kN, m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
         proj,
         mass_source=model.mass_sources[0],  # an explicit source (None: the automatic §12.7.2 source)
         direction="both",
         include_accidental_torsion=True,
     )
-    model.load_cases = list(cases)
+    model.load_patterns = list(cases)
     eq_x = next(c for c in cases if c.id == "EQ_X")
     eq_y = next(c for c in cases if c.id == "EQ_Y")
     eq_x_pos = next(c for c in cases if c.id == "EQ_X_ECC_POSY")
@@ -288,7 +289,7 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
     ax_map = extract_ax_by_shift(report)
     amp_cases = build_eccentric_seismic_cases(model, [eq_x, eq_y], ax_by_case_and_diaphragm=ax_map)
     amp_x_pos = next(c for c in amp_cases if c.id == "EQ_X_ECC_POSY")
-    assert amp_x_pos.eccentricity_ratio == pytest.approx(0.05)  # Unamplified ratio preserved on LoadCase
+    assert amp_x_pos.eccentricity_ratio == pytest.approx(0.05)  # Unamplified ratio preserved on LoadPattern
     assert sum(pl.mz for pl in amp_x_pos.point_loads) == pytest.approx(
         sum_x.ax_pos * (-0.05 * by * fx_total), rel=1e-12
     )
@@ -296,7 +297,7 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
     # Verify all three Ax regimes + D13a reversal via synthetic single-story displacements
     def _eval_synthetic_ax(u_min: float, u_max: float) -> Tuple[float, str, bool]:
         fake_cases = [
-            LoadCase(
+            LoadPattern(
                 id="SYN_POS",
                 load_type="seismic",
                 direction="x",
@@ -305,7 +306,7 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
                 eccentricity_ratio=0.05,
                 point_loads=[PointLoad(node_id="T1", fx=100.0, mz=-40.0)],
             ),
-            LoadCase(
+            LoadPattern(
                 id="SYN_NEG",
                 load_type="seismic",
                 direction="x",
@@ -315,7 +316,7 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
                 point_loads=[PointLoad(node_id="T1", fx=100.0, mz=+40.0)],
             ),
         ]
-        m_syn = model.model_copy(update={"load_cases": fake_cases})
+        m_syn = model.model_copy(update={"load_patterns": fake_cases})
         syn_res = {
             cid: AnalysisResult(
                 analysis_case_id=cid,
@@ -346,10 +347,10 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
     assert ax4 == 3.0 and cl4 == "max_3.0_reversal" and unb4
 
 
-def test_negative_load_direction_symmetry_and_mismatch_refusal() -> None:
+def test_a_story_force_opposite_to_the_pattern_direction_is_refused() -> None:
     """
-    User Point 1: A symmetric structure loaded in -X produces the exact same positive
-    TIR and Ax as when loaded in +X, and mismatched force vs direction signs are rejected.
+    A seismic pattern's direction is 'x' or 'y' (D27 S2: no sign). Story forces acting against that direction are
+    refused when the eccentric cases are built and when the torsional irregularity is evaluated.
     """
     col_dims = (0.45, 0.45, 0.45, 0.45)
     sym_mass = (
@@ -359,47 +360,34 @@ def test_negative_load_direction_symmetry_and_mismatch_refusal() -> None:
         NodalMass(ux=40.0, uy=40.0),
     )
     model_pos = _build_one_story_frame(col_dims_by_corner=col_dims, nodal_masses=sym_mass)
-    base_pos = LoadCase(
+    base_pos = LoadPattern(
         id="EQ_PX",
         load_type="seismic",
         direction="x",
         point_loads=[PointLoad(node_id=f"T{i}", fx=25.0) for i in range(1, 5)],
     )
     ecc_pos = build_eccentric_seismic_cases(model_pos, [base_pos])
-    model_pos.load_cases = ecc_pos
+    model_pos.load_patterns = ecc_pos
     res_pos = _solve_fem3d(model_pos, [c.id for c in ecc_pos])
     rep_pos = evaluate_torsional_irregularity(
         model_pos, res_pos, torsion_mode="auto", seismic_design_category="D"
     )
+    assert not rep_pos.tir_unbounded
 
-    model_neg = _build_one_story_frame(col_dims_by_corner=col_dims, nodal_masses=sym_mass)
-    base_neg = LoadCase(
-        id="EQ_NX",
-        load_type="seismic",
-        direction="-x",
-        point_loads=[PointLoad(node_id=f"T{i}", fx=-25.0) for i in range(1, 5)],
-    )
-    ecc_neg = build_eccentric_seismic_cases(model_neg, [base_neg])
-    model_neg.load_cases = ecc_neg
-    res_neg = _solve_fem3d(model_neg, [c.id for c in ecc_neg])
-    rep_neg = evaluate_torsional_irregularity(
-        model_neg, res_neg, torsion_mode="auto", seismic_design_category="D"
-    )
+    base_neg = base_pos.model_copy(update={
+        "id": "EQ_NX", "point_loads": [PointLoad(node_id=f"T{i}", fx=-25.0) for i in range(1, 5)]})
+    with pytest.raises(ValueError, match="opposite sense"):
+        build_eccentric_seismic_cases(_build_one_story_frame(col_dims_by_corner=col_dims, nodal_masses=sym_mass),
+                                      [base_neg])
 
-    assert not rep_neg.tir_unbounded
-    assert rep_neg.tir_x == pytest.approx(rep_pos.tir_x, rel=1e-12)
-    assert rep_neg.ax_max == pytest.approx(rep_pos.ax_max, rel=1e-12)
-    for ev_p, ev_n in zip(rep_pos.evaluations, rep_neg.evaluations):
-        assert ev_n.drift_avg == pytest.approx(ev_p.drift_avg, rel=1e-12)
-        assert ev_n.disp_avg == pytest.approx(ev_p.disp_avg, rel=1e-12)
-        assert ev_n.tir == pytest.approx(ev_p.tir, rel=1e-12)
-
-    # Mismatch: direction="-x" with positive fx forces -> ValueError
-    bad_cases = build_eccentric_seismic_cases(model_neg, [base_pos])
-    bad_cases_mismatched = [c.model_copy(update={"direction": "-x"}) for c in bad_cases]
-    model_bad = model_pos.model_copy(update={"load_cases": bad_cases_mismatched})
+    reversed_cases = [c.model_copy(update={"point_loads": [p.model_copy(update={"fx": -p.fx}) for p in c.point_loads]})
+                      for c in ecc_pos]
+    model_bad = model_pos.model_copy(update={"load_patterns": reversed_cases})
     with pytest.raises(ValueError, match="opposite sense"):
         evaluate_torsional_irregularity(model_bad, res_pos, torsion_mode="auto", seismic_design_category="D")
+
+    with pytest.raises(ValueError):  # a signed direction is not a direction
+        LoadPattern(id="EQ_NX", load_type="seismic", direction="-x")
 
 
 def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -> None:
@@ -460,15 +448,15 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
     )
 
     from helpers import make_seismic_criteria
-    gen = LoadGenerator(units=Units(force="kN", length="m"))
-    proj = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
+    gen = LoadGenerator(units=parse_units("kN, m"))
+    proj = Project(model=model, units=parse_units("kN, m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
         proj,
         mass_source=model.mass_sources[0],  # an explicit source (None: the automatic §12.7.2 source)
-        direction="X",
+        direction="x",
         include_accidental_torsion=True,
     )
-    model.load_cases = list(cases)
+    model.load_patterns = list(cases)
     ecc_ids = [c.id for c in cases if c.eccentricity_ratio]
     res = _solve_fem3d(model, ecc_ids)
 
@@ -493,7 +481,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
 
     base_x = next(c for c in cases if c.id == "EQ_X")
     ovr_cases = build_eccentric_seismic_cases(model_ovr, [base_x])
-    model_ovr.load_cases = [base_x, *ovr_cases]
+    model_ovr.load_patterns = [base_x, *ovr_cases]
     res_ovr = _solve_fem3d(model_ovr, [c.id for c in ovr_cases])
     rep_ovr = evaluate_torsional_irregularity(
         model_ovr, res_ovr, torsion_mode="auto", seismic_design_category="D"
@@ -508,7 +496,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
     ax_map = extract_ax_by_shift(rep)
     amp_cases = build_eccentric_seismic_cases(model, [base_x], ax_by_case_and_diaphragm=ax_map)
     assert any(bool(c.elf_record is not None and c.elf_record.ax_amplified) for c in amp_cases)
-    model_amp = model.model_copy(update={"load_cases": amp_cases})
+    model_amp = model.model_copy(update={"load_patterns": amp_cases})
     res_amp = _solve_fem3d(model_amp, [c.id for c in amp_cases])
     with pytest.raises(ValueError, match="never iterated|Ax = 1.0|Ax=1.0"):
         evaluate_torsional_irregularity(model_amp, res_amp, torsion_mode="auto", seismic_design_category="D")
@@ -517,25 +505,25 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
 def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_governs() -> None:
     """
     D6 verification:
-    1) Arbitrary load case IDs (not EQ_X_ECC_POSY) are routed solely from LoadCase structured fields,
+    1) Arbitrary load case IDs (not EQ_X_ECC_POSY) are routed solely from LoadPattern structured fields,
        producing exactly 32 orthogonal seismic combinations (16 shift-on-100% + 16 shift-on-30%).
     2) On a 3D building with plan aspect ratio Bx/By = 20/5 = 4.0 > 3.3 solved in fem3d,
        the governing torsional column demand comes from a 30%-direction eccentric placement.
     """
     # Part 1: Arbitrary non-canonical IDs classified by structured fields only
-    lc_dead = LoadCase(id="DEAD_CUSTOM", load_type="dead")
-    lc_x = LoadCase(id="ALPHA", load_type="seismic", direction="x")
-    lc_y = LoadCase(id="BETA", load_type="seismic", direction="y")
-    lc_x_p = LoadCase(id="GAMMA", load_type="seismic", direction="x", eccentricity_axis="y", eccentricity_sign=1, eccentricity_ratio=0.05)
-    lc_x_n = LoadCase(id="DELTA", load_type="seismic", direction="x", eccentricity_axis="y", eccentricity_sign=-1, eccentricity_ratio=0.05)
-    lc_y_p = LoadCase(id="EPSILON", load_type="seismic", direction="y", eccentricity_axis="x", eccentricity_sign=1, eccentricity_ratio=0.05)
-    lc_y_n = LoadCase(id="ZETA", load_type="seismic", direction="y", eccentricity_axis="x", eccentricity_sign=-1, eccentricity_ratio=0.05)
+    lc_dead = LoadPattern(id="DEAD_CUSTOM", load_type="dead")
+    lc_x = LoadPattern(id="ALPHA", load_type="seismic", direction="x")
+    lc_y = LoadPattern(id="BETA", load_type="seismic", direction="y")
+    lc_x_p = LoadPattern(id="GAMMA", load_type="seismic", direction="x", eccentricity_axis="y", eccentricity_sign=1, eccentricity_ratio=0.05)
+    lc_x_n = LoadPattern(id="DELTA", load_type="seismic", direction="x", eccentricity_axis="y", eccentricity_sign=-1, eccentricity_ratio=0.05)
+    lc_y_p = LoadPattern(id="EPSILON", load_type="seismic", direction="y", eccentricity_axis="x", eccentricity_sign=1, eccentricity_ratio=0.05)
+    lc_y_n = LoadPattern(id="ZETA", load_type="seismic", direction="y", eccentricity_axis="x", eccentricity_sign=-1, eccentricity_ratio=0.05)
 
     from helpers import make_seismic_criteria
     criteria_arb = make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0)
-    m_arb = StructuralModel(dimension="3D", load_cases=[lc_dead, lc_x, lc_y, lc_x_p, lc_x_n, lc_y_p, lc_y_n])
-    p_arb = Project(model=m_arb, units=Units(force="kN", length="m"), seismic_criteria=criteria_arb)
-    gen = LoadGenerator(units=Units(force="kN", length="m"))
+    m_arb = StructuralModel(dimension="3D", load_patterns=[lc_dead, lc_x, lc_y, lc_x_p, lc_x_n, lc_y_p, lc_y_n])
+    p_arb = Project(model=m_arb, units=parse_units("kN, m"), seismic_criteria=criteria_arb)
+    gen = LoadGenerator(units=parse_units("kN, m"))
     # Review Item 4: None raises explicit ValueError listing eccentric IDs when present on model
     with pytest.raises(ValueError, match="GAMMA") as exc_comb:
         gen.generate_combinations(p_arb, design_method="LRFD", orthogonal_seismic=True)
@@ -546,7 +534,7 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
     centered_only = gen.generate_combinations(
         p_arb, design_method="LRFD", orthogonal_seismic=True, include_eccentric_seismic=False
     )
-    centered_ids = {f.load_case_id for c in centered_only for f in c.factors}
+    centered_ids = {f.case_id for c in centered_only for f in c.factors}
     assert "ALPHA" in centered_ids and "BETA" in centered_ids
     assert not (centered_ids & {"GAMMA", "DELTA", "EPSILON", "ZETA"})
     for eid in ("GAMMA", "DELTA", "EPSILON", "ZETA"):
@@ -554,8 +542,8 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
 
     # Centered-only model ignores include_eccentric_seismic (None/True/False all work identically)
     p_cent = Project(
-        model=StructuralModel(dimension="3D", load_cases=[lc_dead, lc_x, lc_y]),
-        units=Units(force="kN", length="m"),
+        model=StructuralModel(dimension="3D", load_patterns=[lc_dead, lc_x, lc_y]),
+        units=parse_units("kN, m"),
         seismic_criteria=criteria_arb,
     )
     # 25 LRFD linear_add combinations + 1 ENV_STRENGTH envelope (C32)
@@ -579,7 +567,7 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
     shift_on_100 = 0
     shift_on_30 = 0
     for c in seis_c:
-        fmap = {f.load_case_id: f.factor for f in c.factors}
+        fmap = {f.case_id: f.factor for f in c.factors}
         ecc_present = [cid for cid in fmap if cid in ecc_set]
         assert len(ecc_present) == 1  # Never two eccentric cases simultaneously
         if abs(abs(fmap[ecc_present[0]]) - 1.0) < 1e-6:
@@ -600,7 +588,7 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
     non_orth = gen.generate_combinations(
         p_arb, design_method="LRFD", orthogonal_seismic=False, include_eccentric_seismic=True
     )
-    non_orth_cases = {f.load_case_id for c in non_orth for f in c.factors}
+    non_orth_cases = {f.case_id for c in non_orth for f in c.factors}
     assert ecc_set.issubset(non_orth_cases)
 
     # Part 2: Plan aspect ratio Bx/By = 20.0 / 5.0 = 4.0 > 3.3 in fem3d
@@ -620,21 +608,21 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
             NodalMass(ux=25.0, uy=25.0),
         ),
     )
-    dead = LoadCase(id="Dead", load_type="dead")
-    eq_x = LoadCase(
+    dead = LoadPattern(id="Dead", load_type="dead")
+    eq_x = LoadPattern(
         id="EQ_X", load_type="seismic", direction="x",
         point_loads=[PointLoad(node_id=f"T{i}", fx=25.0) for i in range(1, 5)],
     )
-    eq_y = LoadCase(
+    eq_y = LoadPattern(
         id="EQ_Y", load_type="seismic", direction="y",
         point_loads=[PointLoad(node_id=f"T{i}", fy=25.0) for i in range(1, 5)],
     )
     ecc_cases = build_eccentric_seismic_cases(model, [eq_x, eq_y])
-    model.load_cases = [dead, eq_x, eq_y, *ecc_cases]
+    model.load_patterns = [dead, eq_x, eq_y, *ecc_cases]
 
-    all_ids = [c.id for c in model.load_cases]
+    all_ids = [c.id for c in model.load_patterns]
     solved = _solve_fem3d(model, all_ids)
-    proj_2 = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=criteria_arb)
+    proj_2 = Project(model=model, units=parse_units("kN, m"), seismic_criteria=criteria_arb)
     lrfd_combs = gen.generate_combinations(
         proj_2, design_method="LRFD", orthogonal_seismic=True, include_eccentric_seismic=True
     )
@@ -647,7 +635,7 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
     max_100_uy = 0.0
     max_30_uy = 0.0
     for c in orth_uplift:
-        fmap = {f.load_case_id: f.factor for f in c.factors}
+        fmap = {f.case_id: f.factor for f in c.factors}
         sup = superpose_results(solved, fmap, output_case_id=c.id)
         is_major_x = any(abs(abs(fmap.get(xid, 0.0)) - 1.0) < 1e-6 for xid in ("EQ_X", "EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"))
         if not is_major_x:
@@ -672,7 +660,7 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     """Tests D1, D4, D8, D9, D11, D12, §12.8.4.2.1 SDC B thresholds, and unit-slip guard."""
     # Unit-slip guard and already-eccentric refusal on build_eccentric_seismic_case
     model = _build_one_story_frame()
-    base_x = LoadCase(id="EQ_X", load_type="seismic", direction="x", point_loads=[PointLoad(node_id="T1", fx=10.0)])
+    base_x = LoadPattern(id="EQ_X", load_type="seismic", direction="x", point_loads=[PointLoad(node_id="T1", fx=10.0)])
     with pytest.raises(ValueError, match="<= 0.15"):
         build_eccentric_seismic_case(model, base_x, 1, eccentricity_ratio=5.0)
     already_ecc = build_eccentric_seismic_case(model, base_x, 1)
@@ -681,9 +669,9 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
 
     # Build a synthetic TIR=1.35 and TIR=1.50 response on model
     ecc_cases = build_eccentric_seismic_cases(model, [base_x])
-    base_y = LoadCase(id="EQ_Y", load_type="seismic", direction="y", point_loads=[PointLoad(node_id="T1", fy=10.0)])
+    base_y = LoadPattern(id="EQ_Y", load_type="seismic", direction="y", point_loads=[PointLoad(node_id="T1", fy=10.0)])
     ecc_y = build_eccentric_seismic_cases(model, [base_y])
-    model_xy = model.model_copy(update={"load_cases": [*ecc_cases, *ecc_y]})
+    model_xy = model.model_copy(update={"load_patterns": [*ecc_cases, *ecc_y]})
 
     def _make_xy_results(ux_min: float, ux_max: float, uy_min: float, uy_max: float) -> Dict[str, AnalysisResult]:
         res: Dict[str, AnalysisResult] = {}
@@ -856,24 +844,24 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     with pytest.raises(ValueError, match="missing"):
         build_eccentric_seismic_cases(model, [base_x], ax_by_case_and_diaphragm={("x", 1): {"D1": 1.2}})
     from helpers import make_seismic_criteria
-    gen_strict = LoadGenerator(units=Units(force="kN", length="m"))
-    proj_strict = Project(model=model, units=Units(force="kN", length="m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
+    gen_strict = LoadGenerator(units=parse_units("kN, m"))
+    proj_strict = Project(model=model, units=parse_units("kN, m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     with pytest.raises(ValueError, match="missing"):
         gen_strict.apply_lateral_seismic(
             proj_strict,
             mass_source=model.mass_sources[0],
-            direction="X",
+            direction="x",
             include_accidental_torsion=True,
             ax_by_shift={("x", 1): {"D1": 1.2}},
         )
 
-    # Review Item 5: evaluate_torsional_irregularity takes single eccentricity_ratio from LoadCase, rejects keyword arg
+    # Review Item 5: evaluate_torsional_irregularity takes single eccentricity_ratio from LoadPattern, rejects keyword arg
     with pytest.raises(TypeError):
         evaluate_torsional_irregularity(  # type: ignore[call-arg]
             model_xy, res_135, torsion_mode="auto", seismic_design_category="D", eccentricity_ratio=0.06
         )
     custom_ecc_cases = build_eccentric_seismic_cases(model, [base_x], eccentricity_ratio=0.06)
-    custom_m = model.model_copy(update={"load_cases": custom_ecc_cases})
+    custom_m = model.model_copy(update={"load_patterns": custom_ecc_cases})
     custom_res = {c.id: res_135[ecc_cases[i].id].model_copy(update={"analysis_case_id": c.id}) for i, c in enumerate(custom_ecc_cases)}
     rep_custom = evaluate_torsional_irregularity(custom_m, custom_res, torsion_mode="auto", seismic_design_category="D")
     assert all(ev.eccentricity_ratio == pytest.approx(0.06) for ev in rep_custom.evaluations)
@@ -922,13 +910,13 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     # Project + SeismicCriteria supplies SDC and rho automatically to generate_combinations and evaluate_torsional_irregularity
     from helpers import make_seismic_criteria
     criteria = make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5, system_type="rc_smf", redundancy_factor=1.0)
-    dead_xy = LoadCase(id="Dead", load_type="dead")
-    m_proj = model_xy.model_copy(update={"load_cases": [dead_xy, base_x, base_y, *ecc_cases, *ecc_y]})
-    proj = Project(model=m_proj, units=Units(force="kN", length="m"), seismic_criteria=criteria)
+    dead_xy = LoadPattern(id="Dead", load_type="dead")
+    m_proj = model_xy.model_copy(update={"load_patterns": [dead_xy, base_x, base_y, *ecc_cases, *ecc_y]})
+    proj = Project(model=m_proj, units=parse_units("kN, m"), seismic_criteria=criteria)
     rep_proj = evaluate_torsional_irregularity(proj, res_150_both, torsion_mode="auto")
     assert rep_proj.seismic_design_category == "D"
     assert any(f.status == "fail" and "12.3.4.2.1" in f.clause for f in rep_proj.findings)
-    combs_proj = LoadGenerator(units=Units(force="kN", length="m")).generate_combinations(
+    combs_proj = LoadGenerator(units=parse_units("kN, m")).generate_combinations(
         proj, include_eccentric_seismic=True
     )
     from struct_load import STRENGTH_ENVELOPE_ID
@@ -1001,7 +989,7 @@ def test_two_towers_on_common_podium_vertical_drift_reference() -> None:
         ],
         base_elevation=0.0,
     )
-    base_x = LoadCase(
+    base_x = LoadPattern(
         id="EQ_X",
         load_type="seismic",
         direction="x",
@@ -1015,12 +1003,12 @@ def test_two_towers_on_common_podium_vertical_drift_reference() -> None:
         ],
     )
     ecc_cases = build_eccentric_seismic_cases(model, [base_x])
-    model.load_cases = [base_x, *ecc_cases]
+    model.load_patterns = [base_x, *ecc_cases]
     solved = _solve_fem3d(model, [c.id for c in ecc_cases])
 
     rep = evaluate_torsional_irregularity(model, solved, torsion_mode="auto", seismic_design_category="D")
     ev_a = next(ev for ev in rep.evaluations if ev.diaphragm_id == "D_A1" and ev.shift_sign == 1)
-    r_pos = solved[ev_a.load_case_id]
+    r_pos = solved[ev_a.pattern_id]
     # Direct vertically aligned differences D_A1 - D_POD
     expected_min = r_pos.node_results["P1_A"].displacement.ux - r_pos.node_results["P1_1"].displacement.ux
     expected_max = r_pos.node_results["P5_A"].displacement.ux - r_pos.node_results["P5_1"].displacement.ux
@@ -1069,7 +1057,7 @@ def test_undiaphragmed_lower_level_drift_uses_joint_displacements_and_overhang_r
         diaphragms=[Diaphragm(id="D2", node_ids=[f"{t}_2" for t, _, _ in coords], axis="Z", rigidity="rigid")],
         base_elevation=0.0,
     )
-    base_x = LoadCase(
+    base_x = LoadPattern(
         id="EQ_X",
         load_type="seismic",
         direction="x",
@@ -1080,7 +1068,7 @@ def test_undiaphragmed_lower_level_drift_uses_joint_displacements_and_overhang_r
         ],
     )
     ecc_cases = build_eccentric_seismic_cases(model, [base_x])
-    model.load_cases = [base_x, *ecc_cases]
+    model.load_patterns = [base_x, *ecc_cases]
     solved = _solve_fem3d(model, [c.id for c in ecc_cases])
 
     # Without model.stories or horizontal beams, aligned joint z=4.0 with no covering diaphragm
@@ -1101,7 +1089,7 @@ def test_undiaphragmed_lower_level_drift_uses_joint_displacements_and_overhang_r
         model_with_stories, solved, torsion_mode="auto", seismic_design_category="D"
     )
     ev_pos = next(ev for ev in rep.evaluations if ev.shift_sign == 1)
-    r_pos = solved[ev_pos.load_case_id]
+    r_pos = solved[ev_pos.pattern_id]
     # Note Story 1 joints A_1, B_1 displace along X even without a diaphragm; D2 drift must subtract u(z=4.0), NOT 0.0
     assert r_pos.node_results["A_1"].displacement.ux > 1e-6
     expected_min = max(
@@ -1183,7 +1171,7 @@ def _build_two_story_frame_for_split_test(*, split_midheight: bool, with_beams: 
         ],
         base_elevation=0.0,
     )
-    base_x = LoadCase(
+    base_x = LoadPattern(
         id="EQ_X",
         load_type="seismic",
         direction="x",
@@ -1192,7 +1180,7 @@ def _build_two_story_frame_for_split_test(*, split_midheight: bool, with_beams: 
             *[PointLoad(node_id=f"{t}2", fx=25.0) for t, _, _ in plan],
         ],
     )
-    m.load_cases = build_eccentric_seismic_cases(m, [base_x])
+    m.load_patterns = build_eccentric_seismic_cases(m, [base_x])
     return m
 
 
@@ -1204,7 +1192,7 @@ def _assert_d2_split_matches_unsplit(
     for s_sign in (1, -1):
         ev_u = next(ev for ev in rep_unsplit.evaluations if ev.diaphragm_id == "D2" and ev.shift_sign == s_sign)
         ev_s = next(ev for ev in rep_split.evaluations if ev.diaphragm_id == "D2" and ev.shift_sign == s_sign)
-        r_s = res_split[ev_s.load_case_id]
+        r_s = res_split[ev_s.pattern_id]
         expected_dmin = r_s.node_results["A2"].displacement.ux - r_s.node_results["A1"].displacement.ux
         expected_dmax = r_s.node_results["C2"].displacement.ux - r_s.node_results["C1"].displacement.ux
         assert ev_s.drift_edge_min == pytest.approx(expected_dmin, rel=1e-12)
@@ -1227,8 +1215,8 @@ def test_midheight_column_split_ignored_for_story_drift() -> None:
     m_unsplit = _build_two_story_frame_for_split_test(split_midheight=False, with_beams=True)
     m_split = _build_two_story_frame_for_split_test(split_midheight=True, with_beams=True)
 
-    res_unsplit = _solve_fem3d(m_unsplit, [c.id for c in m_unsplit.load_cases])
-    res_split = _solve_fem3d(m_split, [c.id for c in m_split.load_cases])
+    res_unsplit = _solve_fem3d(m_unsplit, [c.id for c in m_unsplit.load_patterns])
+    res_split = _solve_fem3d(m_split, [c.id for c in m_split.load_patterns])
 
     rep_unsplit = evaluate_torsional_irregularity(m_unsplit, res_unsplit, torsion_mode="auto", seismic_design_category="D")
     rep_split = evaluate_torsional_irregularity(m_split, res_split, torsion_mode="auto", seismic_design_category="D")
@@ -1245,8 +1233,8 @@ def test_midheight_column_split_beamless_without_and_with_stories() -> None:
     m_unsplit = _build_two_story_frame_for_split_test(split_midheight=False, with_beams=False)
     m_split = _build_two_story_frame_for_split_test(split_midheight=True, with_beams=False)
 
-    res_unsplit = _solve_fem3d(m_unsplit, [c.id for c in m_unsplit.load_cases])
-    res_split = _solve_fem3d(m_split, [c.id for c in m_split.load_cases])
+    res_unsplit = _solve_fem3d(m_unsplit, [c.id for c in m_unsplit.load_patterns])
+    res_split = _solve_fem3d(m_split, [c.id for c in m_split.load_patterns])
 
     # (a) Without floor beams or model.stories
     rep_unsplit = evaluate_torsional_irregularity(m_unsplit, res_unsplit, torsion_mode="auto", seismic_design_category="D")
@@ -1314,7 +1302,7 @@ def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() ->
         ],
         base_elevation=0.0,
     )
-    base_x = LoadCase(
+    base_x = LoadPattern(
         id="EQ_X",
         load_type="seismic",
         direction="x",
@@ -1324,8 +1312,8 @@ def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() ->
             *[PointLoad(node_id=f"{t}3", fx=25.0) for t, _, _ in plan],
         ],
     )
-    model.load_cases = build_eccentric_seismic_cases(model, [base_x])
-    solved = _solve_fem3d(model, [c.id for c in model.load_cases])
+    model.load_patterns = build_eccentric_seismic_cases(model, [base_x])
+    solved = _solve_fem3d(model, [c.id for c in model.load_patterns])
 
     # 1a. Added mass + lateral point load at z=7.5 without beams or stories -> ValueError
     with pytest.raises(ValueError, match=r"define model\.stories"):
@@ -1335,11 +1323,11 @@ def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() ->
     lvl2_ids = {f"{t}2" for t, _, _ in plan}
     m_mass_only = model.model_copy(
         update={
-            "load_cases": [
+            "load_patterns": [
                 lc.model_copy(
                     update={"point_loads": [pl for pl in lc.point_loads if pl.node_id not in lvl2_ids]}
                 )
-                for lc in model.load_cases
+                for lc in model.load_patterns
             ]
         }
     )
@@ -1373,7 +1361,7 @@ def test_unidentified_intermediate_floor_with_mass_or_load_requires_stories() ->
     )
     for s_sign in (1, -1):
         ev_d3 = next(ev for ev in rep.evaluations if ev.diaphragm_id == "D3" and ev.shift_sign == s_sign)
-        res = solved[ev_d3.load_case_id]
+        res = solved[ev_d3.pattern_id]
         expected_min = max(
             res.node_results["A3"].displacement.ux - res.node_results["A2"].displacement.ux,
             res.node_results["B3"].displacement.ux - res.node_results["B2"].displacement.ux,
@@ -1421,7 +1409,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
         "COMB_0.74D-1.0EQ_X_ECC_NEGY",
     ]
     for ecc_id in ("EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"):
-        matching = [c for c in combs_ecc_x if any(f.load_case_id == ecc_id for f in c.factors)]
+        matching = [c for c in combs_ecc_x if any(f.case_id == ecc_id for f in c.factors)]
         assert len(matching) == 4
         assert all(ecc_id in c.id and ecc_id in c.name for c in matching)
 
@@ -1439,7 +1427,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
     assert len(combs_ecc_asd) == 14
     assert len({c.id for c in combs_ecc_asd}) == 14
     for ecc_id in ("EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"):
-        matching = [c for c in combs_ecc_asd if any(f.load_case_id == ecc_id for f in c.factors)]
+        matching = [c for c in combs_ecc_asd if any(f.case_id == ecc_id for f in c.factors)]
         assert len(matching) == 6
         assert all(ecc_id in c.id and ecc_id in c.name for c in matching)
 
@@ -1514,7 +1502,7 @@ def test_unique_combination_ids_eccentric_and_non_orthogonal_cases():
         xy_ids = [c.id for c in combs_xy_non_orth]
         assert len(xy_ids) == len(set(xy_ids))
         for cid in ("EQ_X", "EQ_Y"):
-            matching = [c for c in combs_xy_non_orth if any(f.load_case_id == cid for f in c.factors)]
+            matching = [c for c in combs_xy_non_orth if any(f.case_id == cid for f in c.factors)]
             assert matching and all(cid in c.id and cid in c.name for c in matching)
 
     combs_mixed_non_orth = generate_asce7_combinations(

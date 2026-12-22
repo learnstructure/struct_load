@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from struct_core import LoadCase, LoadGeneratorName, StructuralModel, classify_load_case
+from struct_core import LoadPattern, LoadGeneratorName, StructuralModel
 
 from ..codes.asce7_torsion import _canonical_eccentric_id
 from .self_weight import carries_self_weight
@@ -32,23 +32,23 @@ class Target(NamedTuple):
     argument: str  # the generator argument that names it, for messages
     case_id: str
     load_type: str
-    direction: Optional[str]  # 'X' or 'Y' for lateral patterns, None for gravity patterns
+    direction: Optional[str]  # 'x' or 'y' for lateral patterns, None for gravity patterns
     generator: LoadGeneratorName
 
 
-def mark_generated(case: LoadCase, generator: LoadGeneratorName) -> LoadCase:
+def mark_generated(case: LoadPattern, generator: LoadGeneratorName) -> LoadPattern:
     """Mark every point and distributed load of a newly generated pattern with its generator."""
     case.point_loads = [pl.model_copy(update={"generated_by": generator}) for pl in case.point_loads]
     case.element_loads = [dl.model_copy(update={"generated_by": generator}) for dl in case.element_loads]
     return case
 
 
-def _owns_weight(case: LoadCase, generator: str) -> bool:
+def _owns_weight(case: LoadPattern, generator: str) -> bool:
     return generator == "gravity" and any(
         d.is_self_weight and d.generated_by == generator for d in case.element_loads)
 
 
-def _foreign_loads(case: LoadCase, generator: str) -> LoadCase:
+def _foreign_loads(case: LoadPattern, generator: str) -> LoadPattern:
     """Select once for the refusal, deletion counts and retained loads. Panels feed area distribution."""
     own_weight = _owns_weight(case, generator)
     return case.model_copy(update={
@@ -61,7 +61,7 @@ def _foreign_loads(case: LoadCase, generator: str) -> LoadCase:
     })
 
 
-def _counts(case: LoadCase) -> Dict[str, int]:
+def _counts(case: LoadPattern) -> Dict[str, int]:
     counts = {
         "point loads": len(case.point_loads),
         "distributed loads": len(case.element_loads),
@@ -127,13 +127,13 @@ class TargetPlan:
 
     def distribute(self, case, loads):
         # Panel definitions are inputs, never part of the deleted loads.
-        new = LoadCase(id=case.id, element_loads=loads)
+        new = LoadPattern(id=case.id, load_type=case.load_type, element_loads=loads)
         self.merge(new)
         for field in ("point_loads", "element_loads", "element_point_loads", "shell_loads", "self_weight_multiplier"):
             setattr(case, field, getattr(new, field))
 
 
-def check_area_target_patterns(model: StructuralModel, cases: Sequence[LoadCase], *,
+def check_area_target_patterns(model: StructuralModel, cases: Sequence[LoadPattern], *,
                                existing_loads: Optional[str] = None) -> TargetPlan:
     plan = TargetPlan(existing_loads)
     for case in cases:
@@ -162,7 +162,7 @@ def check_target_patterns(model: StructuralModel, targets: List[Target], *, igno
     def match(lc_id: Any) -> str:
         return str(lc_id).lower() if ignore_case else str(lc_id)
 
-    existing = {match(lc.id): lc for lc in model.load_cases}
+    existing = {match(lc.id): lc for lc in model.load_patterns}
     for t in targets:
         lc = existing.get(match(t.case_id))
         if lc is None:
@@ -173,18 +173,17 @@ def check_target_patterns(model: StructuralModel, targets: List[Target], *, igno
     return plan
 
 
-def _check_existing(lc: LoadCase, t: Target) -> str:
+def _check_existing(lc: LoadPattern, t: Target) -> str:
     """Refuse replacing the existing pattern ``lc`` with the loads of target ``t``; return its load type."""
-    found = classify_load_case(lc, allow_unknown=True)
+    found = lc.load_type
     accepted = _ACCEPTED_TYPES.get(t.load_type, (t.load_type,))
     if found not in accepted:
-        shown = "no load type" if found == "unknown" else f"load type {found!r}"
         raise ValueError(
-            f"{t.argument}={t.case_id!r} names the existing load pattern {lc.id!r} with {shown}; it takes only "
+            f"{t.argument}={t.case_id!r} names the existing load pattern {lc.id!r} with load type {found!r}; it takes only "
             f"{' or '.join(repr(a) for a in accepted)} loads. Give a pattern of that type or a new ID."
         )
-    held = str(lc.direction or "").strip().lstrip("+-").upper()
-    if t.direction is not None and held in ("X", "Y") and held != t.direction:
+    held = lc.direction
+    if t.direction is not None and held is not None and held != t.direction:
         raise ValueError(
             f"{t.argument}={t.case_id!r} names the existing load pattern {lc.id!r}, which holds the "
             f"{held}-direction {found} loads; give the {t.direction}-direction loads another ID."
@@ -197,11 +196,11 @@ def directional_case_ids(case_id: Optional[str], default_base: str, directions: 
     Two directions: ``case_id`` (without a trailing ``_X`` or ``_Y``) or ``default_base``, suffixed
     with ``_X`` and ``_Y``."""
     if len(directions) == 1:
-        return {directions[0]: case_id or f"{default_base}_{directions[0]}"}
+        return {directions[0]: case_id or f"{default_base}_{directions[0].upper()}"}
     base = case_id or default_base
     if base[-2:].upper() in ("_X", "_Y"):
         base = base[:-2]
-    return {d: f"{base}_{d}" for d in directions}
+    return {d: f"{base}_{d.upper()}" for d in directions}
 
 
 def seismic_targets(case_ids: Dict[str, str], include_accidental_torsion: bool) -> List[Target]:
@@ -209,7 +208,7 @@ def seismic_targets(case_ids: Dict[str, str], include_accidental_torsion: bool) 
     targets = [Target("seismic_case_id", cid, "seismic", d, "seismic") for d, cid in case_ids.items()]
     if include_accidental_torsion:
         for d, cid in case_ids.items():
-            shift_axis = "y" if d == "X" else "x"
+            shift_axis = "y" if d == "x" else "x"
             targets += [
                 Target("seismic_case_id", _canonical_eccentric_id(cid, shift_axis, sign), "seismic", d, "seismic")  # type: ignore[arg-type]
                 for sign in (1, -1)

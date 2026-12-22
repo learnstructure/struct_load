@@ -14,7 +14,7 @@ from struct_core import (
     AnalysisResult,
     Diaphragm,
     ElfRecord,
-    LoadCase,
+    LoadPattern,
     Node,
     PointLoad,
     Project,
@@ -51,20 +51,11 @@ def _unwrap_project(
     return model_or_project, None
 
 
-def _parse_horizontal_direction(direction: Optional[str]) -> Tuple[Literal["x", "y"], float]:
-    """Return ``(axis, sign)`` as ``('x'|'y', +1.0|-1.0)`` from a horizontal direction string."""
-    if direction is None:
-        raise ValueError("Horizontal seismic LoadCase.direction must be specified (e.g. 'x', '-x', 'y', '-y').")
-    raw = str(direction).strip().lower()
-    if not raw:
-        raise ValueError("Horizontal seismic LoadCase.direction cannot be blank.")
-    sign = -1.0 if raw.startswith("-") else 1.0
-    axis = raw.lstrip("+-").strip()
-    if axis == "z":
-        raise ValueError("ASCE 7-22 accidental torsion applies only to horizontal ('x' or 'y') seismic directions.")
-    if axis not in ("x", "y"):
-        raise ValueError(f"Unrecognized horizontal seismic direction {direction!r}; expected 'x', '-x', 'y', or '-y'.")
-    return axis, sign  # type: ignore[return-value]
+def _horizontal_axis(direction: Optional[str]) -> Literal["x", "y"]:
+    """The horizontal direction 'x' or 'y' of a seismic pattern (``LoadPattern.direction``)."""
+    if direction not in ("x", "y"):
+        raise ValueError(f"A seismic LoadPattern needs its horizontal direction 'x' or 'y', got {direction!r}.")
+    return direction  # type: ignore[return-value]
 
 
 def _diaphragm_z_levels(model: StructuralModel) -> List[Tuple[Diaphragm, float]]:
@@ -140,22 +131,22 @@ def _canonical_eccentric_id(base_case_id: str, shift_axis: Literal["x", "y"], sh
 
 def build_eccentric_seismic_case(
     model_or_project: Union[StructuralModel, Project],
-    base_case: LoadCase,
+    base_case: LoadPattern,
     shift_sign: Literal[1, -1],
     *,
     eccentricity_ratio: float = 0.05,
     ax_by_diaphragm: Optional[Mapping[str, float]] = None,
     case_id: Optional[str] = None,
     name: Optional[str] = None,
-) -> LoadCase:
+) -> LoadPattern:
     """
-    Construct an ASCE 7-22 §12.8.4.2 eccentric ELF seismic LoadCase from a centered horizontal case.
+    Construct an ASCE 7-22 §12.8.4.2 eccentric ELF seismic LoadPattern from a centered horizontal case.
 
     The accidental torsional moment at each rigid Z-diaphragm is added about +Z at a diaphragm node
     using the right-hand rule for displacing the center of mass along the perpendicular axis:
     - Force along X, COM displaced by ``shift_sign * e_y`` along Y -> ``Mz = -shift_sign * e_y * Fx``
     - Force along Y, COM displaced by ``shift_sign * e_x`` along X -> ``Mz = +shift_sign * e_x * Fy``
-    where ``e = Ax * eccentricity_ratio * B_perp``. ``LoadCase.eccentricity_ratio`` stores the
+    where ``e = Ax * eccentricity_ratio * B_perp``. ``LoadPattern.eccentricity_ratio`` stores the
     unamplified ratio per §12.8.4.2.2 item 2.
     """
     model, _ = _unwrap_project(model_or_project)
@@ -170,7 +161,7 @@ def build_eccentric_seismic_case(
         )
     if base_case.eccentricity_ratio is not None and base_case.eccentricity_ratio > 0.0:
         raise ValueError(
-            f"Base load case {base_case.id!r} already defines accidental eccentricity "
+            f"Base load pattern {base_case.id!r} already defines accidental eccentricity "
             f"(eccentricity_ratio={base_case.eccentricity_ratio!r}); pass the centered seismic case."
         )
 
@@ -178,7 +169,7 @@ def build_eccentric_seismic_case(
     z_diaphs = _diaphragm_z_levels(model)
     if not is_3d or not z_diaphs:
         raise ValueError(
-            "Cannot build eccentric accidental-torsion load cases: ASCE 7-22 §12.8.4.2.1 requires a 3D model "
+            "Cannot build eccentric accidental-torsion load patterns: ASCE 7-22 §12.8.4.2.1 requires a 3D model "
             "with rigid Z-diaphragm objects (unless diaphragms are explicitly declared flexible per §12.3.1.1)."
         )
 
@@ -189,7 +180,7 @@ def build_eccentric_seismic_case(
                 f"ax_by_diaphragm is missing rigid Z-diaphragm ID(s): {missing_diaphs}."
             )
 
-    force_axis, dir_sign = _parse_horizontal_direction(base_case.direction)
+    force_axis = _horizontal_axis(base_case.direction)
     shift_axis: Literal["x", "y"] = "y" if force_axis == "x" else "x"
     nodes_map = {n.id: n for n in (model.nodes or [])}
 
@@ -211,9 +202,9 @@ def build_eccentric_seismic_case(
             for pl in point_loads
             if pl.node_id in d_nids
         )
-        if abs(f_story) > 1e-12 and f_story * dir_sign < 0.0:
+        if abs(f_story) > 1e-12 and f_story < 0.0:
             raise ValueError(
-                f"Base load case {base_case.id!r} specifies direction {base_case.direction!r}, but diaphragm "
+                f"Base load pattern {base_case.id!r} specifies direction {base_case.direction!r}, but diaphragm "
                 f"{diaph.id!r} has resultant lateral force {f_story!r} in the opposite sense."
             )
         if abs(f_story) <= 1e-15:
@@ -255,7 +246,7 @@ def build_eccentric_seismic_case(
             ax_by_diaphragm=dict(applied_ax),
         )
 
-    return LoadCase(
+    return LoadPattern(
         id=target_id,
         name=target_name,
         load_type="seismic",
@@ -274,13 +265,13 @@ def build_eccentric_seismic_case(
 
 def build_eccentric_seismic_cases(
     model_or_project: Union[StructuralModel, Project],
-    base_cases: Sequence[LoadCase],
+    base_cases: Sequence[LoadPattern],
     *,
     eccentricity_ratio: float = 0.05,
     ax_by_case_and_diaphragm: Optional[Mapping[Tuple[Literal["x", "y"], Literal[1, -1]], Mapping[str, float]]] = None,
-) -> List[LoadCase]:
-    """Generate ``+shift`` and ``-shift`` eccentric LoadCases for each centered horizontal seismic LoadCase."""
-    axes = [_parse_horizontal_direction(base.direction)[0] for base in base_cases]
+) -> List[LoadPattern]:
+    """Generate ``+shift`` and ``-shift`` eccentric LoadCases for each centered horizontal seismic LoadPattern."""
+    axes = [_horizontal_axis(base.direction) for base in base_cases]
     if ax_by_case_and_diaphragm is not None:
         required_keys = [(ax, s) for ax in axes for s in (1, -1)]
         missing_keys = [k for k in required_keys if k not in ax_by_case_and_diaphragm]
@@ -289,7 +280,7 @@ def build_eccentric_seismic_cases(
                 f"ax_by_case_and_diaphragm is missing (direction, shift_sign) key(s): {missing_keys}."
             )
 
-    out: List[LoadCase] = []
+    out: List[LoadPattern] = []
     for base, axis in zip(base_cases, axes):
         for shift_sign in (1, -1):
             ax_map = None if ax_by_case_and_diaphragm is None else ax_by_case_and_diaphragm[(axis, shift_sign)]
@@ -533,12 +524,11 @@ def _resolve_edge_drift(
     undiaph_story_levels: Sequence[Tuple[float, List[Node]]],
     has_explicit_stories: bool,
     lateral_loaded_node_ids: AbstractSet[Union[int, str]],
-    load_case_id: str,
+    pattern_id: str,
     model: StructuralModel,
     fixed_base_axes: Mapping[Union[int, str], Tuple[bool, bool]],
     result: AnalysisResult,
     force_axis: Literal["x", "y"],
-    dir_sign: float,
     base_z: float,
     elev_tol: float,
     xy_tol: float,
@@ -687,7 +677,7 @@ def _resolve_edge_drift(
                 if has_mass:
                     signals.append("added_mass")
                 if has_lat_load:
-                    signals.append(f"lateral point load in {load_case_id!r}")
+                    signals.append(f"lateral point load in {pattern_id!r}")
                 raise ValueError(
                     f"Diaphragm {diaph.id!r} edge node {top_node.id!r} (z={z_d:g}) has vertically aligned "
                     f"intermediate joint {n_unk.id!r} at z={z_unk:g} above lower reference z={z_ref:g} "
@@ -696,13 +686,13 @@ def _resolve_edge_drift(
                     "define model.stories explicitly."
                 )
 
-        oriented_drifts.append(dir_sign * (u_top - u_low))
+        oriented_drifts.append(u_top - u_low)
 
     return max(oriented_drifts, key=abs) if any(d < 0.0 for d in oriented_drifts) else max(oriented_drifts)
 
 
 def _diaphragm_resultant_force_and_moment(
-    load_case: LoadCase,
+    load_pattern: LoadPattern,
     diaphragm: Diaphragm,
     force_axis: Literal["x", "y"],
 ) -> Tuple[float, float]:
@@ -710,7 +700,7 @@ def _diaphragm_resultant_force_and_moment(
     d_nids = set(diaphragm.node_ids)
     f_total = 0.0
     m_z_explicit = 0.0
-    for pl in load_case.point_loads or []:
+    for pl in load_pattern.point_loads or []:
         if pl.node_id not in d_nids:
             continue
         f_total += float(pl.fx if force_axis == "x" else pl.fy)
@@ -863,8 +853,8 @@ def evaluate_torsional_irregularity(
         )
 
     # Collect eccentric seismic cases that have results
-    ecc_cases: List[LoadCase] = []
-    for lc in model.load_cases or []:
+    ecc_cases: List[LoadPattern] = []
+    for lc in model.load_patterns or []:
         if (
             lc.load_type == "seismic"
             and lc.eccentricity_ratio is not None
@@ -875,9 +865,9 @@ def evaluate_torsional_irregularity(
         ):
             ecc_cases.append(lc)
 
-    screen_cases: Dict[Tuple[Literal["x", "y"], Literal[1, -1]], LoadCase] = {}
+    screen_cases: Dict[Tuple[Literal["x", "y"], Literal[1, -1]], LoadPattern] = {}
     for lc in ecc_cases:
-        f_axis, _ = _parse_horizontal_direction(lc.direction)
+        f_axis = _horizontal_axis(lc.direction)
         key = (f_axis, lc.eccentricity_sign)
         is_amplified = bool(lc.elf_record is not None and lc.elf_record.ax_amplified)
         if key not in screen_cases or not is_amplified:
@@ -885,7 +875,7 @@ def evaluate_torsional_irregularity(
 
     if not screen_cases:
         raise ValueError(
-            "No solved eccentric seismic LoadCase results found in results_by_case for torsional irregularity screening."
+            "No solved eccentric seismic LoadPattern results found in results_by_case for torsional irregularity screening."
         )
 
     active_dirs = sorted({d for d, _s in screen_cases})
@@ -944,7 +934,7 @@ def evaluate_torsional_irregularity(
             lc = screen_cases[(d_axis, s_sign)]
             if bool(lc.elf_record is not None and lc.elf_record.ax_amplified):
                 raise ValueError(
-                    f"Load case {lc.id!r} includes amplified Ax != 1.0; ASCE 7-22 §12.3.2.1.1 and §12.8.4.3 "
+                    f"Load pattern {lc.id!r} includes amplified Ax != 1.0; ASCE 7-22 §12.3.2.1.1 and §12.8.4.3 "
                     "require computing TIR and Ax once from results with Ax = 1.0."
                 )
             res = results_by_case[lc.id]
@@ -964,7 +954,7 @@ def evaluate_torsional_irregularity(
             case_evals: Dict[Literal[1, -1], TorsionCaseEvaluation] = {}
             for s_sign in (1, -1):
                 lc = screen_cases[(d_axis, s_sign)]
-                parsed_axis, dir_sign = _parse_horizontal_direction(lc.direction)
+                parsed_axis = _horizontal_axis(lc.direction)
                 assert parsed_axis == d_axis
                 res = results_by_case[lc.id]
 
@@ -972,8 +962,8 @@ def evaluate_torsional_irregularity(
                 u_edge_min = _eval_field(perp_min, perp_min, u_min_up, slope_up)
                 u_edge_max = _eval_field(perp_max, perp_min, u_min_up, slope_up)
 
-                disp_edge_min = dir_sign * u_edge_min
-                disp_edge_max = dir_sign * u_edge_max
+                disp_edge_min = u_edge_min
+                disp_edge_max = u_edge_max
                 lateral_loaded_node_ids = {
                     pl.node_id
                     for pl in (lc.point_loads or [])
@@ -997,7 +987,6 @@ def evaluate_torsional_irregularity(
                     fixed_base_axes,
                     res,
                     d_axis,
-                    dir_sign,
                     base_z,
                     elev_tol,
                     xy_tol,
@@ -1020,7 +1009,6 @@ def evaluate_torsional_irregularity(
                     fixed_base_axes,
                     res,
                     d_axis,
-                    dir_sign,
                     base_z,
                     elev_tol,
                     xy_tol,
@@ -1030,9 +1018,9 @@ def evaluate_torsional_irregularity(
                 ax_res = evaluate_torsional_amplification_from_edges(disp_edge_min, disp_edge_max)
 
                 f_story, _mz_exp = _diaphragm_resultant_force_and_moment(lc, diaph, d_axis)
-                if abs(f_story) > 1e-12 and f_story * dir_sign < 0.0:
+                if abs(f_story) > 1e-12 and f_story < 0.0:
                     raise ValueError(
-                        f"Load case {lc.id!r} specifies direction {lc.direction!r}, but diaphragm {diaph.id!r} "
+                        f"Load pattern {lc.id!r} specifies direction {lc.direction!r}, but diaphragm {diaph.id!r} "
                         f"has resultant lateral force {f_story!r} in the opposite sense."
                     )
 
@@ -1056,7 +1044,7 @@ def evaluate_torsional_irregularity(
                     direction=d_axis,
                     shift_axis=lc.eccentricity_axis,  # type: ignore[arg-type]
                     shift_sign=s_sign,
-                    load_case_id=lc.id,
+                    pattern_id=lc.id,
                     perpendicular_dimension=float(b_perp),
                     perpendicular_dimension_source=b_src,
                     eccentricity_ratio=case_ratio,
@@ -1452,7 +1440,7 @@ def prepare_rsa_accidental_torsion(
 
     model, _ = _unwrap_project(model_or_project)
     ecc = float(rsa_case.eccentricity_ratio)
-    dir_up = str(rsa_case.direction).strip().upper()
+    direction = rsa_case.direction
     is_3d = detect_model_dimensionality(model) == "3d"
     z_diaphs = _diaphragm_z_levels(model) if is_3d else []
 
@@ -1510,7 +1498,7 @@ def prepare_rsa_accidental_torsion(
             messages=messages,
         )
 
-    dir_low = dir_up.lower()
+    dir_low = direction
     report_ax: Dict[str, float] = {}
     for s in getattr(torsion_report, "story_summaries", []) or []:
         if s.direction == dir_low:
@@ -1544,7 +1532,7 @@ def prepare_rsa_accidental_torsion(
             missing_rep = [did for did in z_ids if did not in report_ax]
             if missing_rep:
                 raise ValueError(
-                    f"TorsionalIrregularityReport is missing {dir_up}-direction Ax values for diaphragm(s) "
+                    f"TorsionalIrregularityReport is missing {direction}-direction Ax values for diaphragm(s) "
                     f"{missing_rep}."
                 )
             for did in z_ids:
@@ -1590,7 +1578,7 @@ def prepare_rsa_accidental_torsion(
         missing_rep = [did for did in z_ids if did not in report_ax]
         if missing_rep:
             raise ValueError(
-                f"TorsionalIrregularityReport is missing {dir_up}-direction Ax values for diaphragm(s) "
+                f"TorsionalIrregularityReport is missing {direction}-direction Ax values for diaphragm(s) "
                 f"{missing_rep}."
             )
         derived_ax = {did: float(report_ax[did]) for did in z_ids}

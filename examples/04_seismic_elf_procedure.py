@@ -21,7 +21,7 @@ from struct_core import (
     BeamElement,
     DistributedLoad,
     ElasticMaterial,
-    LoadCase,
+    LoadPattern,
     Node,
     Project,
     RectangularSection,
@@ -211,8 +211,8 @@ def demo_model_derived_seismic_weight():
     for eid in [13, 14, 15, 16]:
         dead_loads.append(DistributedLoad(element_id=eid, wz=-12.0))
 
-    model.load_cases.append(
-        LoadCase(id="Dead", name="Superimposed Dead Load", load_type="super_dead", element_loads=dead_loads)
+    model.load_patterns.append(
+        LoadPattern(id="Dead", name="Superimposed Dead Load", load_type="super_dead", element_loads=dead_loads)
     )
 
     # Use LoadGenerator to derive exact model seismic weight
@@ -221,9 +221,9 @@ def demo_model_derived_seismic_weight():
     weights = generator.calculate_model_seismic_weight(model, elevations)
 
     print(f"Calculated story seismic weights directly from model elements and dead load cases:")
-    print(f"  Floor 1 (Z = 3.5 m): W_1 = {weights['X'][0]:.2f} kN")
-    print(f"  Roof    (Z = 7.0 m): W_2 = {weights['X'][1]:.2f} kN")
-    print(f"  Total Seismic Weight W_X = {sum(weights['X']):.2f} kN")
+    print(f"  Floor 1 (Z = 3.5 m): W_1 = {weights['x'][0]:.2f} kN")
+    print(f"  Roof    (Z = 7.0 m): W_2 = {weights['x'][1]:.2f} kN")
+    print(f"  Total Seismic Weight W_X = {sum(weights['x']):.2f} kN")
 
     # Apply lateral seismic using the generator on a Project with SeismicCriteria
     site = SeismicSite(sds=1.0, sd1=0.5, s1=0.4, site_class="D")
@@ -238,7 +238,7 @@ def demo_model_derived_seismic_weight():
     project = Project(model=model, units="kN, m", seismic_criteria=criteria)
     seismic_cases, elf_res = generator.apply_lateral_seismic(
         model_or_project=project,
-        direction="X",
+        direction="x",
         base_elevation=0.0,
     )
     print(f"\nGenerated Seismic Load Case: {seismic_cases.id} ({seismic_cases.name})")

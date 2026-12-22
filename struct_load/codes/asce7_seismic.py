@@ -349,7 +349,7 @@ def approximate_fundamental_period(
     sys = (system_type or "all_other").lower()
 
     target_length = "ft" if is_us else "m"
-    hn = total_height * conversion_factor(active_units, Units(force="kN", length=target_length), "length")
+    hn = total_height * conversion_factor(active_units, parse_units(f"kN, {target_length}"), "length")
 
     # Alternative 1 (Eq. 12.8-9): Ta = 0.1 N, only for concrete or steel moment frames of at most
     # 12 stories with an average story height of at least 10 ft (3 m)

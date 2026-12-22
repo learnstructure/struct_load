@@ -201,7 +201,7 @@ def demo_apply_wind_to_model():
         tributary_width=6.0,
         topographic_factor_kzt=1.0,
         ground_elevation_factor_ke=1.0,
-        direction="X",
+        direction="x",
     )
 
     print(f"Plan L = {wind_res.plan_length:.1f} m, B = {wind_res.plan_width:.1f} m, L/B = {wind_res.l_over_b:.2f}, "

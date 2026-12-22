@@ -15,6 +15,7 @@ from struct_load import (
     seismic_system_coefficients,
     system_limitations,
 )
+from struct_core import parse_units
 
 SMF = dict(system_type="rc_smf", r_factor=8.0, omega_0=3.0, cd=5.5, redundancy_factor=1.3)
 IMF = dict(system_type="rc_imf", r_factor=5.0, omega_0=3.0, cd=4.5, redundancy_factor=1.0)
@@ -158,7 +159,7 @@ def test_height_limit_table_covers_every_tabulated_system():
 
 def test_builder_gives_each_direction_its_system():
     criteria = _criteria()
-    px, py = seismic_parameters(criteria, "x"), seismic_parameters(criteria, "Y", method=2)
+    px, py = seismic_parameters(criteria, "x"), seismic_parameters(criteria, "y", method=2)
     assert (px.r_factor, px.redundancy_factor, px.system_type) == (8.0, 1.3, "rc_smf")
     assert (py.r_factor, py.redundancy_factor, py.system_type) == (5.0, 1.0, "rc_imf")
     assert (px.sds, px.sd1, px.s1, px.importance_factor, px.risk_category) == (1.0, 0.6, 0.5, 1.0, "II")
@@ -222,10 +223,10 @@ def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missin
 
     proj.seismic_criteria = _criteria(sds=1.0, sd1=0.6, s1=0.5, risk_category="II", importance_factor=1.0)
     cases, elf_by_dir = gen.apply_lateral_seismic(proj, direction="both", distribution="uniform")
-    assert elf_by_dir["X"].cs == pytest.approx(0.125, rel=1e-6)
-    assert elf_by_dir["X"].base_shear == pytest.approx(125.0, rel=1e-4)
-    assert elf_by_dir["Y"].cs == pytest.approx(0.20, rel=1e-6)
-    assert elf_by_dir["Y"].base_shear == pytest.approx(200.0, rel=1e-4)
+    assert elf_by_dir["x"].cs == pytest.approx(0.125, rel=1e-6)
+    assert elf_by_dir["x"].base_shear == pytest.approx(125.0, rel=1e-4)
+    assert elf_by_dir["y"].cs == pytest.approx(0.20, rel=1e-6)
+    assert elf_by_dir["y"].base_shear == pytest.approx(200.0, rel=1e-4)
 
     cx, cy = cases
     assert cx.elf_record.direction == "x" and cx.elf_record.r_factor == 8.0 and cx.elf_record.cd == 5.5
@@ -236,7 +237,7 @@ def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missin
 
 
 def _m2a_3d_load_project(*, sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0, sys_x="rc_smf", sys_y="rc_imf", site=True, vse=None):
-    from struct_core import LoadCase, Project, StructuralModel
+    from struct_core import LoadPattern, Project, StructuralModel
 
     if site:
         crit = _criteria(
@@ -272,11 +273,11 @@ def _m2a_3d_load_project(*, sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0, sys_
         )
     model = StructuralModel(
         dimension="3D", vertical_axis="Z",
-        load_cases=[
-            LoadCase(id="Dead", load_type="dead"),
-            LoadCase(id="Live", load_type="live"),
-            LoadCase(id="EQ_X", load_type="seismic", direction="X"),
-            LoadCase(id="EQ_Y", load_type="seismic", direction="Y"),
+        load_patterns=[
+            LoadPattern(id="Dead", load_type="dead"),
+            LoadPattern(id="Live", load_type="live"),
+            LoadPattern(id="EQ_X", load_type="seismic", direction="x"),
+            LoadPattern(id="EQ_Y", load_type="seismic", direction="y"),
         ],
     )
     return Project(model=model, units="kip, ft", seismic_criteria=crit)
@@ -296,7 +297,7 @@ def test_m2b_combinations_per_direction_rho_ev_and_sdc_b_hand_calcs():
     proj_d = _m2a_3d_load_project(sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0)
     gen_d = LoadGenerator(units="kip, ft")
     combs_d = gen_d.generate_combinations(proj_d, design_method="LRFD", orthogonal_seismic=True)
-    sets_d = [{f.load_case_id: f.factor for f in c.factors} for c in combs_d]
+    sets_d = [{f.case_id: f.factor for f in c.factors} for c in combs_d]
     assert {"Dead": 1.4, "Live": 1.0, "EQ_X": 1.3, "EQ_Y": 0.3} in sets_d
     assert {"Dead": 0.7, "EQ_X": 0.39, "EQ_Y": 1.0} in sets_d
 
@@ -304,7 +305,7 @@ def test_m2b_combinations_per_direction_rho_ev_and_sdc_b_hand_calcs():
     proj_b = _m2a_3d_load_project(sds=0.30, sd1=0.10, s1=0.08, rho_x=1.0, rho_y=1.0)
     gen_b = LoadGenerator(units="kip, ft")
     combs_b = gen_b.generate_combinations(proj_b, design_method="LRFD", orthogonal_seismic=True)
-    sets_b = [{f.load_case_id: f.factor for f in c.factors} for c in combs_b]
+    sets_b = [{f.case_id: f.factor for f in c.factors} for c in combs_b]
     assert {"Dead": 1.2, "Live": 1.0, "EQ_X": 1.0, "EQ_Y": 0.3} in sets_b
     assert {"Dead": 0.9, "EQ_X": 0.3, "EQ_Y": 1.0} in sets_b
     assert EV_SDC_B_MESSAGE in gen_b.messages
@@ -318,7 +319,7 @@ def test_m2b_combinations_per_direction_rho_ev_and_sdc_b_hand_calcs():
     proj_omit = _m2a_3d_load_project(site=False, vse="omit", rho_x=1.3, rho_y=1.0)
     gen_omit = LoadGenerator(units="kip, ft")
     combs_omit = gen_omit.generate_combinations(proj_omit, design_method="LRFD", orthogonal_seismic=True)
-    sets_omit = [{f.load_case_id: f.factor for f in c.factors} for c in combs_omit]
+    sets_omit = [{f.case_id: f.factor for f in c.factors} for c in combs_omit]
     assert {"Dead": 1.2, "Live": 1.0, "EQ_X": 1.3, "EQ_Y": 0.3} in sets_omit
     assert {"Dead": 0.9, "EQ_X": 0.39, "EQ_Y": 1.0} in sets_omit
     assert EV_OMITTED_MESSAGE in gen_omit.messages
@@ -329,7 +330,7 @@ def test_m2b_combinations_per_direction_rho_ev_and_sdc_b_hand_calcs():
     combs_om = LoadGenerator(units="kip, ft").generate_combinations(
         proj_om, design_method="LRFD", orthogonal_seismic=True, include_overstrength=True,
     )
-    sets_om = [{f.load_case_id: f.factor for f in c.factors} for c in combs_om]
+    sets_om = [{f.case_id: f.factor for f in c.factors} for c in combs_om]
     assert {"Dead": 1.4, "Live": 1.0, "EQ_X": 2.0, "EQ_Y": 0.9} in sets_om
     assert {"Dead": 0.7, "EQ_X": 0.6, "EQ_Y": 3.0} in sets_om
 
@@ -369,12 +370,12 @@ def test_m3_two_period_spectrum_hand_calcs_and_rsa_design_scale_factor():
         },
     )
     g_si = parse_units("kN, m").gravity_acceleration
-    check_rsa_design_scale_factor(crit, "X", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_X")
-    check_rsa_design_scale_factor(crit, "Y", g_si * 1.0 / 5.0, "kN, m", case_id="RSA_Y")
+    check_rsa_design_scale_factor(crit, "x", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_X")
+    check_rsa_design_scale_factor(crit, "y", g_si * 1.0 / 5.0, "kN, m", case_id="RSA_Y")
 
     with pytest.raises(ValueError, match="implies R/I_e = 16"):
-        check_rsa_design_scale_factor(crit, "X", g_si * 1.0 / (2.0 * 8.0), "kN, m", case_id="RSA_X")
+        check_rsa_design_scale_factor(crit, "x", g_si * 1.0 / (2.0 * 8.0), "kN, m", case_id="RSA_X")
     with pytest.raises(ValueError, match="implies R/I_e = 1"):
-        check_rsa_design_scale_factor(crit, "X", g_si, "kN, m", case_id="RSA_X")
+        check_rsa_design_scale_factor(crit, "x", g_si, "kN, m", case_id="RSA_X")
     with pytest.raises(ValueError, match="implies R/I_e = 8"):
-        check_rsa_design_scale_factor(crit, "Y", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_Y")
+        check_rsa_design_scale_factor(crit, "y", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_Y")

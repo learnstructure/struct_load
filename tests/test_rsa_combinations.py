@@ -6,8 +6,8 @@ import pytest
 from struct_core import (
     BeamElement,
     ConcreteMaterial,
-    LoadCase,
-    LoadCaseFactor,
+    LoadPattern,
+    CombinationFactor,
     LoadCombination,
     Node,
     PointLoad,
@@ -35,20 +35,20 @@ def _make_project(
     sds: float = 0.6,
     rho: float = 1.0,
 ) -> Project:
-    load_cases = [
-        LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
-        LoadCase(id="LIVE", load_type="live", point_loads=[PointLoad(node_id=2, fz=-10.0)]),
+    load_patterns = [
+        LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0),
+        LoadPattern(id="LIVE", load_type="live", point_loads=[PointLoad(node_id=2, fz=-10.0)]),
     ]
     if with_elf_x:
-        load_cases.append(LoadCase(id="EQX", load_type="seismic", direction="x", point_loads=[PointLoad(node_id=2, fx=5.0)]))
+        load_patterns.append(LoadPattern(id="EQX", load_type="seismic", direction="x", point_loads=[PointLoad(node_id=2, fx=5.0)]))
     if with_elf_y:
-        load_cases.append(LoadCase(id="EQY", load_type="seismic", direction="y", point_loads=[PointLoad(node_id=2, fy=5.0)]))
+        load_patterns.append(LoadPattern(id="EQY", load_type="seismic", direction="y", point_loads=[PointLoad(node_id=2, fy=5.0)]))
 
     analysis_cases = []
     if with_rsa_x:
-        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_x_id, direction="X", spectrum="design", spectrum_scale=1.0))
+        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_x_id, direction="x", spectrum="design", spectrum_scale=1.0))
     if with_rsa_y:
-        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_y_id, direction="Y", spectrum="design", spectrum_scale=1.0))
+        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_y_id, direction="y", spectrum="design", spectrum_scale=1.0))
 
     model = StructuralModel(
 
@@ -57,7 +57,7 @@ def _make_project(
         materials=[ConcreteMaterial(id="C30", fc=30000.0, E=25_742_960.0)],
         sections=[RectangularSection(id="COL", material_id="C30", b=0.4, h=0.4)],
         elements=[BeamElement(id=1, start_node=1, end_node=2, section_id="COL")],
-        load_cases=load_cases,
+        load_patterns=load_patterns,
         analysis_cases=analysis_cases,
     )
     user = SeismicValueSource(kind="user", reference="test")
@@ -98,13 +98,13 @@ def test_generate_combinations_creates_visible_orthogonal_rsa_combos():
 
     assert proj.model.load_combinations == combs
     assert all(c.generated_by == "combinations" for c in combs)
-    by_id = {c.id: {f.load_case_id: f.factor for f in c.factors} for c in combs}
+    by_id = {c.id: {f.case_id: f.factor for f in c.factors} for c in combs}
 
     # Gravity combos
     assert "COMB_1.4D" in by_id
     assert "COMB_1.2D+1.6L" in by_id
     # RSA orthogonal 100-30 combos
-    rsa_combos = [c for c in combs if any(f.load_case_id in ("RSX", "RSY") for f in c.factors)]
+    rsa_combos = [c for c in combs if any(f.case_id in ("RSX", "RSY") for f in c.factors)]
     assert len(rsa_combos) == 24
     assert by_id["COMB_1.32D+1.0L+1.0RSX+0.3RSY"] == pytest.approx({"DEAD": 1.32, "LIVE": 1.0, "RSX": 1.0, "RSY": 0.3})
     assert by_id["COMB_0.78D+0.3RSX-1.0RSY"] == pytest.approx({"DEAD": 0.78, "RSX": 0.3, "RSY": -1.0})
@@ -126,31 +126,31 @@ def test_generate_combinations_asd_includes_rsa():
     proj = _make_project(with_elf_x=False, with_elf_y=False, with_rsa_x=True, with_rsa_y=True, sds=0.6, rho=1.0)
     combs = LoadGenerator(units="kN, m").generate_combinations(proj, design_method="ASD", orthogonal_seismic=True)
     assert all(c.method == "ASD" and c.kind == "service" and c.generated_by == "combinations" for c in combs)
-    rsa_combos = [c for c in combs if any(f.load_case_id in ("RSX", "RSY") for f in c.factors)]
+    rsa_combos = [c for c in combs if any(f.case_id in ("RSX", "RSY") for f in c.factors)]
     assert len(rsa_combos) == 36  # 12 orthogonal vectors x 3 ASD equations (8, 9, 10)
-    by_id = {c.id: {f.load_case_id: f.factor for f in c.factors} for c in combs}
+    by_id = {c.id: {f.case_id: f.factor for f in c.factors} for c in combs}
     assert by_id["ASD_1.084D+0.7RSX+0.21RSY"] == pytest.approx({"DEAD": 1.084, "RSX": 0.7, "RSY": 0.21})
 
 
-def test_generate_combinations_refuses_rsa_id_colliding_with_pattern():
-    proj = _make_project(with_elf_x=True, with_rsa_x=True, with_rsa_y=False, rsa_x_id="EQX")
-    with pytest.raises(ValueError, match="shares its ID"):
-        LoadGenerator(units="kN, m").generate_combinations(proj, design_method="LRFD")
+def test_an_rsa_id_equal_to_a_pattern_id_is_refused_by_the_model():
+    """D27 S2: a load pattern is its own linear static case, so the model refuses an analysis case with its ID."""
+    with pytest.raises(ValueError, match="ID 'EQX' is used by both a load pattern and an analysis case"):
+        _make_project(with_elf_x=True, with_rsa_x=True, with_rsa_y=False, rsa_x_id="EQX")
 
 
 def test_patterns_outside_combinations_handles_rsa_references():
     proj = _make_project(with_elf_x=False, with_elf_y=False, with_rsa_x=True, with_rsa_y=True)
-    proj.model.load_cases.append(
-        LoadCase(id="EXTRA", load_type="snow", point_loads=[PointLoad(node_id=2, fz=-2.0)])
+    proj.model.load_patterns.append(
+        LoadPattern(id="EXTRA", load_type="snow", point_loads=[PointLoad(node_id=2, fz=-2.0)])
     )
     proj.model.load_combinations = [
         LoadCombination(
             id="RSA_ONLY",
             factors=[
-                LoadCaseFactor(load_case_id="DEAD", factor=1.32),
-                LoadCaseFactor(load_case_id="LIVE", factor=1.0),
-                LoadCaseFactor(load_case_id="RSX", factor=1.0),
-                LoadCaseFactor(load_case_id="RSY", factor=0.3),
+                CombinationFactor(case_id="DEAD", factor=1.32),
+                CombinationFactor(case_id="LIVE", factor=1.0),
+                CombinationFactor(case_id="RSX", factor=1.0),
+                CombinationFactor(case_id="RSY", factor=0.3),
             ],
             kind="strength",
             method="LRFD",

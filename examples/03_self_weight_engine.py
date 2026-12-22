@@ -21,7 +21,7 @@ from struct_core import (
     CircularSection,
     ElasticMaterial,
     GeneralSection,
-    LoadCase,
+    LoadPattern,
     Metadata,
     Node,
     Project,
@@ -34,6 +34,7 @@ from struct_load.engine.self_weight import (
     calculate_section_area,
     calculate_self_weight,
 )
+from struct_core import parse_units
 
 
 def demo_unit_self_weight():
@@ -52,7 +53,7 @@ def demo_unit_self_weight():
 
     rho_conc = 2400.0  # kg/m3
     rho_steel = 7850.0  # kg/m3
-    units_si = Units(force="kN", length="m")
+    units_si = parse_units("kN, m")
     g = units_si.gravity_acceleration
 
     w_rc = (rho_conc * area_rc * g) / 1000.0
@@ -103,12 +104,12 @@ def demo_2d_plane_frame_self_weight():
     ])
 
     # Initial Dead load case flagged with self_weight_multiplier=1.0
-    dead_case = LoadCase(
+    dead_case = LoadPattern(
         id="Dead",
         name="Dead Load Case",
         load_type="dead", self_weight_multiplier=1.0,
     )
-    model.load_cases.append(dead_case)
+    model.load_patterns.append(dead_case)
 
     print(f"Before apply_self_weight: self_weight_multiplier = {dead_case.self_weight_multiplier}")
     print(f"Distributed loads in Dead case: {len(dead_case.element_loads)}")
@@ -116,7 +117,7 @@ def demo_2d_plane_frame_self_weight():
     # Apply self-weight directly to the model
     apply_self_weight(model, units="kN, m", direction="-y")
 
-    updated_case = next(lc for lc in model.load_cases if lc.id == "Dead")
+    updated_case = next(lc for lc in model.load_patterns if lc.id == "Dead")
     print(f"\nAfter apply_self_weight:")
     print(f"  self_weight_multiplier = {updated_case.self_weight_multiplier}")
     print(f"  Generated distributed loads: {len(updated_case.element_loads)}")
@@ -181,7 +182,7 @@ def demo_3d_space_frame_self_weight():
     # Materialize self weight via Project wrapper
     apply_self_weight(project)
 
-    dead_case = next(lc for lc in project.model.load_cases if any(k in str(lc.id).lower() for k in ("selfweight", "dead")))
+    dead_case = next(lc for lc in project.model.load_patterns if any(k in str(lc.id).lower() for k in ("selfweight", "dead")))
     print(f"Project Units detected automatically: SI")
     print(f"Generated {len(dead_case.element_loads)} 3D self-weight line loads (Case: {dead_case.id}):")
 

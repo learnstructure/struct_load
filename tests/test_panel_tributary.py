@@ -3,7 +3,7 @@ Tests for panel and AreaLoad tributary distribution in struct_load.
 """
 
 import pytest
-from struct_core import AreaLoad, LoadCase
+from struct_core import AreaLoad, LoadPattern
 from struct_load.engine.tributary import (
     apply_floor_load_to_frame,
     distribute_area_loads_to_beams,
@@ -55,7 +55,7 @@ def test_apply_floor_load_3d_frame():
         pressure=3.0,
         one_way_span="y",
         target_case_id="FloorLive",
-    )
+    load_type="live")
     assert len(case.element_loads) == 4  # 2 beams on story 1 + 2 beams on story 2
     for el in case.element_loads:
         assert el.wx == 0.0
@@ -64,7 +64,7 @@ def test_apply_floor_load_3d_frame():
 
     # 3D with tributary_width raises ValueError
     with pytest.raises(ValueError, match="tributary_width is for 2D frames only"):
-        apply_floor_load_to_frame(model=model, pressure=3.0, tributary_width=2.5)
+        apply_floor_load_to_frame(model=model, pressure=3.0, tributary_width=2.5, load_type="live")
 
 
 def test_3d_floor_load_equilibrium_one_way_and_two_way():
@@ -110,18 +110,18 @@ def test_3d_floor_load_equilibrium_one_way_and_two_way():
     total_expected = 120.0 * q
 
     # 1. One-way span along Y
-    case_y = apply_floor_load_to_frame(model, pressure=q, one_way_span="y")
+    case_y = apply_floor_load_to_frame(model, pressure=q, one_way_span="y", load_type="live")
     elem_dict = {e.id: e for e in elements}
     tot_y = sum(abs(l.wz) * beam_len(elem_dict[l.element_id]) for l in case_y.element_loads)
     assert tot_y == pytest.approx(total_expected, rel=1e-3)
 
     # 2. One-way span along X
-    case_x = apply_floor_load_to_frame(model, pressure=q, one_way_span="x")
+    case_x = apply_floor_load_to_frame(model, pressure=q, one_way_span="x", load_type="live")
     tot_x = sum(abs(l.wz) * beam_len(elem_dict[l.element_id]) for l in case_x.element_loads)
     assert tot_x == pytest.approx(total_expected, rel=1e-3)
 
     # 3. Two-way
-    case_2w = apply_floor_load_to_frame(model, pressure=q, two_way=True)
+    case_2w = apply_floor_load_to_frame(model, pressure=q, two_way=True, load_type="live")
     tot_2w = sum(abs(l.wz) * beam_len(elem_dict[l.element_id]) for l in case_2w.element_loads)
     assert tot_2w == pytest.approx(total_expected, rel=1e-3)
 
@@ -136,7 +136,7 @@ def test_3d_two_way_empty_panels_raises():
     model = StructuralModel(dimension="3D", nodes=nodes, elements=elements)
 
     with pytest.raises(ValueError, match="No closed floor panels found"):
-        apply_floor_load_to_frame(model, pressure=3.0, two_way=True)
+        apply_floor_load_to_frame(model, pressure=3.0, two_way=True, load_type="live")
 
 
 def test_distribute_area_loads_one_way():
@@ -155,8 +155,8 @@ def test_distribute_area_loads_one_way():
         one_way=True,
         span_direction_axis="x",
     )
-    lc = LoadCase(id="Live", area_loads=[al])
-    model.load_cases.append(lc)
+    lc = LoadPattern(id="Live", load_type="live", area_loads=[al])
+    model.load_patterns.append(lc)
 
     count = distribute_area_loads_to_beams(model, target_case_id="Live")
     assert count == 2  # B2 and B4 loaded
@@ -181,8 +181,8 @@ def test_distribute_area_loads_two_way():
         node_ids=[5, 6, 7, 8],
         one_way=False,
     )
-    lc = LoadCase(id="Dead", area_loads=[al])
-    model.load_cases.append(lc)
+    lc = LoadPattern(id="Dead", load_type="dead", area_loads=[al])
+    model.load_patterns.append(lc)
 
     count = distribute_area_loads_to_beams(model, target_case_id="Dead")
     assert count == 4  # All 4 bounding beams loaded
@@ -209,8 +209,8 @@ def test_distribute_area_loads_marks_generated_by_replaces_on_rerun_and_refuses_
         one_way=True,
         span_direction_axis="x",
     )
-    lc = LoadCase(id="Live", area_loads=[al])
-    model.load_cases.append(lc)
+    lc = LoadPattern(id="Live", load_type="live", area_loads=[al])
+    model.load_patterns.append(lc)
 
     gen = LoadGenerator(units="kN, m")
     c1 = gen.distribute_area_loads(model, target_case_id="Live")
@@ -268,10 +268,10 @@ def test_h2_open_floor_panel_detection_and_allow_partial():
 
     # 1. Without allow_partial_floor, it must raise ValueError naming the missing 30 m^2
     with pytest.raises(ValueError, match='loaded panel area \(30.00\) is less than floor outline area \(60.00\) by 30.00'):
-        apply_floor_load_to_frame(model, pressure=q, two_way=True, allow_partial_floor=False)
+        apply_floor_load_to_frame(model, pressure=q, two_way=True, allow_partial_floor=False, load_type="live")
 
     # 2. With allow_partial_floor=True, it succeeds, loads 93.6 kN on beams, and reports the areas
-    case = apply_floor_load_to_frame(model, pressure=q, two_way=True, allow_partial_floor=True)
+    case = apply_floor_load_to_frame(model, pressure=q, two_way=True, allow_partial_floor=True, load_type="live")
     nodes_map = {n.id: n for n in nodes}
     def blen(elem):
         ns, ne = nodes_map[elem.start_node], nodes_map[elem.end_node]

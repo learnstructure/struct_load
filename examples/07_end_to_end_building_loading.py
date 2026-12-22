@@ -251,7 +251,7 @@ def run_pipeline():
 
     print(f"\n{'Load Case ID':<15} | {'Nature/Description':<35} | {'Elements':<10} | {'Nodes':<8}")
     print("-" * 75)
-    for lc in model.load_cases:
+    for lc in model.load_patterns:
         desc = lc.name or lc.id
         n_elem = len(lc.element_loads)
         n_node = len(lc.point_loads)
@@ -259,7 +259,7 @@ def run_pipeline():
 
     print("\nSample Generated LRFD Load Combinations:")
     for comb in model.load_combinations[:6]:
-        eq_terms = [f"{f.factor:+.2f}*{f.load_case_id}" for f in comb.factors]
+        eq_terms = [f"{f.factor:+.2f}*{f.case_id}" for f in comb.factors]
         eq_str = " ".join(eq_terms).lstrip("+")
         print(f"  [{comb.id:<28}] {eq_str}")
 

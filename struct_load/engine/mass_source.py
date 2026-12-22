@@ -27,7 +27,6 @@ from .geometry import (
     resolve_base_elevation,
     resolve_vertical_axis,
 )
-from .generated_combinations import _SET_PATTERN
 from .self_weight import (
     carries_other_mass_loads,
     calculate_self_weight,
@@ -255,8 +254,8 @@ class MassSourceResult:
         is ``0.0`` in 2D).
     total_seismic_weight : Dict[str, float]
         Effective seismic weight W above the base per horizontal direction in force units
-        (ASCE 7-22 §12.7.2 & C12.7.2, D4 Rule R1): ``{"X": W_X, "Y": W_Y}`` in 3D,
-        ``{"X": W_X}`` in 2D (vertical components and rotational inertias excluded).
+        (ASCE 7-22 §12.7.2 & C12.7.2, D4 Rule R1): ``{"x": W_X, "y": W_Y}`` in 3D,
+        ``{"x": W_X}`` in 2D (vertical components and rotational inertias excluded).
         Mass lumped at the restrained base is excluded via ``story_masses_for_elevations``
         so ``total_seismic_weight[d]`` equals the sum of the above-base ELF story weights
         (falling back to whole-model horizontal mass times ``g`` on single-elevation
@@ -264,13 +263,13 @@ class MassSourceResult:
     total_mass : Dict[str, float]
         Whole assembled translational inertial mass across the entire model (including
         mass lumped at the restrained base) along each active global axis in mass units:
-        ``{"X": M_X, "Y": M_Y, "Z": M_Z}`` in 3D, ``{"X": M_X, "Y": M_Y}`` in 2D.
+        ``{"x": M_X, "y": M_Y, "z": M_Z}`` in 3D, ``{"x": M_X, "y": M_Y}`` in 2D.
     center_of_mass : Tuple[float, float, float]
         Global centroid of horizontal seismic mass ``(X_cm, Y_cm, Z_cm)`` where
         in 3D ``X_cm`` is weighted by Y masses and ``Y_cm`` by X masses.
     story_masses : Dict[str, Dict[float, float]]
         Lumped horizontal seismic mass mapped to each story elevation per direction
-        (``{"X": {elev: m_x}, "Y": {elev: m_y}}`` in 3D, ``{"X": {elev: m_x}}`` in 2D).
+        (``{"x": {elev: m_x}, "y": {elev: m_y}}`` in 3D, ``{"x": {elev: m_x}}`` in 2D).
     diaphragm_masses : Dict[str, DiaphragmMassSummary]
         Read-only mass, center of mass, and rotational inertia summary for each rigid diaphragm.
     mass_source : MassSource
@@ -442,7 +441,7 @@ def story_masses_for_elevations(
     is_2d = detect_model_dimensionality(model) == "2d"
     v_axis = resolve_vertical_axis(model, is_3d=not is_2d)
     lateral_axes: Tuple[Tuple[str, int], ...] = (
-        (("X", 0),) if is_2d else ((("X", 0), ("Y", 1)) if v_axis == "z" else (("X", 0), ("Z", 2)))
+        (("x", 0),) if is_2d else ((("x", 0), ("y", 1)) if v_axis == "z" else (("x", 0), ("z", 2)))
     )
     if not elevations:
         return {label: [] for label, _ in lateral_axes}
@@ -548,7 +547,7 @@ def calculate_mass_source(
     elements_map = {e.id: e for e in model.elements}
     materials_map = {m.id: m for m in model.materials}
     sections_map = {s.id: s for s in model.sections}
-    load_cases_map = {lc.id: lc for lc in model.load_cases}
+    load_patterns_map = {lc.id: lc for lc in model.load_patterns}
 
     nodal_masses: Dict[Any, List[float]] = {n.id: [0.0, 0.0, 0.0] for n in model.nodes}
     vert_idx = 2 if v_axis == "z" else 1
@@ -604,11 +603,11 @@ def calculate_mass_source(
 
     # 4. Incorporate applied load patterns (m = c_k * W_k / g)
     for factor_item in ms.factors:
-        cid = factor_item.load_case_id
+        cid = factor_item.pattern_id
         c_scale = float(factor_item.factor)
-        if cid not in load_cases_map or c_scale == 0.0:
+        if cid not in load_patterns_map or c_scale == 0.0:
             continue
-        lc = load_cases_map[cid]
+        lc = load_patterns_map[cid]
 
         # CSI Analysis Reference Manual §17.21.1. Without element mass, convert the
         # same gravity loads as the static case, including member end releases.
@@ -759,7 +758,7 @@ def calculate_mass_source(
                 continue
             for eid in sl.element_ids:
                 if eid not in shell_trib:
-                    raise ValueError(f"Shell load in load case {cid!r} references missing shell element {eid!r}.")
+                    raise ValueError(f"Shell load in load pattern {cid!r} references missing shell element {eid!r}.")
                 area, shares = shell_trib[eid]
                 for nid, frac in shares:
                     _add_node_mass(nid, press * area * frac * c_scale / gravity_accel)
@@ -866,18 +865,18 @@ def calculate_mass_source(
             wy_num += 2.0 * total_elem_m * mid_y
 
     if is_2d:
-        total_mass_dict: Dict[str, float] = {"X": total_m_x, "Y": total_m_y}
+        total_mass_dict: Dict[str, float] = {"x": total_m_x, "y": total_m_y}
         cm_x = wx_num / total_m_x if total_m_x > 1e-12 else 0.0
         cm_y = wy_num / total_m_x if total_m_x > 1e-12 else 0.0
         cm_z = 0.0
     elif v_axis == "z":
-        total_mass_dict = {"X": total_m_x, "Y": total_m_y, "Z": total_m_z}
+        total_mass_dict = {"x": total_m_x, "y": total_m_y, "z": total_m_z}
         cm_x = wx_num / total_m_y if total_m_y > 1e-12 else 0.0
         cm_y = wy_num / total_m_x if total_m_x > 1e-12 else 0.0
         m_xy = total_m_x + total_m_y
         cm_z = wz_num / m_xy if m_xy > 1e-12 else 0.0
     else:
-        total_mass_dict = {"X": total_m_x, "Y": total_m_y, "Z": total_m_z}
+        total_mass_dict = {"x": total_m_x, "y": total_m_y, "z": total_m_z}
         cm_x = wx_num / total_m_z if total_m_z > 1e-12 else 0.0
         cm_z = wz_num / total_m_x if total_m_x > 1e-12 else 0.0
         m_xz = total_m_x + total_m_z
@@ -935,7 +934,7 @@ def calculate_mass_source(
     all_elevs.sort()
 
     lateral_axes: Tuple[Tuple[str, int], ...] = (
-        (("X", 0),) if is_2d else ((("X", 0), ("Y", 1)) if v_axis == "z" else (("X", 0), ("Z", 2)))
+        (("x", 0),) if is_2d else ((("x", 0), ("y", 1)) if v_axis == "z" else (("x", 0), ("z", 2)))
     )
     if all_elevs:
         sm_lists = story_masses_for_elevations(
@@ -1067,8 +1066,8 @@ _NOT_IN_W_REASONS: Dict[str, str] = {
     "temperature": "temperature load is not part of W under §12.7.2",
     "soil": "soil load is not part of W under §12.7.2",
     "other": (
-        "load type 'other' is not part of W under §12.7.2; name the pattern in equipment_case_ids (item 3) "
-        "or roof_garden_case_ids (item 5) if it is one of those"
+        "load type 'other' is not part of W under §12.7.2; name the pattern in equipment_pattern_ids (item 3) "
+        "or roof_garden_pattern_ids (item 5) if it is one of those"
     ),
 }
 
@@ -1093,7 +1092,7 @@ def mixed_self_weight_patterns(model: Union[StructuralModel, Project]) -> List[s
     raw = model.model if isinstance(model, Project) else model
     return [
         str(lc.id)
-        for lc in getattr(raw, "load_cases", None) or []
+        for lc in getattr(raw, "load_patterns", None) or []
         if lc.load_type in ("dead", "super_dead") and carries_self_weight(lc) and carries_other_mass_loads(lc)
     ]
 
@@ -1125,7 +1124,7 @@ def _resolve_snow_mass_factor(
 ) -> Tuple[float, Optional[str], Optional[str]]:
     """Evaluate ASCE 7-22 §12.7.2 item 4 (p. 123): 15% of snow load when p_f > 45 psf, else excluded.
 
-    Reads ``LoadCase.snow_record.flat_roof_snow_load`` (largest when several) when ``flat_roof_snow_pressure`` is
+    Reads ``LoadPattern.snow_record.flat_roof_snow_load`` (largest when several) when ``flat_roof_snow_pressure`` is
     None; refuses a snow pattern without a record unless ``flat_roof_snow_pressure`` is stated.
     """
     if flat_roof_snow_pressure is not None:
@@ -1151,17 +1150,17 @@ def _resolve_snow_mass_factor(
     else:
         if raw_model is None:
             raise ValueError(
-                f"ASCE 7-22 §12.7.2 item 4: snow_load_case_ids={[str(c) for c in snow_ids]} requires "
-                "flat_roof_snow_pressure when no model with LoadCase.snow_record is provided."
+                f"ASCE 7-22 §12.7.2 item 4: snow_pattern_ids={[str(c) for c in snow_ids]} requires "
+                "flat_roof_snow_pressure when no model with LoadPattern.snow_record is provided."
             )
         snow_lcs = [by_id[str(cid)] for cid in snow_ids]
         missing_rec = [str(lc.id) for lc in snow_lcs if getattr(lc, "snow_record", None) is None]
         if missing_rec:
             raise ValueError(
                 f"ASCE 7-22 §12.7.2 item 4 effective seismic weight W: snow pattern(s) {missing_rec} have no "
-                "recorded flat roof snow load p_f (LoadCase.snow_record is None) and flat_roof_snow_pressure was not "
+                "recorded flat roof snow load p_f (LoadPattern.snow_record is None) and flat_roof_snow_pressure was not "
                 "stated. Generate snow loads with apply_roof_loads, state flat_roof_snow_pressure explicitly, or "
-                "omit the pattern via snow_cases / snow_load_case_ids."
+                "omit the pattern via snow_cases / snow_pattern_ids."
             )
         records = [(str(lc.id), float(lc.snow_record.flat_roof_snow_load)) for lc in snow_lcs]
         gov_id, pf = max(records, key=lambda pair: pair[1])
@@ -1186,17 +1185,17 @@ def _resolve_snow_mass_factor(
 
 def create_asce7_mass_source(
     model: Optional[Union[StructuralModel, Project]] = None,
-    dead_load_case_ids: Optional[List[str]] = None,
-    storage_live_case_ids: Optional[List[str]] = None,
-    general_live_case_ids: Optional[List[str]] = None,
+    dead_pattern_ids: Optional[List[str]] = None,
+    storage_live_pattern_ids: Optional[List[str]] = None,
+    general_live_pattern_ids: Optional[List[str]] = None,
     include_general_live: bool = False,
     general_live_factor: float = 0.0,
-    snow_load_case_ids: Optional[List[str]] = None,
+    snow_pattern_ids: Optional[List[str]] = None,
     flat_roof_snow_pressure: Optional[float] = None,
-    partition_load_case_ids: Optional[List[str]] = None,
-    equipment_case_ids: Optional[List[str]] = None,
-    roof_garden_case_ids: Optional[List[str]] = None,
-    fluid_case_ids: Optional[List[str]] = None,
+    partition_pattern_ids: Optional[List[str]] = None,
+    equipment_pattern_ids: Optional[List[str]] = None,
+    roof_garden_pattern_ids: Optional[List[str]] = None,
+    fluid_pattern_ids: Optional[List[str]] = None,
     include_element_mass: bool = True,
     include_added_mass: bool = True,
     lateral_only: bool = False,
@@ -1208,7 +1207,7 @@ def create_asce7_mass_source(
     """
     Construct a MassSource for the effective seismic weight W of ASCE 7-22 §12.7.2.
 
-    Factors by ``LoadCase.load_type`` (ASCE 7-22 §12.7.2):
+    Factors by ``LoadPattern.load_type`` (ASCE 7-22 §12.7.2):
 
     - dead, super_dead: 1.0 (the dead load above the base). With ``include_element_mass=True``, a dead-type
       pattern selected by its load type that carries only member self-weight (``self_weight_only_pattern``) is
@@ -1224,7 +1223,7 @@ def create_asce7_mass_source(
 
     With a ``model``, every category not given as an ID list takes the patterns of its load type. No pattern ID
     or name is read to find a type. Equipment (item 3) and roof gardens (item 5) have no load type, so they come
-    only from ``equipment_case_ids`` and ``roof_garden_case_ids``. A category given as an ID list uses exactly
+    only from ``equipment_pattern_ids`` and ``roof_garden_pattern_ids``. A category given as an ID list uses exactly
     those IDs, and a pattern named in any list is not selected again by its type. Refused, before anything is
     built: an ID that names no pattern of the model, an ID given twice (it would be counted twice), and a pattern
     without a ``load_type`` that no list names.
@@ -1241,7 +1240,7 @@ def create_asce7_mass_source(
 
     The permissive exceptions of §12.7.2 are not applied: (a) items 1, 3, 5, and 6 at most 5 % of the weight
     at a level, (b) floor live load in public garages and open parking structures (a garage pattern typed
-    storage_live is included; leave it out with an explicit ``storage_live_case_ids``), and (c) fluid weight
+    storage_live is included; leave it out with an explicit ``storage_live_pattern_ids``), and (c) fluid weight
     reduced by a fluid-structure interaction analysis.
 
     Parameters
@@ -1249,31 +1248,31 @@ def create_asce7_mass_source(
     model : StructuralModel or Project, optional
         Model whose patterns are selected by load type for the categories not given as IDs. Without a model,
         only the given IDs are used and nothing is checked or reported.
-    dead_load_case_ids : List[str], optional
+    dead_pattern_ids : List[str], optional
         Dead load patterns (factor 1.0). Default: the dead and super_dead patterns.
-    storage_live_case_ids : List[str], optional
+    storage_live_pattern_ids : List[str], optional
         Storage live patterns (factor 0.25, item 1). Default: the storage_live patterns.
-    general_live_case_ids : List[str], optional
+    general_live_pattern_ids : List[str], optional
         General floor live patterns. Default: the live patterns. They enter W only with
         ``include_general_live=True`` and ``general_live_factor`` > 0.
     include_general_live : bool, default=False
         Whether to include general floor live load in W (not required by §12.7.2).
     general_live_factor : float, default=0.0
         Factor for general floor live load when ``include_general_live`` is True.
-    snow_load_case_ids : List[str], optional
+    snow_pattern_ids : List[str], optional
         Snow patterns. Default: the snow patterns.
     flat_roof_snow_pressure : float, optional
         Flat roof snow load p_f in the model pressure unit. Where it exceeds 45 psf (converted to that unit),
         the snow patterns get 0.15 (item 4); otherwise they are left out. When None (omitted) and snow patterns are
-        selected, p_f is read from their recorded ``LoadCase.snow_record`` (largest when several); a selected snow
+        selected, p_f is read from their recorded ``LoadPattern.snow_record`` (largest when several); a selected snow
         pattern without a record is refused.
-    partition_load_case_ids : List[str], optional
+    partition_pattern_ids : List[str], optional
         Partition patterns (factor 1.0, item 2). Default: the partition patterns.
-    equipment_case_ids : List[str], optional
+    equipment_pattern_ids : List[str], optional
         Permanent equipment patterns (factor 1.0, item 3). No load type: only these IDs.
-    roof_garden_case_ids : List[str], optional
+    roof_garden_pattern_ids : List[str], optional
         Roof garden and landscaping patterns (factor 1.0, item 5). No load type: only these IDs.
-    fluid_case_ids : List[str], optional
+    fluid_pattern_ids : List[str], optional
         Fluid and bulk material patterns (factor 1.0, item 6). Default: the fluid patterns.
     include_element_mass : bool, default=True
         Whether to calculate element self-mass from geometry and density.
@@ -1296,18 +1295,18 @@ def create_asce7_mass_source(
         Configured MassSource object.
     """
     raw_model = model.model if isinstance(model, Project) else model
-    load_cases = list(getattr(raw_model, "load_cases", None) or []) if raw_model is not None else []
+    load_patterns = list(getattr(raw_model, "load_patterns", None) or []) if raw_model is not None else []
     active_units = _resolve_mass_source_units(model, raw_model, units)
 
     given: Dict[str, Optional[List[str]]] = {
-        "dead_load_case_ids": dead_load_case_ids,
-        "storage_live_case_ids": storage_live_case_ids,
-        "partition_load_case_ids": partition_load_case_ids,
-        "equipment_case_ids": equipment_case_ids,
-        "snow_load_case_ids": snow_load_case_ids,
-        "roof_garden_case_ids": roof_garden_case_ids,
-        "fluid_case_ids": fluid_case_ids,
-        "general_live_case_ids": general_live_case_ids,
+        "dead_pattern_ids": dead_pattern_ids,
+        "storage_live_pattern_ids": storage_live_pattern_ids,
+        "partition_pattern_ids": partition_pattern_ids,
+        "equipment_pattern_ids": equipment_pattern_ids,
+        "snow_pattern_ids": snow_pattern_ids,
+        "roof_garden_pattern_ids": roof_garden_pattern_ids,
+        "fluid_pattern_ids": fluid_pattern_ids,
+        "general_live_pattern_ids": general_live_pattern_ids,
     }
     gen_factor = general_live_factor if include_general_live else 0.0
 
@@ -1317,17 +1316,17 @@ def create_asce7_mass_source(
     by_id: Dict[str, Any] = {}
     named: Dict[str, List[str]] = {}
     category_types: List[Tuple[str, Tuple[str, ...]]] = [
-        ("dead_load_case_ids", ("dead", "super_dead")),
-        ("storage_live_case_ids", ("storage_live",)),
-        ("partition_load_case_ids", ("partition",)),
-        ("equipment_case_ids", ()),
-        ("snow_load_case_ids", ("snow",)),
-        ("roof_garden_case_ids", ()),
-        ("fluid_case_ids", ("fluid",)),
-        ("general_live_case_ids", ("live",)),
+        ("dead_pattern_ids", ("dead", "super_dead")),
+        ("storage_live_pattern_ids", ("storage_live",)),
+        ("partition_pattern_ids", ("partition",)),
+        ("equipment_pattern_ids", ()),
+        ("snow_pattern_ids", ("snow",)),
+        ("roof_garden_pattern_ids", ()),
+        ("fluid_pattern_ids", ("fluid",)),
+        ("general_live_pattern_ids", ("live",)),
     ]
     if raw_model is not None:
-        by_id = {str(lc.id): lc for lc in load_cases}
+        by_id = {str(lc.id): lc for lc in load_patterns}
         missing = [f"{arg}: {cid!r}" for arg, ids in given.items() for cid in (ids or []) if str(cid) not in by_id]
         if missing:
             raise ValueError(
@@ -1343,60 +1342,53 @@ def create_asce7_mass_source(
                 "ASCE 7-22 §12.7.2 effective seismic weight W: load pattern(s) given more than once would be "
                 f"counted twice: {twice}. Name each pattern in one list only."
             )
-        untyped = [str(lc.id) for lc in load_cases if lc.load_type is None and str(lc.id) not in named]
-        if untyped:
-            raise ValueError(
-                "The ASCE 7-22 §12.7.2 effective seismic weight W reads each pattern's load type and does not "
-                f"guess it from the pattern ID or name; load patterns without a load_type: {untyped}. Name them "
-                f"in one of the *_case_ids arguments, or {_SET_PATTERN[0].lower()}{_SET_PATTERN[1:]}"
-            )
         # The model's own IDs, so the factors match the patterns exactly
         selected = {arg: [by_id[str(cid)].id for cid in ids] for arg, ids in selected.items()}
         for arg, types in category_types:
             if given[arg] is None:
-                selected[arg] = [lc.id for lc in load_cases if lc.load_type in types and str(lc.id) not in named]
-        if include_element_mass and given["dead_load_case_ids"] is None:
-            self_weight_only = {str(lc.id) for lc in load_cases
-                                if str(lc.id) in {str(c) for c in selected["dead_load_case_ids"]}
+                selected[arg] = [lc.id for lc in load_patterns if lc.load_type in types and str(lc.id) not in named]
+        if include_element_mass and given["dead_pattern_ids"] is None:
+            self_weight_only = {str(lc.id) for lc in load_patterns
+                                if str(lc.id) in {str(c) for c in selected["dead_pattern_ids"]}
                                 and self_weight_only_pattern(lc)}
-            selected["dead_load_case_ids"] = [c for c in selected["dead_load_case_ids"]
+            selected["dead_pattern_ids"] = [c for c in selected["dead_pattern_ids"]
                                               if str(c) not in self_weight_only]
 
     snow_factor, snow_included_msg, snow_reason = _resolve_snow_mass_factor(
-        selected["snow_load_case_ids"], by_id, raw_model, flat_roof_snow_pressure, active_units
+        selected["snow_pattern_ids"], by_id, raw_model, flat_roof_snow_pressure, active_units
     )
     if messages is not None and snow_included_msg is not None:
         messages.append(snow_included_msg)
 
     categories: List[Tuple[str, Tuple[str, ...], float]] = [
-        ("dead_load_case_ids", ("dead", "super_dead"), 1.0),
-        ("storage_live_case_ids", ("storage_live",), 0.25),
-        ("partition_load_case_ids", ("partition",), 1.0),
-        ("equipment_case_ids", (), 1.0),
-        ("snow_load_case_ids", ("snow",), snow_factor),
-        ("roof_garden_case_ids", (), 1.0),
-        ("fluid_case_ids", ("fluid",), 1.0),
-        ("general_live_case_ids", ("live",), gen_factor),
+        ("dead_pattern_ids", ("dead", "super_dead"), 1.0),
+        ("storage_live_pattern_ids", ("storage_live",), 0.25),
+        ("partition_pattern_ids", ("partition",), 1.0),
+        ("equipment_pattern_ids", (), 1.0),
+        ("snow_pattern_ids", ("snow",), snow_factor),
+        ("roof_garden_pattern_ids", (), 1.0),
+        ("fluid_pattern_ids", ("fluid",), 1.0),
+        ("general_live_pattern_ids", ("live",), gen_factor),
     ]
 
     if raw_model is not None:
         live_reason = _NOT_IN_W_REASONS["live"] + (
             "" if include_general_live else "; include_general_live is False"
         )
-        selected_snow = {str(cid) for cid in selected["snow_load_case_ids"]}
+        selected_snow = {str(cid) for cid in selected["snow_pattern_ids"]}
         in_w = {
             str(cid)
             for arg, _, factor in categories
             if factor > 0.0
             for cid in selected[arg]
         }
-        for lc in load_cases:
+        for lc in load_patterns:
             cid = str(lc.id)
             if cid in in_w:
                 continue
             if cid in named:
                 arg = named[cid][0]
-                reason = snow_reason if arg == "snow_load_case_ids" else live_reason
+                reason = snow_reason if arg == "snow_pattern_ids" else live_reason
             elif cid in selected_snow:
                 reason = snow_reason
             elif cid in self_weight_only:
@@ -1417,7 +1409,7 @@ def create_asce7_mass_source(
             )
 
     factors = [
-        MassSourceFactor(load_case_id=cid, factor=factor)
+        MassSourceFactor(pattern_id=cid, factor=factor)
         for arg, _, factor in categories
         if factor > 0.0
         for cid in selected[arg]

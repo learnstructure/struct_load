@@ -264,7 +264,7 @@ def calculate_flat_roof_snow_load(
     pf = 0.7 * Ce * Ct * pg  (Eq. 7.3-1)
 
     The minimum low-slope roof snow load pm (Sec 7.3.3) is pm = pg where pg <= pm,max and
-    pm = pm,max otherwise (Table 7.3-4). pm is a separate uniform load case, so the governing
+    pm = pm,max otherwise (Table 7.3-4). pm is a separate uniform load pattern, so the governing
     uniform roof snow load is max(pf, pm).
 
     Parameters
@@ -329,7 +329,7 @@ def calculate_roof_live_load(
     is_us = active_units.length in ("in", "ft") or active_units.force in ("kip", "lbf")
 
     # Eq. 4.8-1 reduction factors are defined on the tributary area in ft²
-    at_sqft = tributary_area * conversion_factor(active_units, Units(force="kN", length="ft"), "area")
+    at_sqft = tributary_area * conversion_factor(active_units, parse_units("kN, ft"), "area")
 
     # R1 tributary area reduction factor
     if at_sqft <= 200.0:

@@ -15,13 +15,14 @@ from helpers import build_3d_frame_model
 from struct_load import LoadGenerator, convert_wind_speed, wind_speed_unit
 from struct_load.codes.asce7_wind import leeward_wall_cp
 from struct_load.engine.geometry import wind_plan_dimensions
+from struct_core import parse_units
 
 _FACTORS = dict(topographic_factor_kzt=1.0, ground_elevation_factor_ke=1.0)
 
 
 def _project() -> Project:
     """The 6 m x 5 m, 2-story frame of helpers (stories at 3.5 m and 7.0 m above the base at 0)."""
-    return Project(units=Units(length="m", force="kN"), model=build_3d_frame_model(), metadata=Metadata())
+    return Project(units=parse_units("kN, m"), model=build_3d_frame_model(), metadata=Metadata())
 
 
 def test_the_wind_speed_unit_follows_the_model_length_unit():
@@ -39,8 +40,8 @@ def test_the_leeward_cp_follows_l_over_b_per_direction_by_hand():
     project = _project()
     cases, results = LoadGenerator(units="kN, m").apply_lateral_wind(
         project, basic_wind_speed=40.0, tributary_width=5.0, direction="both", **_FACTORS)
-    assert [c.id for c in cases] == ["Wind_X", "Wind_Y"] and set(results) == {"X", "Y"}
-    x, y = results["X"], results["Y"]
+    assert [c.id for c in cases] == ["Wind_X", "Wind_Y"] and set(results) == {"x", "y"}
+    x, y = results["x"], results["y"]
     assert (x.plan_length, x.plan_width, x.l_over_b) == (6.0, 5.0, pytest.approx(1.2))
     assert (y.plan_length, y.plan_width, y.l_over_b) == (5.0, 6.0, pytest.approx(5.0 / 6.0))
     assert x.leeward_cp == pytest.approx(-0.46) and y.leeward_cp == -0.5
@@ -57,18 +58,18 @@ def test_the_leeward_cp_follows_l_over_b_per_direction_by_hand():
 
 def test_kzt_and_ke_scale_the_velocity_pressure_and_are_checked():
     gen = LoadGenerator(units="kN, m")
-    _, base = gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="X", **_FACTORS)
-    _, scaled = gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="X",
+    _, base = gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="x", **_FACTORS)
+    _, scaled = gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="x",
                                        topographic_factor_kzt=1.2, ground_elevation_factor_ke=0.9)
     assert scaled.total_base_shear == pytest.approx(1.08 * base.total_base_shear, rel=1e-12)
     with pytest.raises(ValueError, match=r"K_zt .* at least 1.0 \(ASCE 7-22 Eq. 26.8-1\)"):
-        gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="X",
+        gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="x",
                                topographic_factor_kzt=0.9, ground_elevation_factor_ke=1.0)
     with pytest.raises(ValueError, match=r"K_e must be positive"):
-        gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="X",
+        gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="x",
                                topographic_factor_kzt=1.0, ground_elevation_factor_ke=0.0)
     with pytest.raises(TypeError):  # no library default for K_zt and K_e
-        gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="X")
+        gen.apply_lateral_wind(_project(), basic_wind_speed=40.0, tributary_width=5.0, direction="x")
 
 
 def test_a_plan_without_extent_normal_to_the_wind_is_refused():
@@ -77,8 +78,8 @@ def test_a_plan_without_extent_normal_to_the_wind_is_refused():
     model.nodes = [Node(id=i + 1, x=x, y=0.0, z=z) for i, (x, z) in enumerate(
         [(0.0, 0.0), (8.0, 0.0), (0.0, 4.0), (8.0, 4.0)])]
     with pytest.raises(ValueError, match=r"no plan extent along Y, so B of ASCE 7-22 Fig\. 27\.3-1.*building_width"):
-        wind_plan_dimensions(model, "X", vertical_axis="z")
-    assert wind_plan_dimensions(build_3d_frame_model(), "Y", vertical_axis="z") == (5.0, 6.0)
+        wind_plan_dimensions(model, "x", vertical_axis="z")
+    assert wind_plan_dimensions(build_3d_frame_model(), "y", vertical_axis="z") == (5.0, 6.0)
     assert leeward_wall_cp(0.5) == -0.5 and leeward_wall_cp(2.0) == pytest.approx(-0.3)
     with pytest.raises(ValueError, match="positive plan ratio"):
         leeward_wall_cp(0.0)
@@ -112,7 +113,7 @@ def test_planar_frame_with_building_width_gives_hand_l_over_b_cp_and_3d_refuses_
         supports=[Support.fixed(node_id=1), Support.fixed(node_id=2)],
     )
     # L = 8.0 m, B = building_width = 4.0 m -> L/B = 2.0 -> leeward Cp = -0.3 (Fig. 27.3-1)
-    proj_planar = Project(units=Units(length="m", force="kN"), model=planar_3d, metadata=Metadata())
+    proj_planar = Project(units=parse_units("kN, m"), model=planar_3d, metadata=Metadata())
     case, res = LoadGenerator(units="kN, m").apply_lateral_wind(
         proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="both", building_width=4.0, **_FACTORS
     )
@@ -126,13 +127,13 @@ def test_planar_frame_with_building_width_gives_hand_l_over_b_cp_and_3d_refuses_
 
     with pytest.raises(ValueError, match="building_width"):
         LoadGenerator(units="kN, m").apply_lateral_wind(
-            proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="X", **_FACTORS
+            proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="x", **_FACTORS
         )
     with pytest.raises(ValueError, match="positive finite"):
         LoadGenerator(units="kN, m").apply_lateral_wind(
-            proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="X", building_width=0.0, **_FACTORS
+            proj_planar, basic_wind_speed=40.0, tributary_width=4.0, direction="x", building_width=0.0, **_FACTORS
         )
     with pytest.raises(ValueError, match="building_width applies only to planar models"):
         LoadGenerator(units="kN, m").apply_lateral_wind(
-            _project(), basic_wind_speed=40.0, tributary_width=5.0, direction="X", building_width=5.0, **_FACTORS
+            _project(), basic_wind_speed=40.0, tributary_width=5.0, direction="x", building_width=5.0, **_FACTORS
         )

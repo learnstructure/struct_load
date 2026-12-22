@@ -126,11 +126,11 @@ def wind_plan_dimensions(
     vertical_axis: str,
     building_width: Optional[float] = None,
 ) -> Tuple[float, float]:
-    """The plan dimensions (L, B) of the building for wind in ``direction`` ('X' or 'Y'), ASCE 7-22 Fig. 27.3-1: L
+    """The plan dimensions (L, B) of the building for wind in ``direction`` ('x' or 'y'), ASCE 7-22 Fig. 27.3-1: L
     parallel to the wind and B normal to it. For a model with plan extent in both horizontal directions, L and B come
     from the node extents and ``building_width`` is refused. For a planar model (zero extent normal to the wind),
     L comes from the frame's extent along the wind and B comes from ``building_width`` (required, positive)."""
-    axis = str(direction).lower()
+    axis = direction
     horizontal = [a for a in ("x", "y", "z") if a != str(vertical_axis).lower()]
     if axis not in horizontal:
         raise ValueError(f"Wind direction {direction!r} is not horizontal in a model with vertical axis "

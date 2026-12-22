@@ -7,7 +7,7 @@ Fully supports Dead, Live, Roof Live, Snow, and multi-directional Wind and Seism
 from __future__ import annotations
 
 from typing import Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
-from struct_core import CombinationGeneratorName, LoadCaseFactor, LoadCombination
+from struct_core import CombinationGeneratorName, CombinationFactor, LoadCombination
 
 # The marker of every combination this module creates (struct_core LoadCombination.generated_by)
 COMBINATION_GENERATOR: CombinationGeneratorName = "combinations"
@@ -226,7 +226,7 @@ def _build_seismic_terms(
     if orthogonal_combinations and (seismic_x_id or ex_ecc) and (seismic_y_id or ey_ecc):
         if (ex_ecc and seismic_y_id is None) or (ey_ecc and seismic_x_id is None):
             raise ValueError(
-                "32-set orthogonal seismic combinations require the centered orthogonal load case "
+                "32-set orthogonal seismic combinations require the centered orthogonal load pattern "
                 "(seismic_case_id for X and seismic_y_case_id for Y) alongside eccentric cases."
             )
         if ex_ecc and seismic_y_id is not None:
@@ -333,7 +333,7 @@ def generate_asce7_seismic_combinations(
     seismic_design_category: Optional[str],
     reduce_live_in_seismic: bool,
     vertical_seismic_effect: Optional[Literal["asce7", "omit"]],
-    fluid_case_ids: Optional[Sequence[str]],
+    fluid_pattern_ids: Optional[Sequence[str]],
 ) -> List[LoadCombination]:
     """Generate only the seismic ASCE 7-22 combinations (§2.3.6 / §2.4.5, §12.5.1.2(a)), always naming
     each seismic case by its explicit ID (e.g. ``RSX``, ``RSY``) so RSA combinations never collide with
@@ -370,12 +370,12 @@ def generate_asce7_seismic_combinations(
                     expanded[lid] = factor
             elif case_id is not None:
                 expanded[case_id] = factor
-        if fluid_case_ids and fluid_factor:
-            for fid in fluid_case_ids:
+        if fluid_pattern_ids and fluid_factor:
+            for fid in fluid_pattern_ids:
                 expanded[fid] = fluid_factor
             name += f" + {_fmt(fluid_factor)}F"
         factors = [
-            LoadCaseFactor(load_case_id=case_id, factor=round(float(factor), 6))
+            CombinationFactor(case_id=case_id, factor=round(float(factor), 6))
             for case_id, factor in expanded.items()
             if case_id is not None and abs(factor) > 1e-6
         ]
@@ -425,7 +425,7 @@ def generate_asce7_combinations(
     seismic_x_torsion_id: Optional[str] = None,
     seismic_y_torsion_id: Optional[str] = None,
     vertical_seismic_effect: Optional[Literal["asce7", "omit"]] = None,
-    fluid_case_ids: Optional[Sequence[str]] = None,
+    fluid_pattern_ids: Optional[Sequence[str]] = None,
 ) -> List[LoadCombination]:
     """
     Generate code-compliant factored load combinations per ASCE 7-22 Sections 2.3 and 2.4
@@ -454,19 +454,19 @@ def generate_asce7_combinations(
     Parameters
     ----------
     dead_case_id : str
-        ID of Dead load case (self-weight + superimposed).
+        ID of Dead load pattern (self-weight + superimposed).
     live_case_id : str, optional
-        ID of Live load case.
-    fluid_case_ids : sequence of str, optional
+        ID of Live load pattern.
+    fluid_pattern_ids : sequence of str, optional
         Patterns of F (§2.2, p. 7). Groundwater pressure belongs to H.
     wind_case_id, wind_y_case_id : str, optional
         IDs of the lateral wind cases along X and Y.
     seismic_case_id, seismic_y_case_id : str, optional
         IDs of the lateral seismic cases along X and Y.
     roof_live_case_id : str, optional
-        ID of Roof Live load case (Lr).
+        ID of Roof Live load pattern (Lr).
     snow_case_id : str, optional
-        ID of Snow load case (S).
+        ID of Snow load pattern (S).
     orthogonal_combinations : bool
         If True and both seismic directions are given, adds the 100-30 combinations of
         ASCE 7-22 Section 12.5.1.2(a) (p. 122).
@@ -523,13 +523,13 @@ def generate_asce7_combinations(
 
         # §§2.3.1, 2.3.6, 2.4.1, 2.4.5 (pp. 7–9): F takes the basic D coefficient
         # except in wind uplift 5a/7a. E_v modifies only D (§12.4.2.2, p. 122).
-        if fluid_case_ids and fluid_factor:
-            for fid in fluid_case_ids:
+        if fluid_pattern_ids and fluid_factor:
+            for fid in fluid_pattern_ids:
                 expanded[fid] = fluid_factor
             name += f" + {_fmt(fluid_factor)}F"
 
         factors = [
-            LoadCaseFactor(load_case_id=case_id, factor=round(float(factor), 6))
+            CombinationFactor(case_id=case_id, factor=round(float(factor), 6))
             for case_id, factor in expanded.items()
             if case_id is not None and abs(factor) > 1e-6
         ]

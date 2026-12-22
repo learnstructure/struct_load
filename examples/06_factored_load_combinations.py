@@ -27,7 +27,7 @@ def format_combination_equation(comb: LoadCombination) -> str:
     for f in comb.factors:
         sign = "+" if f.factor >= 0 else "-"
         mag = abs(f.factor)
-        terms.append(f"{f.factor:+.2f}*{f.load_case_id}")
+        terms.append(f"{f.factor:+.2f}*{f.case_id}")
     eq = " ".join(terms)
     if eq.startswith("+"):
         eq = eq[1:].strip()

@@ -101,7 +101,6 @@ from .engine.generated_combinations import (
     check_combination_patterns,
     combination_term,
     undirected_lateral_patterns,
-    untyped_patterns,
 )
 from .engine.geometry import (
     detect_model_dimensionality,
@@ -182,7 +181,6 @@ __all__ = [
     "patterns_outside_combinations",
     "pattern_carries_loads",
     "undirected_lateral_patterns",
-    "untyped_patterns",
     # Diaphragm eligibility
     "RigidDiaphragmEligibility",
     "check_rigid_diaphragm_eligibility",

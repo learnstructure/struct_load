@@ -9,7 +9,7 @@ from struct_core import (
     ConcreteMaterial,
     Diaphragm,
     DistributedLoad,
-    LoadCase,
+    LoadPattern,
     MassSource,
     MassSourceFactor,
     Node,
@@ -111,8 +111,8 @@ def _asymmetric_2story_project(*, with_diaphragms: bool = True, use_dead_case_fo
         base_elevation=0.0,
         stories=[Story(name="Floor_1", elevation=3.5), Story(name="Roof", elevation=7.0)],
         diaphragms=diaphragms,
-        load_cases=[
-            LoadCase(
+        load_patterns=[
+            LoadPattern(
                 id="DEAD",
                 load_type="dead",
                 self_weight_multiplier=0.0,
@@ -131,7 +131,7 @@ def test_mass_source_diaphragm_summary_matches_fem3d_master_and_preserves_nodal_
         id="MS1",
         include_element_mass=True,
         include_added_mass=True,
-        factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
+        factors=[MassSourceFactor(pattern_id="DEAD", factor=1.0)],
     )
     proj_d.model.mass_sources = [ms]
     proj_nd.model.mass_sources = [ms]
@@ -233,7 +233,7 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
         id="MS1",
         include_element_mass=True,
         include_added_mass=True,
-        factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
+        factors=[MassSourceFactor(pattern_id="DEAD", factor=1.0)],
     )
     if explicit_ms:
         proj.model.mass_sources = [ms]
@@ -258,20 +258,20 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
         pls_x = [pl for pl in case_x.point_loads if abs(nodes_by_id[pl.node_id].z - elev) < 1e-6]
         tot_fx = sum(pl.fx for pl in pls_x)
         y_res = sum(nodes_by_id[pl.node_id].y * pl.fx for pl in pls_x) / tot_fx
-        assert tot_fx == pytest.approx(elf_res["X"].story_forces[k], rel=1e-12)
+        assert tot_fx == pytest.approx(elf_res["x"].story_forces[k], rel=1e-12)
         assert y_res == pytest.approx(cm_y, rel=1e-12)
         assert abs(y_res - 3.0) > 0.5  # geometric centroid is 3.0 m; COM is much further south
 
         pls_y = [pl for pl in case_y.point_loads if abs(nodes_by_id[pl.node_id].z - elev) < 1e-6]
         tot_fy = sum(pl.fy for pl in pls_y)
         x_res = sum(nodes_by_id[pl.node_id].x * pl.fy for pl in pls_y) / tot_fy
-        assert tot_fy == pytest.approx(elf_res["Y"].story_forces[k], rel=1e-12)
+        assert tot_fy == pytest.approx(elf_res["y"].story_forces[k], rel=1e-12)
         assert x_res == pytest.approx(cm_x, rel=1e-12)
         assert abs(x_res - 4.0) > 0.5  # geometric centroid is 4.0 m; COM is much further west
 
     # Compare fem3d static results against applying the exact story force directly at a master node at COM
-    for dir_label, case_obj in (("X", case_x), ("Y", case_y)):
-        s_dist = model_from_core(proj, load_case_id=case_obj.id, mass_source=ms, include_self_weight=False)
+    for dir_label, case_obj in (("x", case_x), ("y", case_y)):
+        s_dist = model_from_core(proj, pattern_id=case_obj.id, mass_source=ms, include_self_weight=False)
         disp_dist, reac_dist = s_dist.solve()
 
         # Static solve places masters at the geometric centroid (4.0, 3.0), so reduced F_r[cr]
@@ -283,7 +283,7 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
             L_d_geom = s_dist.diaphragm_masters[did]["scale_radius"]
             cm_x, cm_y, _ = ms_res.diaphragm_masses[did].center_of_mass
             expected_f = elf_res[dir_label].story_forces[k]
-            expected_mt = (-expected_f * (cm_y - 3.0)) if dir_label == "X" else (expected_f * (cm_x - 4.0))
+            expected_mt = (-expected_f * (cm_y - 3.0)) if dir_label == "x" else (expected_f * (cm_x - 4.0))
             assert F_r_geom[cr] * L_d_geom == pytest.approx(expected_mt, rel=1e-12)
 
         # With mass-centered master coordinates (T^T F at COM), master torsional moment is zero.
@@ -292,13 +292,13 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
         for k in (1, 2):
             c1, c2, cr = s_dist.diaphragm_masters[diaph_by_story[k]]["master_dofs"]
             expected_f = elf_res[dir_label].story_forces[k]
-            assert F_r_com[c1] == pytest.approx(expected_f if dir_label == "X" else 0.0, abs=1e-11)
-            assert F_r_com[c2] == pytest.approx(expected_f if dir_label == "Y" else 0.0, abs=1e-11)
+            assert F_r_com[c1] == pytest.approx(expected_f if dir_label == "x" else 0.0, abs=1e-11)
+            assert F_r_com[c2] == pytest.approx(expected_f if dir_label == "y" else 0.0, abs=1e-11)
             assert abs(F_r_com[cr]) < 1e-11
 
         # Build an identical structural model adding standalone COM nodes loaded directly at the master point
         proj_master = proj.model_copy(deep=True)
-        proj_master.model.load_cases = [lc for lc in proj_master.model.load_cases if lc.id == "DEAD"]
+        proj_master.model.load_patterns = [lc for lc in proj_master.model.load_patterns if lc.id == "DEAD"]
         cm_loads = []
         for k in (1, 2):
             did = diaph_by_story[k]
@@ -308,10 +308,10 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
             proj_master.model.supports.append(Support(node_id=cm_nid, uz=True, rx=True, ry=True))
             proj_master.model.get_diaphragm(did).node_ids.append(cm_nid)
             f_val = elf_res[dir_label].story_forces[k]
-            cm_loads.append(PointLoad(node_id=cm_nid, fx=f_val if dir_label == "X" else 0.0, fy=f_val if dir_label == "Y" else 0.0))
-        proj_master.model.load_cases.append(LoadCase(id="EQ_MASTER", load_type="seismic", point_loads=cm_loads))
+            cm_loads.append(PointLoad(node_id=cm_nid, fx=f_val if dir_label == "x" else 0.0, fy=f_val if dir_label == "y" else 0.0))
+        proj_master.model.load_patterns.append(LoadPattern(id="EQ_MASTER", load_type="seismic", point_loads=cm_loads))
 
-        s_master = model_from_core(proj_master, load_case_id="EQ_MASTER", mass_source=ms, include_self_weight=False)
+        s_master = model_from_core(proj_master, pattern_id="EQ_MASTER", mass_source=ms, include_self_weight=False)
         disp_master, reac_master = s_master.solve()
 
         for nid in s_dist.nodes:
@@ -353,7 +353,7 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
     roof_pts_x = [pl for pl in cases_a[0].point_loads if pl.node_id in (201, 202, 211, 212)]
     expected_n = 2 if dist == "face" else 4
     assert len(roof_pts_x) == expected_n
-    assert all(pl.fx == round(elf_a["X"].story_forces[2] / expected_n, 4) for pl in roof_pts_x)
+    assert all(pl.fx == round(elf_a["x"].story_forces[2] / expected_n, 4) for pl in roof_pts_x)
 
     # Mixed-floor model: diaphragm on Floor_1 only, NO diaphragm on Roof
     proj_mixed = _asymmetric_2story_project(with_diaphragms=True)
@@ -361,8 +361,8 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
     proj_mixed.model.diaphragms = [proj_mixed.model.diaphragms[0]]  # keep D1 only
     gen_m = LoadGenerator(units="kN, m")
     cases_m, elf_m = gen_m.apply_lateral_seismic(proj_mixed, direction="both", distribution=dist)
-    assert elf_m["X"].story_forces == elf_a["X"].story_forces
-    assert elf_m["Y"].story_forces == elf_a["Y"].story_forces
+    assert elf_m["x"].story_forces == elf_a["x"].story_forces
+    assert elf_m["y"].story_forces == elf_a["y"].story_forces
 
     # Floor 1 (with D1) acts at COM; Roof (without diaphragm) matches no-diaphragm distribution identically
     roof_pts_mixed_x = [(pl.node_id, pl.fx) for pl in cases_m[0].point_loads if pl.node_id in (201, 202, 211, 212)]
@@ -373,7 +373,7 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
         proj_mixed,
         mass_source=MassSource(
             id="MS", include_element_mass=True, include_added_mass=True,
-            factors=[MassSourceFactor(load_case_id="DEAD", factor=1.0)],
+            factors=[MassSourceFactor(pattern_id="DEAD", factor=1.0)],
         ),
     )
     nodes_by_id = {n.id: n for n in proj_mixed.model.nodes}
@@ -402,15 +402,15 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     asce7_ms = create_asce7_mass_source(model, units="kN, m")
     ms_res = calculate_mass_source(model, mass_source=asce7_ms, units="kN, m", base_elevation=0.0)
     for k, elev in enumerate(elevations):
-        assert w_elf["X"][k] == pytest.approx(round(ms_res.story_weights["X"][elev], 2), abs=1e-9)
-        assert w_elf["Y"][k] == pytest.approx(round(ms_res.story_weights["Y"][elev], 2), abs=1e-9)
+        assert w_elf["x"][k] == pytest.approx(round(ms_res.story_weights["x"][elev], 2), abs=1e-9)
+        assert w_elf["y"][k] == pytest.approx(round(ms_res.story_weights["y"][elev], 2), abs=1e-9)
 
     from helpers import make_seismic_criteria
     criteria = make_seismic_criteria(sds=0.80, sd1=0.45, s1=0.35, system_type="rc_smf")
     proj.seismic_criteria = criteria
     (case_x, case_y), elf_res = gen.apply_lateral_seismic(proj, direction="both")
-    assert elf_res["X"].total_weight == pytest.approx(sum(round(ms_res.story_weights["X"][e], 2) for e in elevations), abs=1e-9)
-    assert elf_res["Y"].total_weight == pytest.approx(sum(round(ms_res.story_weights["Y"][e], 2) for e in elevations), abs=1e-9)
+    assert elf_res["x"].total_weight == pytest.approx(sum(round(ms_res.story_weights["x"][e], 2) for e in elevations), abs=1e-9)
+    assert elf_res["y"].total_weight == pytest.approx(sum(round(ms_res.story_weights["y"][e], 2) for e in elevations), abs=1e-9)
 
     nodes_by_id = {n.id: n for n in model.nodes}
     for k, (elev, did) in enumerate(((3.5, "D1"), (7.0, "D2")), start=1):
@@ -419,8 +419,8 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         pls_y = [pl for pl in case_y.point_loads if abs(nodes_by_id[pl.node_id].z - elev) < 1e-6]
         fx_sum = sum(pl.fx for pl in pls_x)
         fy_sum = sum(pl.fy for pl in pls_y)
-        assert fx_sum == pytest.approx(elf_res["X"].story_forces[k], rel=1e-12)
-        assert fy_sum == pytest.approx(elf_res["Y"].story_forces[k], rel=1e-12)
+        assert fx_sum == pytest.approx(elf_res["x"].story_forces[k], rel=1e-12)
+        assert fy_sum == pytest.approx(elf_res["y"].story_forces[k], rel=1e-12)
         y_res = sum(nodes_by_id[pl.node_id].y * pl.fx for pl in pls_x) / fx_sum
         x_res = sum(nodes_by_id[pl.node_id].x * pl.fy for pl in pls_y) / fy_sum
         assert y_res == pytest.approx(cm_y, rel=1e-12)
@@ -430,7 +430,7 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     proj_added_only = _asymmetric_2story_project(with_diaphragms=True, use_dead_case_for_mass=False)
     for mat in proj_added_only.model.materials:
         mat.unit_weight = 0.0
-    proj_added_only.model.load_cases = []
+    proj_added_only.model.load_patterns = []
     proj_added_only.seismic_criteria = criteria
     (cx_only, _), elf_only = LoadGenerator(units="kN, m").apply_lateral_seismic(
         proj_added_only, direction="both"
@@ -439,8 +439,8 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         proj_added_only, mass_source=create_asce7_mass_source(proj_added_only.model, units="kN, m"),
         units="kN, m", base_elevation=0.0,
     )
-    assert elf_only["X"].total_weight == pytest.approx(
-        round(ms_only.story_weights["X"][3.5], 2) + round(ms_only.story_weights["X"][7.0], 2),
+    assert elf_only["x"].total_weight == pytest.approx(
+        round(ms_only.story_weights["x"][3.5], 2) + round(ms_only.story_weights["x"][7.0], 2),
         abs=1e-9,
     )
     assert len(cx_only.point_loads) == 8

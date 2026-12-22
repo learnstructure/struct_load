@@ -20,6 +20,7 @@ from struct_load.engine.tributary import (
     distribute_two_way_slab,
     apply_floor_load_to_frame,
 )
+from struct_core import parse_units
 
 
 def _build_portal_frame():
@@ -48,7 +49,7 @@ def test_section_area():
 
 def test_self_weight():
     model = _build_portal_frame()
-    sw_case = calculate_self_weight(model, load_case_id="SW", units="kN, m")
+    sw_case = calculate_self_weight(model, pattern_id="SW", units="kN, m")
     assert sw_case.id == "SW"
     assert len(sw_case.element_loads) == 3
 
@@ -72,7 +73,7 @@ def test_tributary_1d_and_two_way():
 def test_apply_floor_load_to_frame():
     model = _build_portal_frame()
     # Apply 2.0 kPa floor load with 5 m tributary width -> 10 kN/m on beam 2
-    lc = apply_floor_load_to_frame(model, pressure=2.0, tributary_width=5.0, target_case_id="LL")
+    lc = apply_floor_load_to_frame(model, pressure=2.0, tributary_width=5.0, target_case_id="LL", load_type="live")
     assert lc.id == "LL"
     assert len(lc.element_loads) == 1  # Only the horizontal beam 2
     assert lc.element_loads[0].element_id == 2
@@ -80,30 +81,30 @@ def test_apply_floor_load_to_frame():
 
 
 def test_apply_self_weight_declarative():
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
     model = _build_portal_frame()
-    model.load_cases = [LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
+    model.load_patterns = [LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
 
     apply_self_weight(model, units="kN, m")
-    dead_case = model.load_cases[0]
+    dead_case = model.load_patterns[0]
     assert len(dead_case.element_loads) == 3
     assert dead_case.self_weight_multiplier == 1.0
 
 
 def test_apply_self_weight_3d_with_unit_weight():
-    from struct_core import Project, Metadata, Units, LoadCase
+    from struct_core import Project, Metadata, Units, LoadPattern
     model = _build_portal_frame()
     # Add Z coordinate to make it 3D
     model.nodes[0].z = 0.0
     model.nodes[1].z = 3.0
     # Set explicit unit weight (e.g. concrete 24 kN/m3)
     model.materials[0].unit_weight = 24.0
-    model.load_cases = [LoadCase(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
+    model.load_patterns = [LoadPattern(id="DEAD", load_type="dead", self_weight_multiplier=1.0)]
 
-    proj = Project(units=Units(force="kN", length="m"), model=model, metadata=Metadata())
+    proj = Project(units=parse_units("kN, m"), model=model, metadata=Metadata())
     apply_self_weight(proj)
 
-    dead_case = proj.model.load_cases[0]
+    dead_case = proj.model.load_patterns[0]
     assert len(dead_case.element_loads) == 3
     # Beam 2 area = 0.15 m2 * 24 kN/m3 = 3.6 kN/m acting along -Z
     beam_ld = next(l for l in dead_case.element_loads if l.element_id == 2)
@@ -117,17 +118,17 @@ def test_self_weight_needs_a_material_density():
     model = _build_portal_frame()
     model.materials[0] = model.materials[0].model_copy(update={"unit_weight": None, "rho": 0.0})
     with pytest.raises(ValueError, match="has no density"):
-        calculate_self_weight(model, load_case_id="SW", units="kN, m")
+        calculate_self_weight(model, pattern_id="SW", units="kN, m")
 
 
 def test_c16_materialization():
-    from struct_core import LoadCase
+    from struct_core import LoadPattern
 
     model = _build_portal_frame()
-    model.load_cases = [LoadCase(id="D", load_type="dead", self_weight_multiplier=0.5)]
+    model.load_patterns = [LoadPattern(id="D", load_type="dead", self_weight_multiplier=0.5)]
     apply_self_weight(model, units="kN, m")
     apply_self_weight(model, units="kN, m")
-    case = model.load_cases[0]
+    case = model.load_patterns[0]
     assert case.self_weight_multiplier == 0.5
     assert len(case.element_loads) == 3
     assert case.element_loads[1].wy == pytest.approx(-0.5 * 2.4 * 0.15 * 9.80665)
