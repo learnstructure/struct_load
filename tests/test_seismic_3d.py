@@ -6,6 +6,7 @@ import pytest
 from struct_core import Metadata, Project
 from struct_load import LoadGenerator
 from helpers import build_3d_frame_model, make_seismic_criteria
+from helpers import elf_parameters
 
 
 def test_model_derived_seismic_weight():
@@ -45,7 +46,7 @@ def test_apply_lateral_seismic_3d_both_directions():
     # Apply seismic loads in both directions
     project.seismic_criteria = make_seismic_criteria(sds=0.75, sd1=0.40, s1=0.30, system_type="rc_smf", r_factor=8.0)
     cases, elf_res = gen.apply_lateral_seismic(
-        project,
+        project, parameters=elf_parameters(project),
         direction="both",
         distribution="face",
     )
@@ -81,7 +82,7 @@ def test_generate_combinations_orthogonal_seismic():
 
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.5)
     project.seismic_criteria = make_seismic_criteria(sds=0.75, sd1=0.40, s1=0.30, system_type="rc_smf", r_factor=8.0)
-    gen.apply_lateral_seismic(project, direction="both")
+    gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="both")
 
     # Generate LRFD combinations with orthogonal combinations enabled
     combs = gen.generate_combinations(project, design_method="LRFD", orthogonal_seismic=True)

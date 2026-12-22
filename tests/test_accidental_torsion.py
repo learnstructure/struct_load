@@ -50,6 +50,7 @@ from struct_load import (
     generate_asce7_combinations,
 )
 from struct_core import parse_units
+from helpers import elf_parameters
 
 
 def _solve_fem3d(model: StructuralModel, case_ids: List[str]) -> Dict[str, AnalysisResult]:
@@ -218,7 +219,7 @@ def test_single_story_hand_calc_directional_com_and_ax_regimes() -> None:
     gen = LoadGenerator(units=parse_units("kN, m"))
     proj = Project(model=model, units=parse_units("kN, m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
-        proj,
+        proj, parameters=elf_parameters(proj),
         mass_source=model.mass_sources[0],  # an explicit source (None: the automatic §12.7.2 source)
         direction="both",
         include_accidental_torsion=True,
@@ -451,7 +452,7 @@ def test_multistory_setback_per_level_bperp_override_and_story_drift_vs_disp() -
     gen = LoadGenerator(units=parse_units("kN, m"))
     proj = Project(model=model, units=parse_units("kN, m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     cases, _ = gen.apply_lateral_seismic(
-        proj,
+        proj, parameters=elf_parameters(proj),
         mass_source=model.mass_sources[0],  # an explicit source (None: the automatic §12.7.2 source)
         direction="x",
         include_accidental_torsion=True,
@@ -848,7 +849,7 @@ def test_applicability_gates_redundancy_and_unit_slip_guards() -> None:
     proj_strict = Project(model=model, units=parse_units("kN, m"), seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.6, s1=0.5))
     with pytest.raises(ValueError, match="missing"):
         gen_strict.apply_lateral_seismic(
-            proj_strict,
+            proj_strict, parameters=elf_parameters(proj_strict),
             mass_source=model.mass_sources[0],
             direction="x",
             include_accidental_torsion=True,

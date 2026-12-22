@@ -6,6 +6,22 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed — D27 S3a, 21 December 2026 (seismic parameters and spectrum functions; schema stays 3.0.0)
+
+- `seismic_parameters(parameters, **run_options)` builds `SeismicParameters` from a seismic definition's
+  `struct_core.SeismicDesignParameters` (an ELF pattern's `ElfInputs.parameters`, a response spectrum design
+  block); it no longer takes `SeismicCriteria` and a direction. `apply_sds_cap` is no longer a run option of it,
+  since a definition holds no site class (the §12.8.1.3 cap stays on `SeismicParameters`).
+- `LoadGenerator.apply_lateral_seismic(model_or_project, *, parameters, ...)` takes the parameters of each
+  direction (`{"x": SeismicDesignParameters, ...}`, required) and never reads `Project.seismic_criteria`. The ELF
+  records it writes hold no R, Ω_0, C_d or criteria hash. The silent fallback to the `all_other` row of Table 12.8-2
+  for a missing system is gone: the system is a required parameter.
+- `check_rsa_design_scale_factor` is removed: the scale of a design-level case follows from its own design block
+  (§12.9.1.2). `generate_combinations` detects a design-level response spectrum case by its design block.
+- Examples `04_seismic_elf_procedure.py` and `07_end_to_end_building_loading.py` fill the parameters from the
+  criteria with `struct_core.seismic_parameters_from_criteria`; README and tests follow; the
+  `equal_mass_baseline.json` fixture is regenerated.
+
 ### Changed — D27 S2, 21 December 2026 (names and closed sets; schema stays 3.0.0)
 
 - New names throughout (`LoadPattern`, `model.load_patterns`, `CombinationFactor.case_id`,

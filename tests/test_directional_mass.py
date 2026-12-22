@@ -40,6 +40,7 @@ from struct_load import (
     nodal_lumped_masses,
     stability_coefficient,
 )
+from helpers import elf_parameters
 
 U = 2.0 ** -53
 G = parse_units("kN, m").gravity_acceleration  # 9.80665 m/s^2
@@ -436,7 +437,7 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
     criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=0.3, system_type="rc_smf")
     proj = Project(model=model, units="kN, m", seismic_criteria=criteria)
     gen = LoadGenerator(units="kN, m")
-    cases, elf_res = gen.apply_lateral_seismic(proj, direction="both")
+    cases, elf_res = gen.apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="both")
 
     assert isinstance(cases, list) and [c.id for c in cases] == ["EQ_X", "EQ_Y"]
     assert isinstance(elf_res, dict) and set(elf_res) == {"x", "y"}
@@ -474,8 +475,8 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
         assert x_line == pytest.approx(5.0 if st_idx == 1 else 8.0, rel=gamma(16))
 
     # Single-direction calls match exactly
-    _, one_x = gen.apply_lateral_seismic(proj, direction="x")
-    _, one_y = gen.apply_lateral_seismic(proj, direction="y")
+    _, one_x = gen.apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="x")
+    _, one_y = gen.apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="y")
     assert one_x == elf_res["x"]
     assert one_y == elf_res["y"]
 
@@ -484,12 +485,12 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
     for n in no_y.nodes:
         n.added_mass = NodalMass(ux=n.added_mass.ux, uy=0.0)
     proj_no_y = Project(model=no_y, units="kN, m", seismic_criteria=criteria)
-    cx_only, elf_only = gen.apply_lateral_seismic(proj_no_y, direction="x")
+    cx_only, elf_only = gen.apply_lateral_seismic(proj_no_y, parameters=elf_parameters(proj_no_y), direction="x")
     assert cx_only.id == "EQ_X" and elf_only.base_shear == vx_exp
     with pytest.raises(ValueError, match="direction 'y'"):
-        gen.apply_lateral_seismic(proj_no_y, direction="y")
+        gen.apply_lateral_seismic(proj_no_y, parameters=elf_parameters(proj_no_y), direction="y")
     with pytest.raises(ValueError, match="direction 'y'"):
-        gen.apply_lateral_seismic(proj_no_y, direction="both")
+        gen.apply_lateral_seismic(proj_no_y, parameters=elf_parameters(proj_no_y), direction="both")
 
 
 def test_stability_coefficient_uses_vertical_load_px_not_directional_w():
@@ -579,8 +580,8 @@ def test_single_elevation_fallback_reports_message_and_elf_refuses():
     gen = LoadGenerator(units="kN, m")
     proj_flat = Project(model=flat_2d, units="kN, m", seismic_criteria=make_seismic_criteria(sds=1.0, sd1=0.4, s1=0.3, directions=("x",)))
     with pytest.raises(ValueError, match="above the base|above base_elevation|No stories"):
-        gen.apply_lateral_seismic(proj_flat, direction="x")
+        gen.apply_lateral_seismic(proj_flat, parameters=elf_parameters(proj_flat), direction="x")
     with pytest.raises(ValueError, match="above base_elevation|12\\.7\\.2"):
-        gen.apply_lateral_seismic(proj_flat, direction="x", stories=[Story(name="Base", elevation=0.0)], base_elevation=0.0)
+        gen.apply_lateral_seismic(proj_flat, parameters=elf_parameters(proj_flat), direction="x", stories=[Story(name="Base", elevation=0.0)], base_elevation=0.0)
     with pytest.raises(ValueError, match="above base_elevation|12\\.7\\.2"):
-        gen.apply_lateral_seismic(proj_flat, direction="x", stories=[Story(name="Fake", elevation=3.5)], base_elevation=0.0)
+        gen.apply_lateral_seismic(proj_flat, parameters=elf_parameters(proj_flat), direction="x", stories=[Story(name="Fake", elevation=3.5)], base_elevation=0.0)

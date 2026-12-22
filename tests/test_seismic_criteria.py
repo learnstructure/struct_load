@@ -16,6 +16,7 @@ from struct_load import (
     system_limitations,
 )
 from struct_core import parse_units
+from helpers import elf_parameters
 
 SMF = dict(system_type="rc_smf", r_factor=8.0, omega_0=3.0, cd=5.5, redundancy_factor=1.3)
 IMF = dict(system_type="rc_imf", r_factor=5.0, omega_0=3.0, cd=4.5, redundancy_factor=1.0)
@@ -79,8 +80,10 @@ def test_determine_sdc_was_removed_and_site_none_refused():
     )
     with pytest.raises(ValueError, match="criteria.site"):
         seismic_design_category(no_site)
-    with pytest.raises(ValueError, match="criteria.site"):
-        seismic_parameters(no_site, "x")
+    from struct_core import seismic_parameters_from_criteria
+
+    with pytest.raises(ValueError, match=r"seismic_criteria\.site\.sds is not set"):
+        seismic_parameters_from_criteria(no_site, "x")
 
 
 # --- Table 1.5-2 (p. 5) and Table 12.2-1 (pp. 112-113) ---
@@ -157,31 +160,46 @@ def test_height_limit_table_covers_every_tabulated_system():
 
 # --- Per-direction SeismicParameters (plan D1, D2) ---
 
-def test_builder_gives_each_direction_its_system():
+def _definition(criteria, direction):
+    """The parameters of a seismic definition filled from ``criteria`` (struct_core.seismic_parameters_from_criteria)."""
+    from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
+
+    return SeismicDesignParameters(**seismic_parameters_from_criteria(criteria, direction))
+
+
+def test_builder_gives_each_definition_its_own_values():
+    """D27 S3a: SeismicParameters come from the definition's parameters (one per direction), never the criteria."""
     criteria = _criteria()
-    px, py = seismic_parameters(criteria, "x"), seismic_parameters(criteria, "y", method=2)
-    assert (px.r_factor, px.redundancy_factor, px.system_type) == (8.0, 1.3, "rc_smf")
-    assert (py.r_factor, py.redundancy_factor, py.system_type) == (5.0, 1.0, "rc_imf")
-    assert (px.sds, px.sd1, px.s1, px.importance_factor, px.risk_category) == (1.0, 0.6, 0.5, 1.0, "II")
+    px, py = seismic_parameters(_definition(criteria, "x")), seismic_parameters(_definition(criteria, "y"), method=2)
+    assert (px.r_factor, px.system_type) == (8.0, "rc_smf")
+    assert (py.r_factor, py.system_type) == (5.0, "rc_imf")
+    assert (px.sds, px.sd1, px.s1, px.importance_factor) == (1.0, 0.6, 0.5, 1.0)
 
 
 def test_builder_refuses_seismic_values_and_missing_directions():
     criteria = _criteria(systems={"x": SMF})
     with pytest.raises(ValueError, match="not run options"):
-        seismic_parameters(criteria, "x", r_factor=5.0)
-    with pytest.raises(ValueError, match=r"systems\['y'\]"):
-        seismic_parameters(criteria, "y")
+        seismic_parameters(_definition(criteria, "x"), r_factor=5.0)
+    with pytest.raises(ValueError, match="not run options"):
+        seismic_parameters(_definition(criteria, "x"), apply_sds_cap=True)  # needs site class, Risk Category, rho
+    with pytest.raises(ValueError, match=r"systems\.y\.system_type is not set"):
+        _definition(criteria, "y")
     with pytest.raises(ValueError, match="'x' or 'y'"):
-        seismic_parameters(criteria, "z")
+        _definition(criteria, "z")
+    with pytest.raises(ValueError, match="SeismicDesignParameters"):
+        seismic_parameters(criteria)
 
 
 def test_site_class_is_needed_only_by_the_sds_cap():
-    params = seismic_parameters(_criteria(), "y", apply_sds_cap=True, num_stories=3)  # rho = 1.0 passes Item 4
+    from struct_load.codes.asce7_seismic import SeismicParameters
+
+    params = SeismicParameters(sds=1.0, sd1=0.6, risk_category="II", system_type="rc_imf", r_factor=5.0,
+                               importance_factor=1.0, redundancy_factor=1.0, apply_sds_cap=True, num_stories=3)
     assert params.site_class is None
     with pytest.raises(ValueError, match="Item 5"):
         check_sds_cap_eligibility(params, period=0.4)
-    capped = seismic_parameters(_criteria(site_class="d"), "y", num_stories=3)
-    assert capped.site_class == "D"
+    capped = SeismicParameters(sds=1.0, sd1=0.6, risk_category="II", system_type="rc_imf", r_factor=5.0,
+                               importance_factor=1.0, redundancy_factor=1.0, site_class="D", num_stories=3)
     assert check_sds_cap_eligibility(capped, period=0.4)[0] is True  # rho = 1.0, R = 5, Risk Category II
 
 
@@ -215,25 +233,29 @@ def test_elf_uses_per_direction_systems_and_writes_elf_record_and_refuses_missin
         base_elevation=0.0, stories=[Story(name="Roof", elevation=hn_ft)],
     )
     gen = LoadGenerator(units="kip, ft")
-    with pytest.raises(ValueError, match="set_seismic_criteria"):
-        gen.apply_lateral_seismic(model, direction="both")
     proj = Project(model=model, units="kip, ft")
-    with pytest.raises(ValueError, match="set_seismic_criteria"):
-        gen.apply_lateral_seismic(proj, direction="both")
+    with pytest.raises(ValueError, match=r"needs the seismic parameters of direction\(s\) \['x', 'y'\]"):
+        gen.apply_lateral_seismic(proj, parameters={}, direction="both")
 
     proj.seismic_criteria = _criteria(sds=1.0, sd1=0.6, s1=0.5, risk_category="II", importance_factor=1.0)
-    cases, elf_by_dir = gen.apply_lateral_seismic(proj, direction="both", distribution="uniform")
+    cases, elf_by_dir = gen.apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="both", distribution="uniform")
     assert elf_by_dir["x"].cs == pytest.approx(0.125, rel=1e-6)
     assert elf_by_dir["x"].base_shear == pytest.approx(125.0, rel=1e-4)
     assert elf_by_dir["y"].cs == pytest.approx(0.20, rel=1e-6)
     assert elf_by_dir["y"].base_shear == pytest.approx(200.0, rel=1e-4)
 
     cx, cy = cases
-    assert cx.elf_record.direction == "x" and cx.elf_record.r_factor == 8.0 and cx.elf_record.cd == 5.5
-    assert cy.elf_record.direction == "y" and cy.elf_record.r_factor == 5.0 and cy.elf_record.cd == 4.5
+    assert cx.elf_record.direction == "x" and cy.elf_record.direction == "y"
     assert cx.elf_record.base_shear == pytest.approx(125.0, rel=1e-4)
     assert cy.elf_record.base_shear == pytest.approx(200.0, rel=1e-4)
-    assert cx.elf_record.source == "struct_load" and cy.elf_record.criteria_hash is not None
+    assert cx.elf_record.source == "struct_load"
+
+    # D27 S3a: the procedure reads the pattern's parameters, never the criteria: R = 4 on X doubles V_x
+    params = elf_parameters(proj)
+    params["x"] = params["x"].model_copy(update={"r_factor": 4.0})
+    _, elf_r4 = LoadGenerator(units="kip, ft").apply_lateral_seismic(
+        proj, parameters=params, direction="x", distribution="uniform", seismic_case_id="EQ_R4")
+    assert elf_r4.base_shear == pytest.approx(250.0, rel=1e-4)
 
 
 def _m2a_3d_load_project(*, sds=1.0, sd1=0.6, s1=0.5, rho_x=1.3, rho_y=1.0, sys_x="rc_smf", sys_y="rc_imf", site=True, vse=None):
@@ -353,10 +375,10 @@ def test_m3_two_period_spectrum_hand_calcs_and_rsa_design_scale_factor():
       S_a(0.1 s) = 1.0 * (0.4 + 0.6 * 0.1 / 0.12) = 0.90;
       S_a(2.0 s) = 0.6 / 2.0 = 0.30;
       S_a(10.0 s) = 0.6 * 8 / 10^2 = 0.048.
-    - Design-level scale factor: g * I_e / R passes; g * I_e / (2R) is refused with 'implies R/I_e = 16'.
+    - Design-level scale factor: g * spectrum_scale * I_e / R with R and I_e of the case's design block (D27 S3a).
     """
-    from struct_core import parse_units
-    from struct_load import check_rsa_design_scale_factor, evaluate_asce7_design_spectrum
+    from struct_core import ResponseSpectrumAnalysis, parse_units, rsa_acceleration_scale_factor
+    from struct_load import evaluate_asce7_design_spectrum
 
     assert evaluate_asce7_design_spectrum(0.1, sds=1.0, sd1=0.6, tl=8.0) == pytest.approx(0.90, rel=1e-12)
     assert evaluate_asce7_design_spectrum(2.0, sds=1.0, sd1=0.6, tl=8.0) == pytest.approx(0.30, rel=1e-12)
@@ -370,12 +392,8 @@ def test_m3_two_period_spectrum_hand_calcs_and_rsa_design_scale_factor():
         },
     )
     g_si = parse_units("kN, m").gravity_acceleration
-    check_rsa_design_scale_factor(crit, "x", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_X")
-    check_rsa_design_scale_factor(crit, "y", g_si * 1.0 / 5.0, "kN, m", case_id="RSA_Y")
+    for direction, r in (("x", 8.0), ("y", 5.0)):
+        case = ResponseSpectrumAnalysis(id=f"RSA_{direction}", direction=direction, function_id="F", spectrum_scale=1.0,
+                                        design=_definition(crit, direction))
+        assert rsa_acceleration_scale_factor(case, "kN, m") == (pytest.approx(g_si / r), r, 1.0)
 
-    with pytest.raises(ValueError, match="implies R/I_e = 16"):
-        check_rsa_design_scale_factor(crit, "x", g_si * 1.0 / (2.0 * 8.0), "kN, m", case_id="RSA_X")
-    with pytest.raises(ValueError, match="implies R/I_e = 1"):
-        check_rsa_design_scale_factor(crit, "x", g_si, "kN, m", case_id="RSA_X")
-    with pytest.raises(ValueError, match="implies R/I_e = 8"):
-        check_rsa_design_scale_factor(crit, "y", g_si * 1.0 / 8.0, "kN, m", case_id="RSA_Y")

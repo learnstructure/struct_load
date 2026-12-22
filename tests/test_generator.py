@@ -14,6 +14,7 @@ from struct_core import (
 )
 from helpers import make_seismic_criteria
 from struct_load.generator import LoadGenerator
+from helpers import elf_parameters
 
 
 @pytest.mark.parametrize("method", ["LRFD", "ASD"])
@@ -161,7 +162,7 @@ def test_load_generator_gravity_and_combinations():
 
     # 2. Apply lateral seismic load
     project.seismic_criteria = make_seismic_criteria(sds=0.75, sd1=0.40, s1=0.30, system_type=None, r_factor=8.0, directions=("x",))
-    eq_case, elf_res = gen.apply_lateral_seismic(project)
+    eq_case, elf_res = gen.apply_lateral_seismic(project, parameters=elf_parameters(project, system_type="all_other"))
     assert eq_case.id == "EQ_X"
     assert len(eq_case.point_loads) == 1
     assert eq_case.point_loads[0].fx > 0.0

@@ -23,6 +23,7 @@ from struct_core import Project
 from struct_core import MassSource, Project
 from struct_load import LoadGenerator, SeismicParameters
 from struct_load.engine.mass_source import calculate_mass_source, nodal_lumped_masses
+from helpers import elf_parameters
 
 FIXTURE = Path(__file__).parent / "fixtures" / "equal_mass_baseline.json"
 BASELINE = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -80,7 +81,7 @@ def load_results(p: Project) -> dict:
     dirs = ("x", "y") if p.model.dimension == "3D" else ("x",)
     q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
     cases, sres = gen.apply_lateral_seismic(
-        q, direction="both" if p.model.dimension == "3D" else "x", mass_source=q.model.mass_sources[0])
+        q, parameters=elf_parameters(q, system_type="all_other"), direction="both" if p.model.dimension == "3D" else "x", mass_source=q.model.mass_sources[0])
     cases = cases if isinstance(cases, list) else [cases]
     if isinstance(sres, dict):
         res_payload = {
@@ -197,7 +198,7 @@ def test_total_seismic_weight_equals_sum_of_elf_story_weights(name):
     q = copy.deepcopy(p)
     dirs = ("x", "y") if not is_2d else ("x",)
     q.seismic_criteria = make_seismic_criteria(sds=1.0, sd1=0.4, s1=None, tl=8.0, system_type=None, r_factor=8.0, directions=dirs)
-    _, sres = gen.apply_lateral_seismic(q, direction="both" if not is_2d else "x", mass_source=q.model.mass_sources[0])
+    _, sres = gen.apply_lateral_seismic(q, parameters=elf_parameters(q, system_type="all_other"), direction="both" if not is_2d else "x", mass_source=q.model.mass_sources[0])
     n_stories = len(p.model.stories)
 
     for d in exp_dims:

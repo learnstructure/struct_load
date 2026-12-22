@@ -40,6 +40,17 @@ from struct_core import (
 from struct_load.generator import LoadGenerator
 
 
+def elf_parameters(project):
+    """D27 S3a: the seismic parameters of the ELF patterns of each direction, filled from the project criteria by
+    the one struct_core mapping (struct_core.seismic_parameters_from_criteria)."""
+    from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
+
+    crit = project.seismic_criteria
+    return {d: SeismicDesignParameters(**seismic_parameters_from_criteria(crit, d))
+            for d, system in crit.systems.items() if system.has_system}
+
+
+
 def build_3story_building_model() -> Project:
     """
     Construct a 3-story, 2x1-bay reinforced concrete space frame:
@@ -202,7 +213,7 @@ def run_pipeline():
         sources={p: SeismicValueSource(kind="user", reference="user") for p in tmp_sc.value_paths()},
     )
     seismic_cases, elf_by_dir = generator.apply_lateral_seismic(
-        model_or_project=project,
+        model_or_project=project, parameters=elf_parameters(project),
         direction="both",
     )
     # direction="both" in 3D gives one result per direction, each with its own weight W_X or W_Y (§12.7.2)

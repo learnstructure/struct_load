@@ -41,6 +41,17 @@ from struct_load.codes.asce7_seismic import (
 from struct_load.generator import LoadGenerator
 
 
+def elf_parameters(project):
+    """D27 S3a: the seismic parameters of the ELF patterns of each direction, filled from the project criteria by
+    the one struct_core mapping (struct_core.seismic_parameters_from_criteria)."""
+    from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
+
+    crit = project.seismic_criteria
+    return {d: SeismicDesignParameters(**seismic_parameters_from_criteria(crit, d))
+            for d, system in crit.systems.items() if system.has_system}
+
+
+
 def demo_period_and_cs():
     print("=" * 70)
     print("1. ASCE 7-16/22 Period (Ta) and Seismic Coefficient (Cs) Evaluation")
@@ -237,7 +248,7 @@ def demo_model_derived_seismic_weight():
     )
     project = Project(model=model, units="kN, m", seismic_criteria=criteria)
     seismic_cases, elf_res = generator.apply_lateral_seismic(
-        model_or_project=project,
+        model_or_project=project, parameters=elf_parameters(project),
         direction="x",
         base_elevation=0.0,
     )

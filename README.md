@@ -14,8 +14,8 @@ A building code load determination and management package for the [Structural En
 
 ## Explicit RSA combinations
 
-`LoadGenerator.generate_combinations` detects design-level horizontal `ResponseSpectrumAnalysis`
-cases in `model.analysis_cases` and emits visible ASCE 7-22 §§2.3.6 / 2.4.5 and §12.5.1.2(a)
+`LoadGenerator.generate_combinations` detects horizontal `ResponseSpectrumAnalysis` cases with a
+`design` block (design level, ASCE 7-22 §12.9.1.2) in `model.analysis_cases` and emits visible ASCE 7-22 §§2.3.6 / 2.4.5 and §12.5.1.2(a)
 100–30 combinations directly inside `model.load_combinations` (tagged `generated_by="combinations"`,
 named with explicit RSA case IDs via `generate_asce7_seismic_combinations`). ELF combinations are
 retained alongside RSA combinations without name collisions, and an RSA case ID colliding with a
@@ -89,7 +89,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
   - **Accidental Torsion & Amplification (Section 12.8.4 & 12.9.1.5)**: Applies accidental torsional moment $M_{ta} = A_x (e \, B_{\perp}) F_x$ on 3D rigid Z-diaphragm stories using the §12.8.4.2 default eccentricity ratio $e = 0.05$ or caller-supplied `eccentricity_ratio` and torsional amplification factor $A_x = (\delta_{\max} / 1.2 \delta_{\text{avg}})^2$ bounded by $[1.0, 3.0]$ (§12.8.4.3). Supports signed ELF eccentric cases, orthogonal 3D load combinations, and RSA accidental torsion preparation (`prepare_rsa_accidental_torsion`).
   - **Design Story Drift (Section 12.8.6 & 12.12)**: `calculate_design_story_drift` gives $\Delta = C_d (\delta_{\text{top}} - \delta_{\text{bot}}) / I_e$ (§12.8.6.5, Eq. 12.8-16 with the diaphragm deformation neglected; $I_e$ required). `allowable_story_drift_ratio(structure_type, risk_category)` gives $\Delta_a / h_{sx}$ of Table 12.12-1 for its four rows (`DRIFT_LIMIT_STRUCTURE_TYPES`: `four_stories_or_less`, `masonry_cantilever_shear_wall`, `other_masonry_shear_wall`, `all_other`); an unknown row or Risk Category raises `ValueError`.
   - **System limitations (Table 12.2-1, §12.2.1)**: `system_limitations(system_type, sdc, hn=None, units=...)` returns a `SystemLimitation` for the eight systems of `SEISMIC_SYSTEM_COEFFICIENTS` (`SYSTEM_HEIGHT_LIMITS`, with the table row and page): `not_applicable` in SDC A (§11.7), `not_limited`, `height_limit` (in ft, compared with $h_n$ given in the model's units), or `not_permitted`. A footnoted entry carries its footnote and clause (e and f: §12.2.5.4; k: §12.2.5.7; l: §12.2.5.6), which may permit more and is not checked. Nothing is refused.
-  - **Parameters from the criteria**: `seismic_parameters(criteria, direction, **run_options)` builds the `SeismicParameters` of one horizontal direction from a `struct_core.SeismicCriteria` (site, Risk Category, $I_e$, and that direction's R and $\rho$); only the run options of `SEISMIC_RUN_OPTIONS` may be added. `criteria_system(criteria, direction)` returns the direction's system or raises `ValueError`. `check_rsa_design_scale_factor(criteria, direction, scale_factor, units, *, case_id=None)` verifies that a design-level RSA case uses $g I_e / R$ for that direction (§12.9.1.2) and refuses any different scale factor naming `implies R/I_e = ...`. `SeismicParameters.site_class` is optional: only the §12.8.1.3 $S_{DS}$ cap needs it (item 5).
+  - **Parameters of a seismic definition**: `seismic_parameters(parameters, **run_options)` builds `SeismicParameters` from a `struct_core.SeismicDesignParameters` ($S_{DS}$, $S_{D1}$, $S_1$, $T_L$, $I_e$, the system, R, $C_d$): an ELF pattern's `ElfInputs.parameters` or a response spectrum case's `design` block. Only the run options of `SEISMIC_RUN_OPTIONS` may be added; `Project.seismic_criteria` is never read. The parameters are filled from the criteria by one `struct_core` mapping (`seismic_parameters_from_criteria`). `criteria_system(criteria, direction)` returns the direction's system or raises `ValueError`. `SeismicParameters.site_class` is optional: only the §12.8.1.3 $S_{DS}$ cap needs it (item 5), and a seismic definition holds no site class, so the cap is not a run option of `seismic_parameters`.
   - **System keys**: `SEISMIC_SYSTEM_TYPES` lists the accepted keys. `normalize_system_type` lower-cases a key and raises ValueError for anything else, and the agent tools reject unknown systems.
   - **System coefficients and stability**: `seismic_system_coefficients` ($R$, $\Omega_0$, $C_d$ from Table 12.2-1 for RC special, intermediate and ordinary moment frames); `allowable_story_drift(story_height, risk_category, structure_type, system_type, seismic_design_category, redundancy_factor)` (Table 12.12-1 row `structure_type`, divided by $\rho$ for moment frames in SDC D–F per §12.12.1.1; every argument is required, the SDC may be None); `stability_coefficient` ($\theta = P_x \Delta_{xe} / (V_x h_{sx})$, Eq. 12.8-18) and `max_stability_coefficient` ($\theta_{max} = 0.5/(\beta C_d) \le 0.25$, Eq. 12.8-19, not less than 0.10).
 - **ASCE 7-22 Snow & Roof Live Loads**:
@@ -156,11 +156,16 @@ roof_cases = generator.apply_roof_loads(
     tributary_width=5.0,
 )
 
-# Apply ASCE 7 seismic ELF lateral loads from Project.seismic_criteria (Section 12.7.2 seismic weight).
-# R, Omega_0, Cd, Ie, and site accelerations come from project.seismic_criteria per direction, and each
-# generated LoadPattern stores a typed LoadPattern.elf_record (with criteria_hash). TL is needed only above 4 s.
+# Apply ASCE 7 seismic ELF lateral loads (Section 12.7.2 seismic weight). Each direction's parameters
+# (S_DS, S_D1, S_1, T_L, I_e, system, R, C_d) are the ELF pattern's own; here they are filled from the
+# criteria by the struct_core mapping. Each generated LoadPattern stores them in LoadPattern.elf_record.inputs.
+from struct_core import SeismicDesignParameters, seismic_parameters_from_criteria
+
+parameters = {d: SeismicDesignParameters(**seismic_parameters_from_criteria(project.seismic_criteria, d))
+              for d in ("x", "y")}
 seismic_cases, elf_res = generator.apply_lateral_seismic(
     project,
+    parameters=parameters,
     direction="both",
     storage_live_cases=["LIVE_STORAGE"],  # 25% per Section 12.7.2 Item 1
 )

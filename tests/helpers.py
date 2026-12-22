@@ -111,3 +111,15 @@ def build_3d_frame_model() -> StructuralModel:
         sections=[col_sec, bm_sec],
         supports=[Support.fixed_3d(nid) for nid in (1, 2, 3, 4)],
     )
+
+
+def elf_parameters(project, **explicit):
+    """D27 S3a: the seismic parameters of the ELF patterns of each direction, filled from the project criteria by
+    the one struct_core mapping (struct_core.seismic_parameters_from_criteria); ``explicit`` values are kept (e.g.
+    the Table 12.8-2 row ``system_type="all_other"`` where the criteria name no system)."""
+    from struct_core import SEISMIC_PARAMETER_PATHS, SeismicDesignParameters, seismic_parameters_from_criteria
+
+    crit = project.seismic_criteria
+    missing = [n for n in SEISMIC_PARAMETER_PATHS if n not in explicit]
+    return {d: SeismicDesignParameters(**{**seismic_parameters_from_criteria(crit, d, missing), **explicit})
+            for d, system in crit.systems.items() if system.has_system}

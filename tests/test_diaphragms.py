@@ -27,6 +27,7 @@ from struct_load import (
     calculate_mass_source,
 )
 from fem3d.adapters import model_from_core
+from helpers import elf_parameters
 
 
 def _asymmetric_2story_project(*, with_diaphragms: bool = True, use_dead_case_for_mass: bool = True) -> Project:
@@ -241,7 +242,7 @@ def test_elf_on_asymmetric_diaphragm_floor_acts_at_center_of_mass_and_matches_ma
     from helpers import make_seismic_criteria
     gen = LoadGenerator(units="kN, m")
     proj.seismic_criteria = make_seismic_criteria(sds=0.80, sd1=0.45, s1=0.35, system_type="rc_smf")
-    eq_cases, elf_res = gen.apply_lateral_seismic(proj, direction="both")
+    eq_cases, elf_res = gen.apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="both")
     case_x, case_y = eq_cases
     assert any("12.8.4.1" in msg for msg in gen.messages)
 
@@ -346,7 +347,7 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
     proj_a.seismic_criteria = criteria
 
     gen_a = LoadGenerator(units="kN, m")
-    cases_a, elf_a = gen_a.apply_lateral_seismic(proj_a, direction="both", distribution=dist)
+    cases_a, elf_a = gen_a.apply_lateral_seismic(proj_a, parameters=elf_parameters(proj_a), direction="both", distribution=dist)
     assert not any("12.8.4.1" in m for m in gen_a.messages)
 
     # Check face/uniform equal-share rounded values on Roof (elevation 7.0)
@@ -360,7 +361,7 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
     proj_mixed.seismic_criteria = criteria
     proj_mixed.model.diaphragms = [proj_mixed.model.diaphragms[0]]  # keep D1 only
     gen_m = LoadGenerator(units="kN, m")
-    cases_m, elf_m = gen_m.apply_lateral_seismic(proj_mixed, direction="both", distribution=dist)
+    cases_m, elf_m = gen_m.apply_lateral_seismic(proj_mixed, parameters=elf_parameters(proj_mixed), direction="both", distribution=dist)
     assert elf_m["x"].story_forces == elf_a["x"].story_forces
     assert elf_m["y"].story_forces == elf_a["y"].story_forces
 
@@ -408,7 +409,7 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     from helpers import make_seismic_criteria
     criteria = make_seismic_criteria(sds=0.80, sd1=0.45, s1=0.35, system_type="rc_smf")
     proj.seismic_criteria = criteria
-    (case_x, case_y), elf_res = gen.apply_lateral_seismic(proj, direction="both")
+    (case_x, case_y), elf_res = gen.apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="both")
     assert elf_res["x"].total_weight == pytest.approx(sum(round(ms_res.story_weights["x"][e], 2) for e in elevations), abs=1e-9)
     assert elf_res["y"].total_weight == pytest.approx(sum(round(ms_res.story_weights["y"][e], 2) for e in elevations), abs=1e-9)
 
@@ -433,7 +434,7 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     proj_added_only.model.load_patterns = []
     proj_added_only.seismic_criteria = criteria
     (cx_only, _), elf_only = LoadGenerator(units="kN, m").apply_lateral_seismic(
-        proj_added_only, direction="both"
+        proj_added_only, parameters=elf_parameters(proj_added_only), direction="both"
     )
     ms_only = calculate_mass_source(
         proj_added_only, mass_source=create_asce7_mass_source(proj_added_only.model, units="kN, m"),

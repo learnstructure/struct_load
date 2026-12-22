@@ -5,8 +5,11 @@ input built from them (``struct_core/SEISMIC_PARAMETERS_PLAN.md`` D1, D2, D6):
 - :func:`seismic_design_category`: ASCE 7-22 §11.6 (p. 108).
 - :func:`system_limitations`: the system limitations and structural height limits of ASCE 7-22 Table 12.2-1
   (§12.2.1, pp. 111-113) for the eight systems of ``SEISMIC_SYSTEM_COEFFICIENTS``.
-- :func:`criteria_system` and :func:`seismic_parameters`: the system of one direction (§12.2.2) and the
-  ``SeismicParameters`` of one direction, every seismic value taken from the criteria.
+- :func:`criteria_system`: the system of one direction (§12.2.2), read by the load combinations and the allowable
+  drift, which the project criteria govern.
+- :func:`seismic_parameters`: the ``SeismicParameters`` of one seismic definition (an ELF load pattern, or the
+  design block of a response spectrum case), every seismic value taken from its ``SeismicDesignParameters``
+  (D27 decision 2); ``struct_core.seismic_parameters_from_criteria`` fills those from the criteria.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Literal, Optional, Tuple, Union
 
-from struct_core import SeismicCriteria, SeismicSystem, parse_units
+from struct_core import SeismicCriteria, SeismicDesignParameters, SeismicSystem
 from struct_core.seismic_criteria import SEISMIC_DIRECTIONS
 
 from .asce7_seismic import SeismicParameters, _sdc_from_tables
@@ -163,86 +166,36 @@ def criteria_system(criteria: SeismicCriteria, direction: str) -> SeismicSystem:
     return criteria.systems[key]
 
 
-# Options of one run that are not criteria (plan D1); every seismic value comes from the criteria.
-SEISMIC_RUN_OPTIONS = ("method", "apply_sds_cap", "has_irregularities", "num_stories", "damping_ratio", "sa_spectrum")
+# Options of one run that are not seismic definition values (plan D1). The §12.8.1.3 S_DS cap is not one: it needs
+# the site class, the Risk Category, and rho, which a definition does not hold.
+SEISMIC_RUN_OPTIONS = ("method", "has_irregularities", "num_stories", "damping_ratio", "sa_spectrum")
 
 
-def seismic_parameters(criteria: SeismicCriteria, direction: str, **run_options: Any) -> SeismicParameters:
+def seismic_parameters(parameters: SeismicDesignParameters, **run_options: Any) -> SeismicParameters:
     """
-    ``SeismicParameters`` of one horizontal direction: the site, the Risk Category, I_e, and that direction's
-    system (R, rho) from ``criteria``, plus the run options of :data:`SEISMIC_RUN_OPTIONS`. Any other keyword, such
-    as a seismic value, raises ``ValueError`` (one input path).
+    ``SeismicParameters`` of one seismic definition: S_DS, S_D1, S_1, T_L, I_e, the system, and R of ``parameters``
+    (an ELF pattern's ``ElfInputs.parameters`` or a response spectrum case's ``design`` block, D27 decision 2), plus
+    the run options of :data:`SEISMIC_RUN_OPTIONS`. Any other keyword, such as a seismic value, raises
+    ``ValueError`` (one input path); ``Project.seismic_criteria`` is never read.
     """
     other = sorted(set(run_options) - set(SEISMIC_RUN_OPTIONS))
     if other:
         raise ValueError(
-            f"{other} are not run options ({list(SEISMIC_RUN_OPTIONS)}); the seismic values come from the criteria."
+            f"{other} are not run options ({list(SEISMIC_RUN_OPTIONS)}); the seismic values come from the "
+            "definition's parameters."
         )
-    system = criteria_system(criteria, direction)
-    if not system.has_system:
+    if not isinstance(parameters, SeismicDesignParameters):
         raise ValueError(
-            f"Direction '{direction}' on Project.seismic_criteria has no seismic force-resisting system "
-            "(R, Omega_0, C_d are unset; ASCE 7-22 §12.2.1, Table 12.2-1)."
-        )
-    site = criteria.site
-    if site is None:
-        raise ValueError(
-            "Site accelerations (S_DS, S_D1, ASCE 7-22 §11.4.4) are required; criteria.site is not set."
+            f"seismic_parameters needs the SeismicDesignParameters of a seismic definition, got "
+            f"{type(parameters).__name__}."
         )
     return SeismicParameters(
-        sds=site.sds,
-        sd1=site.sd1,
-        s1=site.s1,
-        tl=site.tl,
-        site_class=site.site_class,
-        risk_category=criteria.risk_category,
-        importance_factor=criteria.importance_factor,
-        system_type=system.system_type,
-        r_factor=system.r_factor,
-        redundancy_factor=system.redundancy_factor,
+        sds=parameters.sds,
+        sd1=parameters.sd1,
+        s1=parameters.s1,
+        tl=parameters.tl,
+        importance_factor=parameters.importance_factor,
+        system_type=parameters.system_type,
+        r_factor=parameters.r_factor,
         **run_options,
     )
-
-
-def check_rsa_design_scale_factor(
-    criteria: SeismicCriteria,
-    direction: str,
-    scale_factor: float,
-    units: Any,
-    *,
-    case_id: Optional[str] = None,
-) -> None:
-    """
-    Verify that a design-level RSA case's ``scale_factor`` equals ``g * I_e / R`` for ``direction``
-    (ASCE 7-22 §12.9.1.2, p. 127). Raises ``ValueError`` naming the implied ``R/I_e`` when it differs.
-    """
-    parsed_u = parse_units(units) if isinstance(units, (str, dict)) else units
-    if parsed_u is None:
-        raise ValueError("Units are required to check the RSA design scale factor g * I_e / R.")
-    g = float(parsed_u.gravity_acceleration)
-    dir_key = direction
-    if dir_key not in SEISMIC_DIRECTIONS:
-        raise ValueError(
-            f"Design-level RSA requires a horizontal direction ('x' or 'y'), got {direction!r} "
-            "(ASCE 7-22 §12.2.2, §12.9.1.2)."
-        )
-    sys_d = criteria_system(criteria, dir_key)
-    if not sys_d.has_system or sys_d.r_factor is None:
-        raise ValueError(
-            f"Direction '{dir_key}' on Project.seismic_criteria has no seismic force-resisting system "
-            "(R is required for design-level RSA per ASCE 7-22 §12.2.1 and §12.9.1.2)."
-        )
-    sf = float(scale_factor)
-    if not math.isfinite(sf) or sf <= 0.0:
-        raise ValueError(f"RSA scale_factor must be finite and positive, got {scale_factor!r}.")
-    r = float(sys_d.r_factor)
-    ie = float(criteria.importance_factor)
-    expected_sf = g * ie / r
-    if not math.isclose(sf, expected_sf, rel_tol=1e-6, abs_tol=0.0):
-        implied = g / sf
-        label = f"ResponseSpectrumAnalysis {case_id!r}" if case_id is not None else "ResponseSpectrumAnalysis"
-        raise ValueError(
-            f"{label} (direction '{dir_key}') has scale_factor = {sf:g}, which implies R/I_e = {implied:g} "
-            f"(g / scale_factor = {g:g} / {sf:g}), but Project.seismic_criteria requires g * I_e / R = "
-            f"{g:g} * {ie:g} / {r:g} = {expected_sf:g} (R/I_e = {r / ie:g}, ASCE 7-22 §12.9.1.2)."
-        )

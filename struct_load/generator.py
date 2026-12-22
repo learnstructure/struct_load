@@ -24,7 +24,7 @@ from struct_core import (
     StructuralModel,
     Units,
     conversion_factor,
-    criteria_hash,
+    SeismicDesignParameters,
     get_unit_labels,
     normalize_risk_category,
     parse_units,
@@ -1251,7 +1251,9 @@ class LoadGenerator:
 
     def apply_lateral_seismic(
         self,
-        model_or_project: Project,
+        model_or_project: Union[StructuralModel, Project],
+        *,
+        parameters: Dict[str, SeismicDesignParameters],
         direction: str = "both",
         seismic_case_id: Optional[str] = None,
         stories: Optional[List[Story]] = None,
@@ -1271,16 +1273,21 @@ class LoadGenerator:
         existing_loads: Optional[str] = None,
     ) -> Tuple[Union[LoadPattern, List[LoadPattern]], Union[StoryForceResult, Dict[str, StoryForceResult]]]:
         """
-        Apply ASCE 7-22 Equivalent Lateral Force (ELF) seismic loads to floor joints using ``Project.seismic_criteria``.
+        The ASCE 7-22 Equivalent Lateral Force (ELF) procedure: the story forces of an ELF load pattern on the floor
+        joints, computed from the pattern's seismic parameters and the current model (D27 decision 2; every analysis
+        run calls it for each ELF pattern, D9).
 
         Computes exact directional story seismic weights per ASCE 7-22 §12.7.2 (W_X and W_Y),
         base shear V = Cs * W (§12.8.1), and vertical distribution Fx (§12.8.3) independently for each
-        requested horizontal direction using that direction's system in ``Project.seismic_criteria``.
+        requested horizontal direction from ``parameters[direction]``. ``Project.seismic_criteria`` is never read.
 
         Parameters
         ----------
-        model_or_project : Project
-            Target Project with ``seismic_criteria`` set (bare ``StructuralModel`` is refused).
+        model_or_project : StructuralModel or Project
+            Target model.
+        parameters : dict
+            ``SeismicDesignParameters`` of each requested direction ('x', 'y'): the ELF pattern's
+            ``ElfInputs.parameters`` (S_DS, S_D1, S_1, T_L, I_e, the system, R, C_d).
         direction : str, optional
             Seismic loading direction: ``'x'``, ``'y'``, or ``'both'`` (default: ``'both'``).
         seismic_case_id : str, optional
@@ -1302,22 +1309,6 @@ class LoadGenerator:
         include_accidental_torsion, eccentricity_ratio, ax_by_shift :
             ASCE 7-22 §12.8.4.2 / §12.8.4.3 accidental torsion options.
         """
-        if not isinstance(model_or_project, Project):
-            raise ValueError(
-                "The seismic criteria are on the Project: pass a Project with seismic_criteria to "
-                "apply_lateral_seismic (call set_seismic_criteria first)."
-            )
-        criteria = model_or_project.seismic_criteria
-        if criteria is None:
-            raise ValueError(
-                "Project.seismic_criteria is not set; call set_seismic_criteria before generating ELF seismic loads "
-                "(ASCE 7-22 §11.4, §12.2.1)."
-            )
-        if criteria.site is None:
-            raise ValueError(
-                "Project.seismic_criteria.site is not set (S_DS and S_D1 are required for ELF, ASCE 7-22 §11.4.4, "
-                "§12.8.1.1); call set_seismic_criteria with sds and sd1."
-            )
         model = self._unwrap_model(model_or_project)
         active_units = self.get_units(model_or_project)
         is_3d = detect_model_dimensionality(model) == "3d"
@@ -1334,23 +1325,23 @@ class LoadGenerator:
         active_dirs: List[str] = (["x"] if do_x else []) + (["y"] if do_y else [])
 
         self.messages = []
-        params_by_dir = {d: seismic_parameters(criteria, d) for d in active_dirs}
-        systems_by_dir = {d: criteria_system(criteria, d) for d in active_dirs}
+        missing = [d for d in active_dirs if d not in parameters]
+        if missing:
+            raise ValueError(
+                f"The ELF procedure needs the seismic parameters of direction(s) {missing} (the ELF pattern's "
+                "ElfInputs.parameters; ASCE 7-22 §12.8)."
+            )
+        params_by_dir = {d: seismic_parameters(parameters[d]) for d in active_dirs}
 
         def _make_record(axis_dir: str, elf_dir: StoryForceResult) -> ElfRecord:
-            sys_dir = systems_by_dir[axis_dir]
             return ElfRecord(
                 direction=axis_dir,
                 source="struct_load",
                 method=int(elf_dir.method_used),
-                r_factor=float(sys_dir.r_factor),
-                omega_0=float(sys_dir.omega_0),
-                cd=float(sys_dir.cd),
                 period_used=float(elf_dir.t_used if elf_dir.t_used is not None else elf_dir.ta),
                 cs_used=float(elf_dir.cs),
                 seismic_weight=float(elf_dir.total_weight),
                 base_shear=float(elf_dir.base_shear),
-                criteria_hash=criteria_hash(criteria, axis_dir),
             )
 
         self.deleted_loads = {}
@@ -1789,7 +1780,7 @@ class LoadGenerator:
         rsa_x_id: Optional[str] = None
         rsa_y_id: Optional[str] = None
         for ac in getattr(model, "analysis_cases", None) or []:
-            if getattr(ac, "type", None) != "response_spectrum" or not getattr(ac, "design_level", False):
+            if getattr(ac, "type", None) != "response_spectrum" or ac.design is None:
                 continue
             ac_dir = ac.direction
             if ac_dir not in ("x", "y"):

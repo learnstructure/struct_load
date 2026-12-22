@@ -15,6 +15,7 @@ from struct_load.generator import LoadGenerator
 
 from test_generator import _build_test_frame
 from struct_core import parse_units
+from helpers import elf_parameters
 
 
 def _project_3d() -> Project:
@@ -158,7 +159,7 @@ def test_lateral_loads_go_into_custom_patterns_and_combinations_use_them():
     project = _project_3d()
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0, dead_case_id="SDL", live_case_id="LL")
-    cases, _ = gen.apply_lateral_seismic(project, direction="both", seismic_case_id="E")
+    cases, _ = gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="both", seismic_case_id="E")
     assert [c.id for c in cases] == ["E_X", "E_Y"]
     wind, _ = gen.apply_lateral_wind(project, **_WIND, direction="both",
                                      wind_case_id="W")
@@ -179,7 +180,7 @@ def test_lateral_default_ids_when_omitted():
     project = _project_3d()
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
-    cases, _ = gen.apply_lateral_seismic(project, direction="both")
+    cases, _ = gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="both")
     assert [c.id for c in cases] == ["EQ_X", "EQ_Y"]
     wind, _ = gen.apply_lateral_wind(project, **_WIND, direction="both")
     assert [c.id for c in wind] == ["Wind_X", "Wind_Y"]
@@ -198,9 +199,9 @@ def test_seismic_id_for_both_directions_keeps_its_trailing_letters():
     project = _project_3d()
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
-    cases, _ = gen.apply_lateral_seismic(project, direction="both", seismic_case_id="HEAVY")
+    cases, _ = gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="both", seismic_case_id="HEAVY")
     assert [c.id for c in cases] == ["HEAVY_X", "HEAVY_Y"]
-    cases, _ = gen.apply_lateral_seismic(project, direction="both", seismic_case_id="EQ_X")
+    cases, _ = gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="both", seismic_case_id="EQ_X")
     assert [c.id for c in cases] == ["EQ_X", "EQ_Y"]
 
 
@@ -222,10 +223,10 @@ def test_lateral_target_of_another_type_or_direction_is_refused():
     gen = LoadGenerator(units="kN, m")
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
     with pytest.raises(ValueError, match=r"seismic_case_id='Dead'.*load type 'dead'"):
-        gen.apply_lateral_seismic(project, direction="x", seismic_case_id="Dead")
-    gen.apply_lateral_seismic(project, direction="x", seismic_case_id="E")
+        gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="x", seismic_case_id="Dead")
+    gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="x", seismic_case_id="E")
     with pytest.raises(ValueError, match=r"seismic_case_id='E'.*holds the x-direction seismic loads"):
-        gen.apply_lateral_seismic(project, direction="y", seismic_case_id="E")
+        gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="y", seismic_case_id="E")
     with pytest.raises(ValueError, match=r"wind_case_id='E'.*load type 'seismic'"):
         gen.apply_lateral_wind(project, **_WIND, direction="x", wind_case_id="E")
     assert _types(project)["E"] == "seismic"
@@ -271,7 +272,7 @@ def test_every_generated_load_is_marked_with_its_generator():
     gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0)
     gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x",
                          exposure_factor_ce=1.0, thermal_factor_ct=1.0)
-    gen.apply_lateral_seismic(project, direction="both", include_accidental_torsion=True)
+    gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="both", include_accidental_torsion=True)
     gen.apply_lateral_wind(project, **_WIND, direction="both")
     expected = {"Dead": "gravity", "Live": "gravity", "PartitionWeight": "gravity", "Snow": "roof",
                 "RoofLive": "roof", "EQ_X": "seismic", "EQ_Y": "seismic", "EQ_X_ECC_POSY": "seismic",
@@ -294,7 +295,7 @@ def test_a_pattern_with_manual_loads_is_refused_for_every_generator(generator):
     call = {
         "gravity": lambda: gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0),
         "roof": lambda: gen.apply_roof_loads(project, one_way_span="x"),
-        "seismic": lambda: gen.apply_lateral_seismic(project, direction="x"),
+        "seismic": lambda: gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="x"),
         "wind": lambda: gen.apply_lateral_wind(project, **_WIND, direction="x"),
     }[generator]
     with pytest.raises(ValueError) as err:
@@ -316,7 +317,7 @@ def test_a_rerun_replaces_the_generators_own_patterns(generator):
         "gravity": lambda: gen.apply_gravity_loads(project, occupancy="office", superimposed_dead=1.0),
         "roof": lambda: gen.apply_roof_loads(project, ground_snow_load=1.0, one_way_span="x",
                                              exposure_factor_ce=1.0, thermal_factor_ct=1.0),
-        "seismic": lambda: gen.apply_lateral_seismic(project, direction="both",
+        "seismic": lambda: gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="both",
                                                      include_accidental_torsion=True),
         "wind": lambda: gen.apply_lateral_wind(project, **_WIND, direction="both"),
     }[generator]

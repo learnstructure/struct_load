@@ -23,6 +23,18 @@ from struct_core import (
 )
 from struct_load import LoadGenerator, patterns_outside_combinations
 
+from struct_core import Asce7TwoPeriodSpectrumFunction, SeismicDesignParameters
+
+# D27 S3a: an ASCE 7-22 two-period design spectrum function and the design block of a design-level case
+ASCE7 = Asce7TwoPeriodSpectrumFunction(id="ASCE7", sds=1.0, sd1=0.6, tl=8.0)
+
+
+def rsa_design(direction="x", **changes):
+    values = dict(sds=1.0, sd1=0.6, s1=None, tl=8.0, importance_factor=1.0, system_type="rc_smf", r_factor=8.0, cd=5.5)
+    values.update(changes)
+    return SeismicDesignParameters(**values)
+
+
 
 def _make_project(
     *,
@@ -46,11 +58,11 @@ def _make_project(
 
     analysis_cases = []
     if with_rsa_x:
-        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_x_id, direction="x", spectrum="design", spectrum_scale=1.0))
+        analysis_cases.append(ResponseSpectrumAnalysis(id=rsa_x_id, direction="x", function_id="ASCE7", design=rsa_design("x"), spectrum_scale=1.0))
     if with_rsa_y:
-        analysis_cases.append(ResponseSpectrumAnalysis(design_level=True, id=rsa_y_id, direction="y", spectrum="design", spectrum_scale=1.0))
+        analysis_cases.append(ResponseSpectrumAnalysis(id=rsa_y_id, direction="y", function_id="ASCE7", design=rsa_design("y"), spectrum_scale=1.0))
 
-    model = StructuralModel(
+    model = StructuralModel(response_spectrum_functions=[ASCE7], 
 
         nodes=[Node(id=1, x=0.0, y=0.0, z=0.0), Node(id=2, x=0.0, y=0.0, z=3.0)],
         supports=[Support(node_id=1, ux=True, uy=True, uz=True, rx=True, ry=True, rz=True)],

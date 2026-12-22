@@ -1,4 +1,5 @@
 import pytest
+from helpers import elf_parameters
 from struct_core import AreaLoad, LoadPattern
 from struct_load import LoadGenerator
 from test_target_patterns import _project_3d, _manual_loads, _WIND
@@ -23,7 +24,7 @@ def test_targets(kind, cid, load_type, action):
         "gravity": (gen.apply_gravity_loads, dict(occupancy="office", superimposed_dead=1.)),
         "roof": (gen.apply_roof_loads, dict(one_way_span="x")),
         "wind": (gen.apply_lateral_wind, dict(direction="x", **_WIND)),
-        "seismic": (gen.apply_lateral_seismic, dict(direction="x")),
+        "seismic": (gen.apply_lateral_seismic, dict(direction="x", parameters=elf_parameters(project))),
         "area": (gen.distribute_area_loads, {}),
     }[kind]
     if action is None:

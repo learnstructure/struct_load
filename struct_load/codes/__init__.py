@@ -30,7 +30,6 @@ from .asce7_seismic import (
     evaluate_design_spectral_acceleration,
     get_cu_coefficient,
 )
-from .asce7_seismic_criteria import check_rsa_design_scale_factor
 from .asce7_wind import (
     StoryWindResult,
     WindParameters,
@@ -73,7 +72,6 @@ __all__ = [
     "evaluate_asce7_design_spectrum",
     "evaluate_design_spectral_acceleration",
     "check_sds_cap_eligibility",
-    "check_rsa_design_scale_factor",
     "get_cu_coefficient",
     "calculate_cw",
     "WindParameters",

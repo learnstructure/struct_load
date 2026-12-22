@@ -21,6 +21,7 @@ from struct_core import (
 from helpers import make_seismic_criteria
 from struct_load import LoadGenerator, apply_self_weight, calculate_mass_source, create_asce7_mass_source
 from struct_core import parse_units
+from helpers import elf_parameters
 
 TYPED = [
     ("DL", "dead"),
@@ -222,7 +223,7 @@ def test_elf_seismic_weight_of_a_frame_with_a_dead_pattern_named_dl():
     assert any(dl.is_self_weight for dl in model.load_patterns[0].element_loads)
     project = Project(units="kN, m", model=model, seismic_criteria=make_seismic_criteria(directions=("x",)))
     gen = LoadGenerator()
-    case, _ = gen.apply_lateral_seismic(project, direction="x")
+    case, _ = gen.apply_lateral_seismic(project, parameters=elf_parameters(project), direction="x")
     assert case.elf_record.seismic_weight == pytest.approx(W_HAND, abs=0.005)  # story weights kept to 0.01 kN
     assert any("['Apartment'] (general floor live load" in m for m in gen.messages)
     res = calculate_mass_source(model, units="kN, m", mass_source=create_asce7_mass_source(model, units="kN, m"), base_elevation=0.0)
