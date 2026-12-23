@@ -146,7 +146,7 @@ def _distribute_elf_story_forces(
         else:
             targets = floor_nodes
         f_node = story_force / len(targets)
-        return [PointLoad(node_id=nd.id, **{kw_name: round(f_node, 4)}) for nd in targets]
+        return [PointLoad(node_id=nd.id, **{kw_name: f_node}) for nd in targets]
 
     seen_ids = {n.id for n in floor_nodes}
     target_nodes = list(floor_nodes)
@@ -194,7 +194,7 @@ def _story_weights_from_mass_source_impl(
     masses = story_masses_for_elevations(
         model, node_tot, elevations, base_elevation=base_elevation, messages=messages
     )
-    return {label: [round(m * ms_res.gravity_accel, 2) for m in ms_list] for label, ms_list in masses.items()}
+    return {label: [m * ms_res.gravity_accel for m in ms_list] for label, ms_list in masses.items()}
 
 
 def _resolve_elf_weights(
@@ -1480,7 +1480,7 @@ class LoadGenerator:
                 if not floor_nodes:
                     continue
                 target_node = min(floor_nodes, key=lambda n: n.x)
-                point_loads_x.append(PointLoad(node_id=target_node.id, fx=round(fw, 3)))
+                point_loads_x.append(PointLoad(node_id=target_node.id, fx=fw))
 
             case_x = LoadPattern(
                 id=case_id,
@@ -1505,7 +1505,7 @@ class LoadGenerator:
                 if not floor_nodes:
                     continue
                 target_node = min(floor_nodes, key=lambda n: n.y)
-                point_loads_y.append(PointLoad(node_id=target_node.id, fy=round(fw, 3)))
+                point_loads_y.append(PointLoad(node_id=target_node.id, fy=fw))
 
             case_y = LoadPattern(
                 id=case_id,

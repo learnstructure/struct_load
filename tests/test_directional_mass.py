@@ -273,7 +273,7 @@ def test_2d_unequal_directional_mass_has_wx_only_and_refuses_out_of_plane():
     gen = LoadGenerator(units="kN, m")
     sw_dict = gen.calculate_model_seismic_weight(model, [4.0], base_elevation=0.0)
     assert set(sw_dict) == {"x"}
-    assert sw_dict["x"] == [pytest.approx(round(34.0 * G, 2), abs=0.01)]
+    assert sw_dict["x"] == [pytest.approx(34.0 * G, rel=1e-12)]
 
     # D3 refusal on out-of-plane added_mass in 2D
     for bad_kw in ({"uz": 100.0}, {"rx": 100.0}, {"ry": 100.0}):
@@ -379,9 +379,9 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
       - Story 2 (z = 8 m): m_x = 4  + 6 + 3  + 7 = 20 t  (W2_X = 196.13 kN), y_cm2 = (3*6 + 7*6)/20 = 3.0 m
                            m_y = 10 + 25 + 15 + 0 = 50 t (W2_Y = 490.33 kN), x_cm2 = (25*10 + 15*10)/50 = 8.0 m
     So BOTH W_X != W_Y AND vertical ratios W1_X/W2_X != W1_Y/W2_Y:
-      - Ta = 0.0466 * 8.0^0.9 = 0.30279... s <= 0.5 s -> k = 1.0 (ASCE 7-22 §12.8.3)
+      - Ta = 0.016 * (8.0/0.3048)^0.9 = 0.30289... s <= 0.5 s -> k = 1.0 (ASCE 7-22 §12.8.3)
       - SDS = 1.0, SD1 = 0.4, Ts = 0.4 s >= Ta -> Cs = SDS / (R/Ie) = 1.0 / 8.0 = 0.125
-      - V_X = round(0.125 * (W1_X + W2_X), 3),  V_Y = round(0.125 * (W1_Y + W2_Y), 3)
+      - V_X = 0.125 * (W1_X + W2_X),  V_Y = 0.125 * (W1_Y + W2_Y)
       - Cvx_X = [W1_X*4 / (W1_X*4 + W2_X*8), W2_X*8 / (...)]  (= [0.5, 0.5])
       - Cvx_Y = [W1_Y*4 / (W1_Y*4 + W2_Y*8), W2_Y*8 / (...)]  (= [1/11, 10/11])
     """
@@ -442,24 +442,20 @@ def test_elf_directional_base_shear_and_vertical_distribution_asce7_22():
     assert isinstance(cases, list) and [c.id for c in cases] == ["EQ_X", "EQ_Y"]
     assert isinstance(elf_res, dict) and set(elf_res) == {"x", "y"}
 
-    w1_x, w2_x = round(40.0 * G, 2), round(20.0 * G, 2)
-    w1_y, w2_y = round(10.0 * G, 2), round(50.0 * G, 2)
+    w1_x, w2_x = 40.0 * G, 20.0 * G
+    w1_y, w2_y = 10.0 * G, 50.0 * G
     wx_tot, wy_tot = w1_x + w2_x, w1_y + w2_y
-    vx_exp, vy_exp = round(0.125 * wx_tot, 3), round(0.125 * wy_tot, 3)
+    vx_exp, vy_exp = 0.125 * wx_tot, 0.125 * wy_tot
 
     assert elf_res["x"].total_weight == pytest.approx(wx_tot, rel=gamma(8))
     assert elf_res["y"].total_weight == pytest.approx(wy_tot, rel=gamma(8))
-    assert elf_res["x"].base_shear == vx_exp
-    assert elf_res["y"].base_shear == vy_exp
+    assert elf_res["x"].base_shear == pytest.approx(vx_exp, rel=gamma(8))
+    assert elf_res["y"].base_shear == pytest.approx(vy_exp, rel=gamma(8))
     assert elf_res["x"].k == 1.0 and elf_res["y"].k == 1.0
 
     # Vertical distribution factor Cvx (§12.8.3 Eq. 12.8-13):
-    assert elf_res["x"].cvx[1] == round((w1_x * 4.0) / (w1_x * 4.0 + w2_x * 8.0), 5)
-    assert elf_res["x"].cvx[2] == round((w2_x * 8.0) / (w1_x * 4.0 + w2_x * 8.0), 5)
-    assert elf_res["y"].cvx[1] == round((w1_y * 4.0) / (w1_y * 4.0 + w2_y * 8.0), 5)
-    assert elf_res["y"].cvx[2] == round((w2_y * 8.0) / (w1_y * 4.0 + w2_y * 8.0), 5)
-    assert abs(elf_res["x"].cvx[1] - 0.5) < 1e-4
-    assert abs(elf_res["y"].cvx[1] - 1.0 / 11.0) < 1e-4
+    assert elf_res["x"].cvx == pytest.approx({1: 0.5, 2: 0.5}, rel=gamma(16))
+    assert elf_res["y"].cvx == pytest.approx({1: 1.0 / 11.0, 2: 10.0 / 11.0}, rel=gamma(16))
 
     # Story forces act through each diaphragm's directional COM (§12.8.4.1)
     by_id = {n.id: n for n in model.nodes}

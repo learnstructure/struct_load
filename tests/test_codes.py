@@ -159,12 +159,12 @@ def test_asce7_22_s1_minimum_and_sds_cap():
     )
 
     # Eq. (12.8-7): When S1 >= 0.6g, Cs >= 0.5 * S1 / (R/Ie)
-    # S1 = 0.70g, R = 8.0, Ie = 1.0 -> Cs_min = 0.5 * 0.70 / 8.0 = 0.04375 -> rounded 0.0438
+    # S1 = 0.70g, R = 8.0, Ie = 1.0 -> Cs_min = 0.5 * 0.70 / 8.0 = 0.04375
     params_s1 = SeismicParameters(sds=1.20, sd1=0.50, site_class="D", risk_category="II", s1=0.70, r_factor=8.0, importance_factor=1.0)
     cs_s1 = calculate_seismic_response_coefficient(params_s1, 2.0)
     # Cs basic = 0.50 / (2.0 * 8.0) = 0.03125 < 0.04375
     # Eq. 12.8-6 gives 0.044 * 1.2 * 1 = 0.0528
-    assert cs_s1 >= 0.0528
+    assert cs_s1 == pytest.approx(0.0528, rel=1e-12)
 
     # High S1 scenario where Eq. 12.8-7 governs
     params_s1_gov = SeismicParameters(sds=0.80, sd1=0.40, site_class="D", risk_category="II", s1=0.80, r_factor=5.0, importance_factor=1.0)
@@ -209,14 +209,14 @@ def test_asce7_22_period_equations():
     )
 
     # General Eq. (12.8-8): RC frame of 7.0 m
-    # Ta = 0.0466 * 7.0^0.9 = 0.269 s
+    # Ta = 0.016 * (7.0 / 0.3048)^0.9 = 0.268593 s, hn in ft
     ta_rc = approximate_fundamental_period(7.0, system_type="rc_smf", units="kN, m")
-    assert round(ta_rc, 3) == 0.269
+    assert ta_rc == pytest.approx(0.016 * (7.0 / 0.3048) ** 0.9, rel=1e-12) == pytest.approx(0.268593, abs=5e-7)
     # Intermediate and ordinary RC moment frames share the concrete moment-frame coefficients
     assert approximate_fundamental_period(7.0, system_type="rc_imf", units="kN, m") == ta_rc
     assert approximate_fundamental_period(7.0, system_type="rc_omf", units="kN, m") == ta_rc
-    # All steel moment frames use Ct = 0.0724, x = 0.8 (SI)
-    ta_steel = round(0.0724 * 7.0 ** 0.8, 3)
+    # All steel moment frames use Ct = 0.028, x = 0.8
+    ta_steel = pytest.approx(0.028 * (7.0 / 0.3048) ** 0.8, rel=1e-12)
     for sys_key in ("steel_smf", "steel_imf", "steel_omf"):
         assert approximate_fundamental_period(7.0, system_type=sys_key, units="kN, m") == ta_steel
 
@@ -224,7 +224,7 @@ def test_asce7_22_period_equations():
     ta_n = approximate_fundamental_period(
         14.0, system_type="rc_smf", units="kN, m", num_stories=4, use_story_count_formula=True
     )
-    assert ta_n == 0.40
+    assert ta_n == pytest.approx(0.40, rel=1e-12)
     # Eq. 12.8-9 is limited to moment frames with N <= 12 and average story height >= 3 m
     with pytest.raises(ValueError, match="12.8-9"):
         approximate_fundamental_period(14.0, system_type="rc_shear_wall", units="kN, m", num_stories=4,

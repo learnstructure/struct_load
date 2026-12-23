@@ -67,4 +67,4 @@ def test_minimum_cs_of_eq_12_8_7(s1, expected):
     else:
         assert minimum_cs_eq_12_8_7(params) == pytest.approx(expected, rel=1e-12)
         # At T = 3.5 s, Eq. 12.8-4 (0.027) and Eq. 12.8-6 (0.0275) are below this C_s, which governs
-        assert calculate_seismic_response_coefficient(params, 3.5) == pytest.approx(round(expected, 4), abs=1e-12)
+        assert calculate_seismic_response_coefficient(params, 3.5) == pytest.approx(expected, rel=1e-12)

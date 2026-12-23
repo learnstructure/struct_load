@@ -6,6 +6,19 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Fixed — C36b, 22 December 2026 (no rounding inside the ELF and wind calculations; numbers change)
+
+- `codes/asce7_seismic.py`: T_a, C_u, C_s, k, C_vx, V, the story forces and the story shears keep full precision. Before,
+  T_a was rounded to 0.001 s, C_s to 4 decimals, and V and the forces to 3 decimals of the model's force unit, so that
+  V/W depended on the unit system. Near the least C_s of 0.01 (Eq. 12.8-6) the error of V was up to 0.5 %.
+- The rounding difference is no longer added to the top story. The story forces add up to V by Eqs. 12.8-12 and 12.8-13.
+- `generator.py`: the generated seismic and wind point loads and the story weights are not rounded.
+- T_a uses the customary C_t of Table 12.8-2 with h_n in feet for every unit system. The SI values of the table are
+  rounded equivalents, so the same building had two periods (concrete moment frames in SI: T_a changes by +0.03 %).
+- Tests: `tests/test_elf_unrounded.py` (a five-story building worked by hand, C_u between the rows of Table 12.8-1, the
+  same building in kN, m and kip, ft to 1e-9, and wind loads). Expected values of the other tests are worked by hand
+  without rounding; the baseline `equal_mass_baseline.json` is unchanged, and its test works the ELF by hand.
+
 ### Changed — D27 S3b, 22 December 2026 (generator outputs, design preferences, axis casing; schema stays 3.0.0)
 
 - `apply_floor_load_to_frame` returns `FloorLoadDistribution` (`pattern`, `loaded_floor_area`, `unloaded_beams`);

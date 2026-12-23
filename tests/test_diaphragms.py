@@ -351,11 +351,11 @@ def test_no_diaphragm_identity_and_mixed_floor_elf(dist: str):
     cases_a, elf_a = gen_a.apply_lateral_seismic(proj_a, parameters=elf_parameters(proj_a), direction="both", distribution=dist)
     assert not any("12.8.4.1" in m for m in gen_a.messages)
 
-    # Check face/uniform equal-share rounded values on Roof (elevation 7.0)
+    # Check the equal shares of face/uniform on the roof (elevation 7.0), in full precision
     roof_pts_x = [pl for pl in cases_a[0].point_loads if pl.node_id in (201, 202, 211, 212)]
     expected_n = 2 if dist == "face" else 4
     assert len(roof_pts_x) == expected_n
-    assert all(pl.fx == round(elf_a["x"].story_forces[2] / expected_n, 4) for pl in roof_pts_x)
+    assert all(pl.fx == elf_a["x"].story_forces[2] / expected_n for pl in roof_pts_x)
 
     # Mixed-floor model: diaphragm on Floor_1 only, NO diaphragm on Roof
     proj_mixed = _asymmetric_2story_project(with_diaphragms=True)
@@ -404,15 +404,15 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
     asce7_ms = create_asce7_mass_source(model, units="kN, m")
     ms_res = calculate_mass_source(model, mass_source=asce7_ms, units="kN, m", base_elevation=0.0)
     for k, elev in enumerate(elevations):
-        assert w_elf["x"][k] == pytest.approx(round(ms_res.story_weights["x"][elev], 2), abs=1e-9)
-        assert w_elf["y"][k] == pytest.approx(round(ms_res.story_weights["y"][elev], 2), abs=1e-9)
+        assert w_elf["x"][k] == pytest.approx(ms_res.story_weights["x"][elev], rel=1e-12)
+        assert w_elf["y"][k] == pytest.approx(ms_res.story_weights["y"][elev], rel=1e-12)
 
     from helpers import make_seismic_criteria
     criteria = make_seismic_criteria(sds=0.80, sd1=0.45, s1=0.35, system_type="rc_smf")
     proj.seismic_criteria = criteria
     (case_x, case_y), elf_res = gen.apply_lateral_seismic(proj, parameters=elf_parameters(proj), direction="both")
-    assert elf_res["x"].total_weight == pytest.approx(sum(round(ms_res.story_weights["x"][e], 2) for e in elevations), abs=1e-9)
-    assert elf_res["y"].total_weight == pytest.approx(sum(round(ms_res.story_weights["y"][e], 2) for e in elevations), abs=1e-9)
+    assert elf_res["x"].total_weight == pytest.approx(sum(ms_res.story_weights["x"][e] for e in elevations), rel=1e-12)
+    assert elf_res["y"].total_weight == pytest.approx(sum(ms_res.story_weights["y"][e] for e in elevations), rel=1e-12)
 
     nodes_by_id = {n.id: n for n in model.nodes}
     for k, (elev, did) in enumerate(((3.5, "D1"), (7.0, "D2")), start=1):
@@ -442,8 +442,7 @@ def test_elf_without_mass_source_matches_asce7_mass_source_with_nodal_masses():
         units="kN, m", base_elevation=0.0,
     )
     assert elf_only["x"].total_weight == pytest.approx(
-        round(ms_only.story_weights["x"][3.5], 2) + round(ms_only.story_weights["x"][7.0], 2),
-        abs=1e-9,
+        ms_only.story_weights["x"][3.5] + ms_only.story_weights["x"][7.0], rel=1e-12,
     )
     assert len(cx_only.point_loads) == 8
 

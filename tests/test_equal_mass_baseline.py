@@ -10,12 +10,15 @@ The fixture holds the projects in schema 3.0.0 with explicit directional masses.
 2. Under lateral_only=True (marked ``expected_to_change`` in M0, updated in M3 for D5), vertical DOFs (UZ in 3D,
    UY in 2D) are zeroed across all lumped mass including element half-masses, while horizontal totals, seismic
    weights, story masses, center of mass, and rigid Z-diaphragm summaries are unchanged.
+   C36b: the ELF keeps full precision, while the fixture was recorded with story weights rounded to 0.01, C_vx to 1e-5
+   and forces to 0.001. ``unrounded`` works the ELF part by hand from the fixture's own (unrounded) story masses.
 3. 3D with D6 (unconnected joint CM1 with no out-of-plane mass) differs from (1) only in UZ of CM1 and
    ``total_mass['z']`` by exactly 8.0 t (D4 R1 seismic weights and horizontal COM no longer depend on UZ).
 """
 
 import copy
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -98,9 +101,67 @@ def load_results(p: Project) -> dict:
     return json.loads(json.dumps(out))  # same key and number types as the fixture
 
 
+def unrounded(results: dict, model: dict) -> dict:
+    """The fixture's results with its ELF part (ASCE 7-22 §12.8) worked by hand in full precision: w = m g, V = C_s W with
+    C_s = 1.0/8, F_x = V w h / sum(w h) (T_a < 0.5 s, so k = 1), T_a = 0.02 h_n^0.75 with h_n in ft (the row "all other
+    systems"). Each point load keeps its share of its story force. Every value lies within the rounding of the fixture."""
+    out = copy.deepcopy(results)
+    level = "y" if model.get("dimension") == "2D" else "z"
+    heights = [float(s["elevation"]) for s in model["stories"]]
+    assert not model.get("base_elevation")
+
+    def weights(source: str) -> list:
+        return [results[source]["story_masses"][repr(h)] * G for h in heights]
+
+    # The model's own weight (§12.7.2) adds the dead load w L of the beams of each level to the default masses
+    coords = {n["id"]: tuple(n[c] for c in "xyz") for n in model["nodes"]}
+    dead = dict.fromkeys(heights, 0.0)
+    (pattern,) = [lp for lp in model["load_patterns"] if lp["load_type"] == "dead"]
+    for load in pattern["element_loads"]:
+        ends = [coords[next(e for e in model["elements"] if e["id"] == load["element_id"])[k]]
+                for k in ("start_node", "end_node")]
+        dead[ends[0]["xyz".index(level)]] += abs(load[f"w{level}"]) * math.dist(*ends)
+    out["calculate_model_seismic_weight"] = [w + dead[h] for w, h in zip(weights("default"), heights)]
+    w, old = weights("model_mass_source"), results["elf"]["result"]
+    v = sum(w) / 8.0
+    cvx = [wi * h / sum(a * b for a, b in zip(w, heights)) for wi, h in zip(w, heights)]
+    force = [c * v for c in cvx]
+    ta = 0.02 * (heights[-1] / 0.3048) ** 0.75
+
+    def by_story(values: list) -> dict:
+        return {str(i): value for i, value in enumerate(values, start=1)}
+
+    out["elf"]["result"] = {
+        **old, "base_shear": v, "total_weight": sum(w), "ta": ta, "t_used": ta, "cvx": by_story(cvx),
+        "story_forces": by_story(force), "story_weights": by_story(w),
+        "story_shears": by_story([sum(force[i:]) for i in range(len(force))]),
+    }
+    story = {str(n["id"]): heights.index(n[level]) for n in model["nodes"] if n[level] in heights}
+    for loads in out["elf"]["cases"].values():
+        for load in loads:
+            i = story[load[0]]
+            load[1:] = [c * force[i] / old["story_forces"][str(i + 1)] for c in load[1:]]
+    assert out["calculate_model_seismic_weight"] == pytest.approx(results["calculate_model_seismic_weight"], abs=0.0051)
+    assert out["elf"]["result"]["story_forces"] == pytest.approx(old["story_forces"], abs=0.005)
+    assert ta == pytest.approx(old["ta"], abs=0.00051)
+    return out
+
+
+def assert_elf_close(actual: dict, expected: dict) -> None:
+    """Equal ELF results to round-off."""
+    assert actual["result"].keys() == expected["result"].keys()
+    for key, value in expected["result"].items():
+        assert actual["result"][key] == pytest.approx(value, rel=1e-12), key
+    assert actual["cases"].keys() == expected["cases"].keys()
+    for case, loads in expected["cases"].items():
+        assert [load[0] for load in actual["cases"][case]] == [load[0] for load in loads]
+        for mine, theirs in zip(actual["cases"][case], loads):
+            assert mine[1:] == pytest.approx(theirs[1:], rel=1e-12)
+
+
 @pytest.mark.parametrize("name", sorted(BASELINE["projects"]))
 def test_former_models_reproduce_the_m0_baseline_exactly(name):
-    expected = copy.deepcopy(BASELINE["results"][name])
+    expected = unrounded(BASELINE["results"][name], BASELINE["projects"][name]["model"])
     is_2d = BASELINE["projects"][name]["model"].get("dimension") == "2D"
     actual = load_results(rebuild(BASELINE["projects"][name], new_schema_rules=is_2d))
     vert_idx = 1 if is_2d else 2
@@ -166,17 +227,17 @@ def test_former_models_reproduce_the_m0_baseline_exactly(name):
     act_cw = actual["calculate_model_seismic_weight"]
     assert set(act_cw) == set(exp_dims)
     for d in exp_dims:
-        assert act_cw[d] == exp_cw
+        assert act_cw[d] == pytest.approx(exp_cw, rel=gamma(n_terms + 4))
     actual["calculate_model_seismic_weight"] = exp_cw
 
     if not is_2d:
         exp_elf_res = expected["elf"]["result"]
         act_elf_res = actual["elf"]["result"]
         assert set(act_elf_res) == {"x", "y"}
-        assert act_elf_res["x"] == exp_elf_res
-        assert act_elf_res["y"] == exp_elf_res
-        actual["elf"]["result"] = exp_elf_res
+        assert act_elf_res["x"] == act_elf_res["y"]
+        actual["elf"]["result"] = act_elf_res["x"]
 
+    assert_elf_close(actual.pop("elf"), expected.pop("elf"))
     assert actual == expected
 
 
@@ -205,12 +266,7 @@ def test_total_seismic_weight_equals_sum_of_elf_story_weights(name):
         elf_d = sres if is_2d else sres[d]
         above_exact = sum(w for e, w in r.story_weights[d].items() if e > base_elev + 1e-9)
         assert r.total_seismic_weight[d] == pytest.approx(above_exact, rel=gamma(n_stories + 2), abs=0.0)
-        # ELF story weights are rounded to 2 decimal places per story by _story_weights_from_mass_source
-        assert abs(r.total_seismic_weight[d] - elf_d.total_weight) <= (
-            0.005 * n_stories + gamma(n_stories + 2) * r.total_seismic_weight[d]
-        )
-        above_rounded_sum = sum(round(w, 2) for e, w in r.story_weights[d].items() if e > base_elev + 1e-9)
-        assert elf_d.total_weight == pytest.approx(above_rounded_sum, rel=gamma(n_stories + 1), abs=0.0)
+        assert elf_d.total_weight == pytest.approx(r.total_seismic_weight[d], rel=gamma(n_stories + 2), abs=0.0)
         assert r.story_weights[d][base_elev] > 0.0
         assert abs((r.total_mass[d] * G - r.story_weights[d][base_elev]) - r.total_seismic_weight[d]) <= (
             gamma(n_terms + 4) * r.total_mass[d] * G

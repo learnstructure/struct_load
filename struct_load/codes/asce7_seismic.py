@@ -207,11 +207,11 @@ def get_cu_coefficient(sd1: float) -> float:
     if sd1 >= 0.3:
         return 1.4
     elif sd1 >= 0.2:
-        return round(1.5 - (sd1 - 0.2) / 0.1 * 0.1, 3)
+        return 1.5 - (sd1 - 0.2)
     elif sd1 >= 0.15:
-        return round(1.6 - (sd1 - 0.15) / 0.05 * 0.1, 3)
+        return 1.6 - (sd1 - 0.15) / 0.05 * 0.1
     elif sd1 >= 0.1:
-        return round(1.7 - (sd1 - 0.1) / 0.05 * 0.1, 3)
+        return 1.7 - (sd1 - 0.1) / 0.05 * 0.1
     else:
         return 1.7
 
@@ -313,7 +313,8 @@ def approximate_fundamental_period(
 ) -> float:
     """
     Calculate approximate fundamental period Ta per ASCE 7-22 Section 12.8.2.1:
-    - Eq. (12.8-8): Ta = Ct * hn^x
+    - Eq. (12.8-8): Ta = Ct * hn^x, with hn in ft and Ct of Table 12.8-2 for every unit system. The table prints
+      rounded SI equivalents of Ct (0.0466 for 0.016 is 0.03% low), which would make Ta depend on the model's units.
     - Eq. (12.8-9): Ta = 0.1 * N (for moment frames <= 12 stories, story height >= 10 ft / 3 m)
     - Eq. (12.8-10): Ta = (Cq / sqrt(Cw)) * hn (for shear wall structures <= 120 ft / 36.6 m)
 
@@ -362,7 +363,7 @@ def approximate_fundamental_period(
                 f"with an average story height of at least {min_avg_h:g} {target_length} "
                 f"(system '{system_type}', N = {num_stories}, hn = {hn:.2f} {target_length})."
             )
-        return round(0.1 * num_stories, 3)
+        return 0.1 * num_stories
 
     # Alternative 2 (Eq. 12.8-10): Ta = (Cq / sqrt(Cw)) * hn
     if cw is not None and cw > 0.0:
@@ -371,28 +372,27 @@ def approximate_fundamental_period(
             # Printed ASCE 7-22 values. The SI value is not the converted US one (0.0019 s/ft = 0.0062 s/m),
             # so SI shear-wall periods are about 10x shorter than US ones: an erratum candidate.
             cq = 0.0019 if is_us else 0.00058  # ASCE 7-22 Section 12.8.2.1
-            ta_cw = (cq / math.sqrt(cw)) * hn
-            return round(ta_cw, 3)
+            return (cq / math.sqrt(cw)) * hn
 
-    # General Equation (Eq. 12.8-8): Ta = Ct * hn^x (Table 12.8-2)
+    # General Equation (Eq. 12.8-8): Ta = Ct * hn^x (Table 12.8-2), hn in ft
+    hn_ft = total_height * conversion_factor(active_units, parse_units("kip, ft"), "length")
     if any(tag in sys for tag in ("steel_smf", "steel_imf", "steel_omf", "steel_moment")):
-        ct = 0.028 if is_us else 0.0724
+        ct = 0.028
         x = 0.8
     elif any(tag in sys for tag in ("rc_smf", "rc_imf", "rc_omf", "concrete_moment")):
-        ct = 0.016 if is_us else 0.0466
+        ct = 0.016
         x = 0.9
     elif "steel_ebf" in sys or "eccentrically" in sys:
-        ct = 0.030 if is_us else 0.0731
+        ct = 0.030
         x = 0.75
     elif "steel_brbf" in sys or "buckling" in sys:
-        ct = 0.030 if is_us else 0.0731
+        ct = 0.030
         x = 0.75
     else:  # All other structural systems / shear walls
-        ct = 0.020 if is_us else 0.0488
+        ct = 0.020
         x = 0.75
 
-    ta = ct * (hn ** x)
-    return round(ta, 3)
+    return ct * (hn_ft ** x)
 
 
 def evaluate_asce7_design_spectrum(
@@ -613,11 +613,11 @@ def calculate_design_response_spectrum(
     return {
         "periods": t_vals,
         "sa": sa_vals,
-        "t0": round(t0, 4),
-        "ts": round(ts, 4),
-        "tl": round(tl, 4) if tl is not None else None,
-        "sds": round(sds_eff, 4),
-        "sd1": round(params.sd1, 4),
+        "t0": t0,
+        "ts": ts,
+        "tl": tl,
+        "sds": sds_eff,
+        "sd1": params.sd1,
         "site_class": params.site_class,
         "damping_ratio": params.damping_ratio,
     }
@@ -717,8 +717,7 @@ def calculate_seismic_response_coefficient(
     cs_min_s1 = minimum_cs_eq_12_8_7(params) or 0.0
 
     cs_min = max(cs_min_general, cs_min_s1)
-    cs = max(cs_calc, cs_min)
-    return round(cs, 4)
+    return max(cs_calc, cs_min)
 
 
 def calculate_seismic_elf(
@@ -761,7 +760,7 @@ def calculate_seismic_elf(
     -------
     StoryForceResult
         Complete ELF analysis result containing base shear, Cs, period, story forces Fx,
-        and story shears Vx per ASCE 7-22 Section 12.8.
+        and story shears Vx per ASCE 7-22 Section 12.8. No value is rounded; a display rounds its own copy.
     """
     if len(stories) != len(story_weights):
         raise ValueError("stories and story_weights must have the same length.")
@@ -820,7 +819,7 @@ def calculate_seismic_elf(
 
     # 3. Seismic Base Shear V (Section 12.8.1, Eq. 12.8-1)
     w_total = sum(story_weights)
-    base_shear = round(cs * w_total, 3)
+    base_shear = cs * w_total
 
     # 4. Vertical Distribution Exponent k (Section 12.8.3)
     if t_used <= 0.5:
@@ -828,7 +827,7 @@ def calculate_seismic_elf(
     elif t_used >= 2.5:
         k = 2.0
     else:
-        k = round(1.0 + (t_used - 0.5) / 2.0, 4)
+        k = 1.0 + (t_used - 0.5) / 2.0
 
     # 5. Vertical Distribution Factor Cvx and Lateral Force Fx (Eq. 12.8-12 & 12.8-13)
     weighted_heights = [w * (h ** k) for w, h in zip(story_weights, heights_above_base)]
@@ -838,24 +837,17 @@ def calculate_seismic_elf(
     cvx_dict: Dict[int, float] = {}
     for idx, wh in enumerate(weighted_heights):
         cvx = (wh / denom) if denom > 1e-9 else (1.0 / num_stories)
-        cvx_dict[idx + 1] = round(cvx, 5)
-        fx = round(cvx * base_shear, 3)
-        story_forces[idx + 1] = fx
-
-    # Ensure sum of story forces equals base shear exactly per ASCE 7
-    diff = round(base_shear - sum(story_forces.values()), 3)
-    if abs(diff) > 0 and len(story_forces) > 0:
-        top_idx = max(story_forces.keys())
-        story_forces[top_idx] = round(story_forces[top_idx] + diff, 3)
+        cvx_dict[idx + 1] = cvx
+        story_forces[idx + 1] = cvx * base_shear
 
     # 6. Horizontal Story Shears Vx (Section 12.8.4, Eq. 12.8-14): Vx = sum_{i=x}^n Fi
     story_shears: Dict[int, float] = {}
     running_shear = 0.0
     for idx in sorted(story_forces.keys(), reverse=True):
         running_shear += story_forces[idx]
-        story_shears[idx] = round(running_shear, 3)
+        story_shears[idx] = running_shear
 
-    story_weights_dict = {idx + 1: round(w, 3) for idx, w in enumerate(story_weights)}
+    story_weights_dict = {idx + 1: w for idx, w in enumerate(story_weights)}
 
     return StoryForceResult(
         base_shear=base_shear,
@@ -868,8 +860,8 @@ def calculate_seismic_elf(
         cvx=cvx_dict,
         k=k,
         cu=cu,
-        t_used=round(t_used, 4),
-        sds_used=round(sds_effective, 4),
+        t_used=t_used,
+        sds_used=sds_effective,
         method_used=params.method,
         is_sds_capped=is_capped,
         s1_bound_evaluated=params.s1 is not None,
