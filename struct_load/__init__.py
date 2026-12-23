@@ -117,6 +117,7 @@ from .engine.mass_source import (
     mixed_self_weight_patterns,
     self_weight_only_pattern,
     nodal_lumped_masses,
+    member_local_axes,
 )
 from .engine.self_weight import (
     apply_self_weight,
@@ -272,6 +273,7 @@ __all__ = [
     "FloorLoadDistribution",
     "calculate_mass_source",
     "create_asce7_mass_source",
+    "member_local_axes",
     "mixed_self_weight_patterns",
     "self_weight_only_pattern",
     "nodal_lumped_masses",

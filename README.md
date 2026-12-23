@@ -81,6 +81,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
   - `patterns_outside_combinations(model)` returns `missing` and `mass_only` ID lists. Both are empty until combinations exist. Every nonzero factor in every stored combination counts, including child combinations. Assigned loads, positive self-weight and generated loads count even before analysis.
   - Supports frame self-masses ($\rho \cdot A \cdot L$), shell self-masses and `ShellLoad` pressures (lumped to corner nodes via `struct_core.geometry.shell_corner_weights`, CSI §10.11), assigned nodal added masses (`Node.added_mass`, six directional components: `ux`, `uy`, `uz`, `rx`, `ry`, `rz`), and load pattern forces (point loads, distributed loads, area loads, shell loads). Gravity and roof load generators (`apply_gravity_loads`, `apply_roof_loads`, `distribute_area_loads_to_beams`) apply to frame beams only, not shell elements.
   - Calculates per-direction above-base seismic weight $W_X, W_Y$, whole-model inertial mass $M_X, M_Y, M_Z$, directional Center of Mass $(X_{cm}, Y_{cm}, Z_{cm})$, and per-direction story masses and weights.
+  - `member_local_axes` gives the length and the local axes of a member, as in `fem2d` and `fem3d`.
   - `create_asce7_mass_source` builds the §12.7.2 source from pattern load types. Pass that source explicitly to `calculate_mass_source`.
   - Directly consumed by `fem2d` and `fem3d` adapters for modal and response spectrum dynamic analysis.
 - **Seismic Design Category & Lateral Procedures (ASCE 7-22 Chapters 11 & 12)**:

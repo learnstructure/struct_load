@@ -60,7 +60,7 @@ def _beam_point_end_i_fraction(s: float, phi: float, rel_i: bool, rel_j: bool) -
     return v_i - (6.0 / (4.0 + phi)) * m_j
 
 
-def _member_local_axes(
+def member_local_axes(
     ni: Any, nj: Any, *, is_2d: bool, roll_angle_deg: float = 0.0
 ) -> Tuple[float, Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]:
     """Return ``(L, e1, e2, e3)`` matching fem2d/fem3d member local axes."""
@@ -80,8 +80,8 @@ def _member_local_axes(
         return L, e1, e2, e3
 
     if dx * dx + dy * dy < 1e-12 * L * L:
-        # Vertical member: fem3d default e2 = +Y, e3 = e1 x e2 (-X for +Z)
-        v2 = (0.0, 1.0, 0.0)
+        # Vertical member: fem3d default e2 = +Y for +Z and -Y for -Z, so that e3 = e1 x e2 = -X for both
+        v2 = (0.0, math.copysign(1.0, e1[2]), 0.0)
         v3 = (
             e1[1] * v2[2] - e1[2] * v2[1],
             e1[2] * v2[0] - e1[0] * v2[2],
@@ -657,7 +657,7 @@ def calculate_mass_source(
                 continue
 
             ni, nj = nodes_map[el_obj.start_node], nodes_map[el_obj.end_node]
-            L, e1, e2, e3 = _member_local_axes(
+            L, e1, e2, e3 = member_local_axes(
                 ni, nj, is_2d=is_2d, roll_angle_deg=float(getattr(el_obj, "roll_angle", 0.0) or 0.0)
             )
             if L <= 1e-12:
@@ -725,7 +725,7 @@ def calculate_mass_source(
             if el_obj.start_node not in nodes_map or el_obj.end_node not in nodes_map:
                 continue
             ni, nj = nodes_map[el_obj.start_node], nodes_map[el_obj.end_node]
-            L, e1, e2, e3 = _member_local_axes(
+            L, e1, e2, e3 = member_local_axes(
                 ni, nj, is_2d=is_2d, roll_angle_deg=float(getattr(el_obj, "roll_angle", 0.0) or 0.0)
             )
             if L <= 1e-12:

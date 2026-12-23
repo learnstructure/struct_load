@@ -6,6 +6,18 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Added — C37b (D26), 23 December 2026
+
+- `member_local_axes(ni, nj, *, is_2d, roll_angle_deg)` is public: the length and the local axes of a frame member, as
+  in `fem3d` and `fem2d`. It was the private `_member_local_axes` of the mass source.
+- Tests: `tests/test_member_local_axes.py` (against the rotation matrix of `fem3d`).
+
+### Fixed — C37b review (D26), 23 December 2026 (local axes of members that point straight down)
+
+- `member_local_axes`: local 2 of a member that points down (-Z) is -Y and local 3 is -X, as in `fem3d`. Both had the
+  opposite sign, so the load totals that `struct_agent` reports had the wrong direction for loads given in the local
+  axes of such a column. The analysis and the masses were not affected.
+
 ### Fixed — C37 Part 0 (D26), 22 December 2026 (C_q of Eq. 12.8-10; numbers change for SI shear wall buildings)
 
 - `approximate_fundamental_period`: C_q = 0.0019 with h_n in feet for every unit system. ASCE 7-22 §12.8.2.1 prints
