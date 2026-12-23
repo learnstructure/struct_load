@@ -241,7 +241,7 @@ def test_asce7_22_period_equations():
     ta_wall = approximate_fundamental_period(
         20.0, system_type="rc_shear_wall", units="kN, m", cw=cw
     )
-    assert ta_wall > 0.0
+    assert ta_wall == pytest.approx(0.0019 / cw ** 0.5 * 20.0 / 0.3048, rel=1e-12)  # hn in ft
 
 
 def test_asce7_wind():

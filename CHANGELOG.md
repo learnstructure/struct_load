@@ -6,6 +6,15 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Fixed — C37 Part 0 (D26), 22 December 2026 (C_q of Eq. 12.8-10; numbers change for SI shear wall buildings)
+
+- `approximate_fundamental_period`: C_q = 0.0019 with h_n in feet for every unit system. ASCE 7-22 §12.8.2.1 prints
+  C_q = 0.0019 ft (0.00058 m), but the equation needs 0.0019 s/ft (0.0062 s/m). With the printed SI value, T_a of a
+  shear wall building with a stated C_w was 10.7 times too short in SI models, which gave a larger C_s where Eq. 12.8-3
+  governs. Models in feet or inches do not change.
+- Tests: `tests/test_elf_unrounded.py` (the same T_a in kN, m and kip, ft to 1e-12, and 0.95 s worked by hand) and the
+  shear wall value in `tests/test_codes.py`.
+
 ### Fixed — C36b, 22 December 2026 (no rounding inside the ELF and wind calculations; numbers change)
 
 - `codes/asce7_seismic.py`: T_a, C_u, C_s, k, C_vx, V, the story forces and the story shears keep full precision. Before,

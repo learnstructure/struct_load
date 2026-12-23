@@ -58,6 +58,15 @@ def test_t_a_does_not_depend_on_the_length_unit(system):
     assert approximate_fundamental_period(20.0, system_type=system, units="kN, m") == pytest.approx(feet, rel=1e-12)
 
 
+@pytest.mark.parametrize("cw", [0.04, 0.3])
+def test_t_a_of_a_shear_wall_building_does_not_depend_on_the_length_unit(cw):
+    """Eq. 12.8-10 with C_q = 0.0019 for h_n in ft. By hand, h_n = 100 ft and C_w = 0.04: 0.0019 x 100 / 0.2 = 0.95 s."""
+    feet = approximate_fundamental_period(100.0, system_type="rc_shear_wall", units="kip, ft", cw=cw)
+    metres = approximate_fundamental_period(100.0 * FT, system_type="rc_shear_wall", units="kN, m", cw=cw)
+    assert metres == pytest.approx(feet, rel=1e-12)
+    assert metres == pytest.approx({0.04: 0.95, 0.3: 0.19 / 0.3 ** 0.5}[cw], rel=1e-12)
+
+
 def _building() -> Project:
     model = build_3d_frame_model()
     model.stories = [Story(name="S1", elevation=3.5), Story(name="S2", elevation=7.0)]

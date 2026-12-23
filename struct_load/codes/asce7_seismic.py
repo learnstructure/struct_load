@@ -316,7 +316,9 @@ def approximate_fundamental_period(
     - Eq. (12.8-8): Ta = Ct * hn^x, with hn in ft and Ct of Table 12.8-2 for every unit system. The table prints
       rounded SI equivalents of Ct (0.0466 for 0.016 is 0.03% low), which would make Ta depend on the model's units.
     - Eq. (12.8-9): Ta = 0.1 * N (for moment frames <= 12 stories, story height >= 10 ft / 3 m)
-    - Eq. (12.8-10): Ta = (Cq / sqrt(Cw)) * hn (for shear wall structures <= 120 ft / 36.6 m)
+    - Eq. (12.8-10): Ta = (Cq / sqrt(Cw)) * hn (for shear wall structures <= 120 ft / 36.6 m), with hn in ft and
+      Cq = 0.0019 for every unit system. The standard prints Cq = 0.0019 ft (0.00058 m), a length. The equation needs
+      0.0019 s/ft, so the printed SI value would make Ta ten times too short.
 
     Parameters
     ----------
@@ -351,6 +353,7 @@ def approximate_fundamental_period(
 
     target_length = "ft" if is_us else "m"
     hn = total_height * conversion_factor(active_units, parse_units(f"kN, {target_length}"), "length")
+    hn_ft = total_height * conversion_factor(active_units, parse_units("kip, ft"), "length")
 
     # Alternative 1 (Eq. 12.8-9): Ta = 0.1 N, only for concrete or steel moment frames of at most
     # 12 stories with an average story height of at least 10 ft (3 m)
@@ -369,13 +372,10 @@ def approximate_fundamental_period(
     if cw is not None and cw > 0.0:
         max_h = 120.0 if is_us else 36.6
         if hn <= max_h:
-            # Printed ASCE 7-22 values. The SI value is not the converted US one (0.0019 s/ft = 0.0062 s/m),
-            # so SI shear-wall periods are about 10x shorter than US ones: an erratum candidate.
-            cq = 0.0019 if is_us else 0.00058  # ASCE 7-22 Section 12.8.2.1
-            return (cq / math.sqrt(cw)) * hn
+            cq = 0.0019  # s/ft, ASCE 7-22 Section 12.8.2.1
+            return (cq / math.sqrt(cw)) * hn_ft
 
     # General Equation (Eq. 12.8-8): Ta = Ct * hn^x (Table 12.8-2), hn in ft
-    hn_ft = total_height * conversion_factor(active_units, parse_units("kip, ft"), "length")
     if any(tag in sys for tag in ("steel_smf", "steel_imf", "steel_omf", "steel_moment")):
         ct = 0.028
         x = 0.8
