@@ -466,6 +466,7 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
             case_results,
             factors,
             output_case_id=comb.id,
+            vertical_axis="z",
             spectral_case_ids=("RSA_X_CENTERED", "RSA_Y_CENTERED"),
         )
         # Check displacement ux at L3_c2: signed sum (gravity + static torsion) + constructive centered RSA
@@ -521,5 +522,6 @@ def test_t10_rsa_orthogonal_combinations_and_superposition_on_p3():
             case_results,
             {"DEAD": 1.2, "RSA_X": 1.0, "RSA_X_TORS": 1.0},
             output_case_id="BAD_DOUBLE_COUNT",
+            vertical_axis="z",
             spectral_case_ids=("RSA_X",),
         )

@@ -6,6 +6,10 @@ All notable changes to `struct_load` are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed — C40f (D26), 24 December 2026 (tests only)
+
+- `superpose_results` of `struct_core` needs the vertical axis.
+
 ### Changed — C40b Part 0 (D26), 23 December 2026 (S_1 required)
 
 - `SeismicParameters.s1` is required and stands after `sd1`. `StoryForceResult.s1_bound_evaluated` is removed: Eq. 12.8-7 is always

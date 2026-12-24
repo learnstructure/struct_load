@@ -637,7 +637,7 @@ def test_32_orthogonal_combinations_structured_fields_and_aspect_ratio_30pct_gov
     max_30_uy = 0.0
     for c in orth_uplift:
         fmap = {f.case_id: f.factor for f in c.factors}
-        sup = superpose_results(solved, fmap, output_case_id=c.id)
+        sup = superpose_results(solved, fmap, output_case_id=c.id, vertical_axis="z")
         is_major_x = any(abs(abs(fmap.get(xid, 0.0)) - 1.0) < 1e-6 for xid in ("EQ_X", "EQ_X_ECC_POSY", "EQ_X_ECC_NEGY"))
         if not is_major_x:
             continue
