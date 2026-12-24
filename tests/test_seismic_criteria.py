@@ -57,11 +57,6 @@ def test_sdc_column_from_importance_factor_without_risk_category():
     assert seismic_design_category(_criteria(0.25, 0.05, 0.10, None, 1.0)) == "B"
 
 
-def test_sdc_needs_s1():
-    with pytest.raises(ValueError, match="needs S_1"):
-        seismic_design_category(_criteria(s1=None))
-
-
 def test_determine_sdc_was_removed_and_site_none_refused():
     import struct_load
 
@@ -193,12 +188,12 @@ def test_builder_refuses_seismic_values_and_missing_directions():
 def test_site_class_is_needed_only_by_the_sds_cap():
     from struct_load.codes.asce7_seismic import SeismicParameters
 
-    params = SeismicParameters(sds=1.0, sd1=0.6, risk_category="II", system_type="rc_imf", r_factor=5.0,
+    params = SeismicParameters(sds=1.0, sd1=0.6, s1=0.4, risk_category="II", system_type="rc_imf", r_factor=5.0,
                                importance_factor=1.0, redundancy_factor=1.0, apply_sds_cap=True, num_stories=3)
     assert params.site_class is None
     with pytest.raises(ValueError, match="Item 5"):
         check_sds_cap_eligibility(params, period=0.4)
-    capped = SeismicParameters(sds=1.0, sd1=0.6, risk_category="II", system_type="rc_imf", r_factor=5.0,
+    capped = SeismicParameters(sds=1.0, sd1=0.6, s1=0.4, risk_category="II", system_type="rc_imf", r_factor=5.0,
                                importance_factor=1.0, redundancy_factor=1.0, site_class="D", num_stories=3)
     assert check_sds_cap_eligibility(capped, period=0.4)[0] is True  # rho = 1.0, R = 5, Risk Category II
 

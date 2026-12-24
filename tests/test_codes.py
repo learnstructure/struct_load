@@ -85,7 +85,7 @@ def test_asce7_combinations_lrfd():
 def test_asce7_seismic_elf():
     params = SeismicParameters(
         sds=0.75,
-        sd1=0.40,
+        sd1=0.40, s1=0.4,
         site_class="D",
         risk_category="II",
         r_factor=8.0,
@@ -114,7 +114,7 @@ def test_asce7_22_elf_method1_and_method2():
     from struct_load.codes.asce7_seismic import calculate_seismic_response_coefficient
 
     # Method 2: Short period T = 0.2s <= Ts (0.4 / 1.0 = 0.4s) -> Cs = SDS / (R/Ie) = 1.0 / 8.0 = 0.125
-    params_m2 = SeismicParameters(sds=1.00, sd1=0.40, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, tl=8.0, method=2)
+    params_m2 = SeismicParameters(sds=1.00, sd1=0.40, s1=0.4, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, tl=8.0, method=2)
     cs_m2_short = calculate_seismic_response_coefficient(params_m2, 0.2)
     assert cs_m2_short == 0.125
 
@@ -128,10 +128,10 @@ def test_asce7_22_elf_method1_and_method2():
     assert cs_m2_long == 0.044
     # TL is a mapped site value: a period above the smallest mapped TL (4 s) needs it
     with pytest.raises(ValueError, match="long-period transition period TL"):
-        calculate_seismic_response_coefficient(SeismicParameters(sds=1.00, sd1=0.40, site_class="D", risk_category="II", system_type="rc_smf", method=2), 10.0)
+        calculate_seismic_response_coefficient(SeismicParameters(sds=1.00, sd1=0.40, s1=0.4, site_class="D", risk_category="II", system_type="rc_smf", method=2), 10.0)
 
     # Method 1 (Eq. 12.8-2) needs the multi-period spectrum of Sec 11.4.5.1
-    params_m1 = SeismicParameters(sds=1.00, sd1=0.40, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, method=1)
+    params_m1 = SeismicParameters(sds=1.00, sd1=0.40, s1=0.4, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, method=1)
     with pytest.raises(ValueError, match="multi-period"):
         calculate_seismic_response_coefficient(params_m1, 0.2)
 
@@ -139,11 +139,11 @@ def test_asce7_22_elf_method1_and_method2():
     custom_spec = {0.0: 0.40, 0.2: 1.20, 0.5: 1.20, 1.0: 0.60, 2.0: 0.30}
     # Sec 12.8.1.1 exception: T = 0.1 s is below the period of maximum Sa -> Sa = 1.20, Cs = 0.15
     params_m1_short = SeismicParameters(
-        sds=1.00, sd1=0.40, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, method=1, sa_spectrum=custom_spec
+        sds=1.00, sd1=0.40, s1=0.4, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, method=1, sa_spectrum=custom_spec
     )
     assert calculate_seismic_response_coefficient(params_m1_short, 0.1) == pytest.approx(0.15)
     params_m1_spec = SeismicParameters(
-        sds=1.00, sd1=0.40, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, method=1, sa_spectrum=custom_spec
+        sds=1.00, sd1=0.40, s1=0.4, site_class="D", risk_category="II", r_factor=8.0, importance_factor=1.0, method=1, sa_spectrum=custom_spec
     )
     # At T=1.0s, Sa=0.60 -> Cs = 0.60 / 8.0 = 0.075
     cs_m1_spec = calculate_seismic_response_coefficient(params_m1_spec, 1.0)
@@ -177,7 +177,7 @@ def test_asce7_22_s1_minimum_and_sds_cap():
     # 3-story building, T = 0.30s <= 0.5s, Site Class C, Risk Cat II, R = 8.0 >= 3.0, rho = 1.0, no irregularities
     params_cap = SeismicParameters(
         sds=1.80,
-        sd1=0.40,
+        sd1=0.40, s1=0.4,
         r_factor=8.0,
         site_class="C",
         risk_category="II",
@@ -196,7 +196,7 @@ def test_asce7_22_s1_minimum_and_sds_cap():
 
     # If Site Class is E, cap is ineligible per Criterion 5
     params_site_e = SeismicParameters(
-        sds=1.80, sd1=0.40, site_class="E", risk_category="II", r_factor=8.0, apply_sds_cap=True, num_stories=3
+        sds=1.80, sd1=0.40, s1=0.4, site_class="E", risk_category="II", r_factor=8.0, apply_sds_cap=True, num_stories=3
     )
     eligible_e, _ = check_sds_cap_eligibility(params_site_e, period=0.30, num_stories=3)
     assert eligible_e is False
@@ -264,7 +264,7 @@ def test_asce7_wind():
     assert res_shifted.story_forces == pytest.approx(res.story_forces, rel=1e-12)
 
     # Non-zero base_elevation in ELF gives identical seismic forces (ASCE 7-22 §12.8.3)
-    s_params = SeismicParameters(sds=0.75, sd1=0.40, site_class="D", risk_category="II", r_factor=8.0, system_type="rc_smf")
+    s_params = SeismicParameters(sds=0.75, sd1=0.40, s1=0.4, site_class="D", risk_category="II", r_factor=8.0, system_type="rc_smf")
     elf_0 = calculate_seismic_elf(stories, [150.0, 150.0], s_params, base_elevation=0.0, units="kN, m")
     elf_10 = calculate_seismic_elf(shifted_stories, [150.0, 150.0], s_params, base_elevation=10.0, units="kN, m")
     assert elf_10.base_shear == elf_0.base_shear
@@ -817,14 +817,14 @@ def test_partition_weight_case_for_seismic_weight():
 
 def test_seismic_coefficients_follow_the_system_and_risk_category():
     """R from Table 12.2-1 and Ie from Table 1.5-2 unless given."""
-    assert SeismicParameters(sds=1.0, sd1=0.5, site_class="D", risk_category="II", system_type="rc_imf").r_factor == 5.0
-    assert SeismicParameters(sds=1.0, sd1=0.5, site_class="D", system_type="rc_smf", risk_category="IV").importance_factor == 1.5
-    given = SeismicParameters(sds=1.0, sd1=0.5, site_class="D", risk_category="II", system_type="rc_imf", r_factor=4.0, importance_factor=1.25)
+    assert SeismicParameters(sds=1.0, sd1=0.5, s1=0.4, site_class="D", risk_category="II", system_type="rc_imf").r_factor == 5.0
+    assert SeismicParameters(sds=1.0, sd1=0.5, s1=0.4, site_class="D", system_type="rc_smf", risk_category="IV").importance_factor == 1.5
+    given = SeismicParameters(sds=1.0, sd1=0.5, s1=0.4, site_class="D", risk_category="II", system_type="rc_imf", r_factor=4.0, importance_factor=1.25)
     assert (given.r_factor, given.importance_factor) == (4.0, 1.25)
     with pytest.raises(ValueError):
-        SeismicParameters(sds=1.0, sd1=0.5, site_class="D", risk_category="II", system_type="all_other")  # no tabulated R: give r_factor
+        SeismicParameters(sds=1.0, sd1=0.5, s1=0.4, site_class="D", risk_category="II", system_type="all_other")  # no tabulated R: give r_factor
     with pytest.raises(ValueError):
-        SeismicParameters(sds=1.0, sd1=0.5, site_class="D", risk_category="II")  # no system and no R: raises
+        SeismicParameters(sds=1.0, sd1=0.5, s1=0.4, site_class="D", risk_category="II")  # no system and no R: raises
 
 
 def test_m2_required_units_and_seismic_parameters():
@@ -845,7 +845,7 @@ def test_m2_required_units_and_seismic_parameters():
         calculate_seismic_elf(
             stories=[Story(name="Story1", elevation=3.0), Story(name="Story2", elevation=6.0)],
             story_weights=[100.0, 100.0],
-            params=SeismicParameters(sds=1.0, sd1=0.4, site_class='D', risk_category='II', r_factor=8.0),
+            params=SeismicParameters(sds=1.0, sd1=0.4, s1=0.4, site_class='D', risk_category='II', r_factor=8.0),
             base_elevation=0.0,
         )
     # Missing base_elevation must also raise TypeError (no default of 0)
@@ -853,7 +853,7 @@ def test_m2_required_units_and_seismic_parameters():
         calculate_seismic_elf(
             stories=[Story(name="Story1", elevation=3.0)],
             story_weights=[100.0],
-            params=SeismicParameters(sds=1.0, sd1=0.4, site_class='D', risk_category='II', r_factor=8.0),
+            params=SeismicParameters(sds=1.0, sd1=0.4, s1=0.4, site_class='D', risk_category='II', r_factor=8.0),
             units="kN, m",
         )
     with pytest.raises(TypeError):
@@ -866,8 +866,8 @@ def test_m2_required_units_and_seismic_parameters():
         calculate_live_load_reduction(lo=50.0, ai=500.0)
 
     # The site class is optional: only the Sec 12.8.1.3 SDS cap needs it (tests/test_seismic_criteria.py)
-    assert SeismicParameters(sds=1.0, sd1=0.6, risk_category='II', r_factor=8.0).site_class is None
+    assert SeismicParameters(sds=1.0, sd1=0.6, s1=0.4, risk_category='II', r_factor=8.0).site_class is None
 
     # Missing system and R raises ValueError
     with pytest.raises(ValueError, match='system_type is required'):
-        SeismicParameters(sds=1.0, sd1=0.6, site_class='D', risk_category='II')
+        SeismicParameters(sds=1.0, sd1=0.6, s1=0.4, site_class='D', risk_category='II')

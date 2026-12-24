@@ -78,7 +78,7 @@ def demo_period_and_cs():
     # SDS = 1.00 g, SD1 = 0.60 g, R = 8.0 (RC-SMF), Ie = 1.0 (Risk Cat II), TL = 8.0 s
     params = SeismicParameters(
         sds=1.00,
-        sd1=0.60,
+        sd1=0.60, s1=0.4,
         site_class="D",
         risk_category="II",
         r_factor=8.0,
@@ -115,7 +115,7 @@ def demo_multi_story_elf_distribution():
 
     params = SeismicParameters(
         sds=0.85,
-        sd1=0.45,
+        sd1=0.45, s1=0.4,
         site_class="D",
         risk_category="III",
         r_factor=6.0,          # e.g., Concrete Intermediate Moment Frame

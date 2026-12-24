@@ -64,7 +64,7 @@ The load-to-mass calculation also uses effective bending and shear properties.
   - Calculates exact story seismic weights $W_i$ directly from model dead loads, frame self-weights, shell self-weights, and shell loads (`LoadGenerator.calculate_model_seismic_weight`).
   - Directional seismic loads (`EQ_X`, `EQ_Y`, or `direction="both"`; other pattern IDs through `seismic_case_id`).
   - Calculates approximate fundamental period $T_a$, seismic response coefficient $C_s$, base shear $V = C_s W$, and vertical force distribution $F_x, F_y$ along building height. Nothing is rounded inside the calculation, so the story forces add up to $V$ and $V/W$ does not depend on the unit system; round the values where you display them. $T_a = C_t h_n^x$ uses the customary $C_t$ of Table 12.8-2 with $h_n$ in feet for every unit system.
-  - $C_s$ Method 1 (Eq. 12.8-2) requires the multi-period spectrum (`sa_spectrum`); Method 2 (Eqs. 12.8-3 to 12.8-5) is the default. Eq. 12.8-7 is evaluated only when $S_1$ is supplied (`StoryForceResult.s1_bound_evaluated`). $T_a = 0.1N$ (Eq. 12.8-9) is accepted only for moment frames with $N \le 12$ and an average story height ≥ 10 ft (3 m).
+  - $C_s$ Method 1 (Eq. 12.8-2) requires the multi-period spectrum (`sa_spectrum`); Method 2 (Eqs. 12.8-3 to 12.8-5) is the default. Eq. 12.8-7 applies where $S_1 \ge 0.6$; $S_1$ is a required value of `SeismicParameters`, as $S_{DS}$ and $S_{D1}$. $T_a = 0.1N$ (Eq. 12.8-9) is accepted only for moment frames with $N \le 12$ and an average story height ≥ 10 ft (3 m).
 - **Mass Source & Effective Seismic Weight Engine (ASCE 7-22 Section 12.7.2)**:
   - Section 12.7.2 factors, by the `load_type` of each pattern:
     - Dead load and self-weight (`dead`, `super_dead`): 100% ($1.0D$).

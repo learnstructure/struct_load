@@ -50,7 +50,7 @@ ASCE7 = Asce7TwoPeriodSpectrumFunction(id="ASCE7", sds=1.0, sd1=0.6, tl=8.0)
 
 
 def rsa_design(direction="x", **changes):
-    values = dict(sds=1.0, sd1=0.6, s1=None, tl=8.0, importance_factor=1.0, system_type="rc_smf", r_factor=8.0, cd=5.5)
+    values = dict(sds=1.0, sd1=0.6, s1=0.4, tl=8.0, importance_factor=1.0, system_type="rc_smf", r_factor=8.0, cd=5.5)
     values.update(changes)
     return SeismicDesignParameters(**values)
 
@@ -82,14 +82,14 @@ def test_evaluate_asce7_design_spectrum_branches_and_bitwise_preservation():
     # Bitwise-exact preservation of evaluate_design_spectral_acceleration against pre-refactor output
     ts_full = [0.0, 0.05, 0.1, 0.25, 0.5, 1.0, 4.0, 8.0, 12.0]
     p1 = SeismicParameters(
-        sds=1.2, sd1=0.6, tl=8.0, site_class="D", risk_category="II", system_type="rc_smf", damping_ratio=0.05
+        sds=1.2, sd1=0.6, s1=0.4, tl=8.0, site_class="D", risk_category="II", system_type="rc_smf", damping_ratio=0.05
     )
     exp_p1 = [0.48, 0.84, 1.2, 1.2, 1.2, 0.6, 0.15, 0.075, 0.03333333333333333]
     for t, exp in zip(ts_full, exp_p1):
         assert float(evaluate_design_spectral_acceleration(p1, t)) == exp
 
     p2 = SeismicParameters(
-        sds=1.2, sd1=0.6, tl=8.0, site_class="D", risk_category="II", system_type="rc_smf", damping_ratio=0.10
+        sds=1.2, sd1=0.6, s1=0.4, tl=8.0, site_class="D", risk_category="II", system_type="rc_smf", damping_ratio=0.10
     )
     # Modal damping 0.10 leaves the 5%-damped spectrum unchanged (hand values of exp_p1)
     exp_p2 = [0.48, 0.84, 1.2, 1.2, 1.2, 0.6, 0.15, 0.075, 0.03333333333333333]
@@ -98,7 +98,7 @@ def test_evaluate_asce7_design_spectrum_branches_and_bitwise_preservation():
 
     p3 = SeismicParameters(
         sds=1.8,
-        sd1=0.6,
+        sd1=0.6, s1=0.4,
         tl=None,
         site_class="D",
         risk_category="II",

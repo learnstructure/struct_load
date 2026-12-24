@@ -37,7 +37,7 @@ _DAMPING = (0.0, 0.02, 0.05, 0.10, 0.20, 0.30)
 
 def _params(damping_ratio: float) -> SeismicParameters:
     return SeismicParameters(
-        sds=_SDS, sd1=_SD1, tl=_TL, site_class="D", risk_category="II", system_type="rc_smf",
+        sds=_SDS, sd1=_SD1, s1=0.4, tl=_TL, site_class="D", risk_category="II", system_type="rc_smf",
         damping_ratio=damping_ratio,
     )
 

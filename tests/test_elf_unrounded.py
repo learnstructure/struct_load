@@ -23,7 +23,7 @@ def test_elf_of_a_five_story_frame_by_hand():
     F_x = V w_x h_x^k / sum(w_i h_i^k) = 41.91875, 95.01334, 157.78341, 226.12581, 231.67484 kN (Eqs. 12.8-12, 12.8-13).
     """
     heights, weights = [4.0, 8.0, 12.0, 16.0, 20.0], [4200.0, 4000.0, 4000.0, 4000.0, 3100.0]
-    params = SeismicParameters(sds=0.55, sd1=0.25, site_class="D", risk_category="III", r_factor=8.0,
+    params = SeismicParameters(sds=0.55, sd1=0.25, s1=0.4, site_class="D", risk_category="III", r_factor=8.0,
                                system_type="rc_smf")
     elf = calculate_seismic_elf([Story(name=f"S{i}", elevation=h) for i, h in enumerate(heights, start=1)], weights,
                                 params, base_elevation=0.0, units="kN, m", custom_period=1.3)
@@ -72,7 +72,7 @@ def _building() -> Project:
     model.stories = [Story(name="S1", elevation=3.5), Story(name="S2", elevation=7.0)]
     model.load_patterns = [LoadPattern(id="DEAD", load_type="dead", element_loads=[
         DistributedLoad(element_id=f"B{i}", wz=-w) for i, w in enumerate((13.1, 11.7, 13.1, 11.7, 9.3, 8.7, 9.3, 8.7), 1)])]
-    return Project(model=model, units="kN, m", seismic_criteria=make_seismic_criteria(sds=0.55, sd1=0.17))
+    return Project(model=model, units="kN, m", seismic_criteria=make_seismic_criteria(sds=0.55, sd1=0.17, s1=0.1))
 
 
 def _elf(project: Project, period: float):

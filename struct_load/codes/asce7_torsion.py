@@ -763,7 +763,7 @@ def evaluate_torsional_irregularity(
 
     sc = project.seismic_criteria if project is not None else None
     sdc_raw = seismic_design_category
-    if sdc_raw is None and sc is not None and sc.site is not None and sc.site.s1 is not None:
+    if sdc_raw is None and sc is not None and sc.site is not None:
         sdc_raw = criteria_seismic_design_category(sc)
     sdc: Optional[str] = None
     if sdc_raw is not None:
@@ -831,7 +831,7 @@ def evaluate_torsional_irregularity(
     if torsion_mode == "auto" and sdc is None:
         raise ValueError(
             "seismic_design_category is required when torsion_mode='auto' "
-            "(ASCE 7-22 §12.8.4.2.1 screening depends on SDC; pass sdc or set project.seismic_criteria with S_1)."
+            "(ASCE 7-22 §12.8.4.2.1 screening depends on SDC; pass sdc or set project.seismic_criteria with site values)."
         )
 
     # SDC A (unless overridden by torsion_mode='always'): ASCE 7-22 Chapter 12 does not apply (§11.7)

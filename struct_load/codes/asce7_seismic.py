@@ -44,7 +44,7 @@ class SeismicParameters:
     damping_ratio : float, default=0.05
         Modal damping ratio of the structure. It is used only in the CQC modal combination of a response
         spectrum analysis (Sec 12.9.1.3). The Sec 11.4.5 design spectrum is 5%-damped and does not depend on it.
-    s1 : float, optional
+    s1 : float
         Mapped MCE_R spectral response acceleration parameter at 1-sec period S1 (g)
         per Sec 11.4.3. Used for Eq. (12.8-7) when S1 >= 0.6.
     system_type : str, optional
@@ -80,6 +80,7 @@ class SeismicParameters:
     """
     sds: float
     sd1: float
+    s1: float
     site_class: Optional[str] = None
     risk_category: Optional[str] = None
     system_type: Optional[str] = None
@@ -87,7 +88,6 @@ class SeismicParameters:
     damping_ratio: float = 0.05
     r_factor: Optional[float] = None
     importance_factor: Optional[float] = None
-    s1: Optional[float] = None
     method: int = 2
     sa_spectrum: Optional[Union[Callable[[float], float], Dict[float, float]]] = None
     apply_sds_cap: bool = False
@@ -187,7 +187,6 @@ class StoryForceResult:
     sds_used: Optional[float] = None
     method_used: Optional[int] = None
     is_sds_capped: Optional[bool] = None
-    s1_bound_evaluated: bool = True  # False when S1 was not given, so Eq. (12.8-7) could not be checked
 
 
 def get_cu_coefficient(sd1: float) -> float:
@@ -626,10 +625,10 @@ def calculate_design_response_spectrum(
 def minimum_cs_eq_12_8_7(params: SeismicParameters) -> Optional[float]:
     """Lower bound C_s = 0.5 S_1 / (R / I_e) of ASCE 7-22 Eq. (12.8-7), which applies where S_1 >= 0.6 (§12.8.1.1).
 
-    Returns None where the equation does not apply: S_1 < 0.6, or S_1 not given (mapped site data, never assumed).
+    Returns None where the equation does not apply (S_1 < 0.6).
     ASCE 7-22 §12.9.1.4.2 scales response spectrum displacements with this C_s.
     """
-    if params.s1 is None or params.s1 < 0.6:
+    if params.s1 < 0.6:
         return None
     return 0.5 * params.s1 / (params.r_factor / params.importance_factor)
 
@@ -712,8 +711,7 @@ def calculate_seismic_response_coefficient(
     # Eq. (12.8-6): Cs >= max(0.044 * SDS * Ie, 0.01)
     cs_min_general = max(0.044 * sds_effective * params.importance_factor, 0.01)
 
-    # Eq. (12.8-7): For structures where S1 >= 0.6g: Cs >= 0.5 * S1 / (R / Ie). S1 is mapped site
-    # data; without it the bound is not evaluated (see StoryForceResult.s1_bound_evaluated).
+    # Eq. (12.8-7): For structures where S1 >= 0.6g: Cs >= 0.5 * S1 / (R / Ie).
     cs_min_s1 = minimum_cs_eq_12_8_7(params) or 0.0
 
     cs_min = max(cs_min_general, cs_min_s1)
@@ -864,7 +862,6 @@ def calculate_seismic_elf(
         sds_used=sds_effective,
         method_used=params.method,
         is_sds_capped=is_capped,
-        s1_bound_evaluated=params.s1 is not None,
     )
 
 

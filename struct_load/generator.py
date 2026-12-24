@@ -1582,7 +1582,7 @@ class LoadGenerator:
                     )
                 omega_by_dir[d] = float(sys_d.omega_0)
         sds_val = float(sc.site.sds) if sc.site is not None else None
-        sdc_val = criteria_seismic_design_category(sc) if (sc.site is not None and sc.site.s1 is not None) else None
+        sdc_val = criteria_seismic_design_category(sc) if sc.site is not None else None
         vse = sc.vertical_seismic_effect
         _, ev_msg = _resolve_ev(sds_val, sdc_val, vse)
         return sds_val, rho_by_dir, omega_by_dir, sdc_val, vse, ev_msg

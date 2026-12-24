@@ -30,7 +30,7 @@ ASCE7 = Asce7TwoPeriodSpectrumFunction(id="ASCE7", sds=1.0, sd1=0.6, tl=8.0)
 
 
 def rsa_design(direction="x", **changes):
-    values = dict(sds=1.0, sd1=0.6, s1=None, tl=8.0, importance_factor=1.0, system_type="rc_smf", r_factor=8.0, cd=5.5)
+    values = dict(sds=1.0, sd1=0.6, s1=0.4, tl=8.0, importance_factor=1.0, system_type="rc_smf", r_factor=8.0, cd=5.5)
     values.update(changes)
     return SeismicDesignParameters(**values)
 
@@ -74,7 +74,7 @@ def _make_project(
     )
     user = SeismicValueSource(kind="user", reference="test")
     criteria = SeismicCriteria(
-        site=SeismicSite(sds=sds, sd1=0.4),
+        site=SeismicSite(sds=sds, sd1=0.4, s1=0.4),
         risk_category="II",
         importance_factor=1.0,
         systems={
@@ -84,6 +84,7 @@ def _make_project(
         sources={
             "site.sds": user,
             "site.sd1": user,
+            "site.s1": user,
             "risk_category": user,
             "importance_factor": user,
             "systems.x.system_type": user,

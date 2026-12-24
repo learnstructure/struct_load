@@ -20,7 +20,7 @@ def make_seismic_criteria(
     *,
     sds: float = 1.0,
     sd1: float = 0.6,
-    s1: float | None = 0.5,
+    s1: float = 0.5,
     tl: float | None = None,
     site_class: str | None = "D",
     risk_category: str = "II",

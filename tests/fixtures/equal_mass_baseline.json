@@ -3977,8 +3977,7 @@
      "t_used": 0.21,
      "sds_used": 1.0,
      "method_used": 2,
-     "is_sds_capped": false,
-     "s1_bound_evaluated": false
+     "is_sds_capped": false
     },
     "cases": {
      "EQ_X": [
@@ -4620,8 +4619,7 @@
      "t_used": 0.196,
      "sds_used": 1.0,
      "method_used": 2,
-     "is_sds_capped": false,
-     "s1_bound_evaluated": false
+     "is_sds_capped": false
     },
     "cases": {
      "EQ_X": [
@@ -5085,8 +5083,7 @@
      "t_used": 0.187,
      "sds_used": 1.0,
      "method_used": 2,
-     "is_sds_capped": false,
-     "s1_bound_evaluated": false
+     "is_sds_capped": false
     },
     "cases": {
      "EQ_X": [

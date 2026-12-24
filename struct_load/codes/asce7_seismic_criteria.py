@@ -132,19 +132,14 @@ def seismic_design_category(criteria: SeismicCriteria) -> str:
     where S_1 >= 0.75, else the more severe of Tables 11.6-1 and 11.6-2.
 
     The Risk Category selects the table column. Without one (a model that states I_e only), I_e selects it: Table
-    1.5-2 (p. 5) gives I_e = 1.50 to Risk Category IV only, and Risk Categories I to III share a column. S_1 is
-    required (``ValueError`` otherwise).
+    1.5-2 (p. 5) gives I_e = 1.50 to Risk Category IV only, and Risk Categories I to III share a column. The site
+    values are required (``ValueError`` otherwise).
     """
     site = criteria.site
     if site is None:
         raise ValueError(
             "The Seismic Design Category (ASCE 7-22 §11.6, p. 108) needs site accelerations (S_DS, S_D1, S_1); "
             "criteria.site is not set."
-        )
-    if site.s1 is None:
-        raise ValueError(
-            "The Seismic Design Category (ASCE 7-22 §11.6, p. 108) needs S_1: where S_1 >= 0.75 it is E (Risk "
-            "Category I to III) or F (IV). criteria.site.s1 is not given."
         )
     if criteria.risk_category is not None:
         risk_category_iv = criteria.risk_category == "IV"

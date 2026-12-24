@@ -57,7 +57,7 @@ def test_h_n_is_measured_from_the_base():
 
 
 @pytest.mark.parametrize("s1, expected", [(0.6, 0.5 * 0.6 / (8.0 / 1.25)), (0.75, 0.5 * 0.75 / (8.0 / 1.25)),
-                                          (0.59, None), (None, None)])
+                                          (0.59, None)])
 def test_minimum_cs_of_eq_12_8_7(s1, expected):
     params = SeismicParameters(sds=0.5, sd1=0.6, s1=s1, site_class="D", risk_category="III", r_factor=8.0,
                                system_type="rc_smf")
